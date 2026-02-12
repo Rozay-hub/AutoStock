@@ -1,7 +1,7 @@
 const { getDatabase, saveDatabase } = require('./database/index')
 const { BrowserWindow } = require('electron')
 
-const API_BASE_URL = process.env.AUTOSTOCK_API_URL || 'http://localhost:3000'
+const API_BASE_URL = process.env.AUTOSTOCK_API_URL || 'https://autostockapi-production.up.railway.app'
 const BATCH_SIZE = 100
 const SYNC_INTERVAL_MS = 5 * 60 * 1000 // 5 minutes
 

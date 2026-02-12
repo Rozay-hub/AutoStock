@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 
-const API_URL = (Constants.expoConfig?.extra as any)?.apiUrl || 'http://localhost:3000';
+const API_URL = (Constants.expoConfig?.extra as any)?.apiUrl || 'https://autostockapi-production.up.railway.app';
 
 export function getApiUrl(): string { return API_URL; }
 
