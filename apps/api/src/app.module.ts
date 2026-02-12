@@ -17,11 +17,15 @@ import {
   imports: [
     TypeOrmModule.forRoot({
       type: 'postgres',
-      host: process.env.DB_HOST || 'localhost',
-      port: parseInt(process.env.DB_PORT || '5432', 10),
-      username: process.env.DB_USER || 'autostock',
-      password: process.env.DB_PASSWORD || 'autostock',
-      database: process.env.DB_NAME || 'autostock',
+      ...(process.env.DATABASE_URL
+        ? { url: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } }
+        : {
+            host: process.env.DB_HOST || 'localhost',
+            port: parseInt(process.env.DB_PORT || '5432', 10),
+            username: process.env.DB_USER || 'autostock',
+            password: process.env.DB_PASSWORD || 'autostock',
+            database: process.env.DB_NAME || 'autostock',
+          }),
       entities: [
         BusinessEntity,
         UserEntity,
@@ -30,7 +34,7 @@ import {
         DeviceRegistryEntity,
         EventLogEntity,
       ],
-      synchronize: process.env.NODE_ENV !== 'production',
+      synchronize: true,
       logging: process.env.NODE_ENV !== 'production',
     }),
     AuthModule,
