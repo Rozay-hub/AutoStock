@@ -4,6 +4,7 @@ import {
   loginOnline, registerOwnerOnline, loginOffline, getCachedAuth, logout as doLogout,
   type UserProfile, type AuthState,
 } from '../lib/auth';
+import { startAutoSync, getAccessToken } from '../lib/sync-engine';
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -31,20 +32,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      ensureSchema();
-      const cached = getCachedAuth();
-      if (cached?.user) {
-        setUser(cached.user);
-        setBusinessId(cached.businessId);
-        setBusinessName(cached.businessName);
-        setIsOffline(true);
+    (async () => {
+      try {
+        ensureSchema();
+        const cached = getCachedAuth();
+        if (cached?.user) {
+          setUser(cached.user);
+          setBusinessId(cached.businessId);
+          setBusinessName(cached.businessName);
+          setIsOffline(true);
+          // Start auto sync if we have tokens from a previous online login
+          const token = await getAccessToken();
+          if (token) {
+            startAutoSync();
+            setIsOffline(false);
+          }
+        }
+      } catch (e: any) {
+        console.error('Init error:', e);
+      } finally {
+        setIsInitialized(true);
       }
-    } catch (e: any) {
-      console.error('Init error:', e);
-    } finally {
-      setIsInitialized(true);
-    }
+    })();
   }, []);
 
   const applyAuth = (state: AuthState) => {

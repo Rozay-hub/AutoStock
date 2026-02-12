@@ -7,7 +7,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID } from '../lib/db';
 import { formatNaira } from '../lib/currency';
-import { emitProductCreated, emitInventoryMovement } from '../lib/sync-events';
+import { emitProductCreated, emitProductUpdated, emitInventoryMovement } from '../lib/sync-events';
 import { syncNow } from '../lib/sync-engine';
 
 interface Product {
@@ -23,6 +23,8 @@ export function ProductsScreen() {
   const [showStock, setShowStock] = useState<Product | null>(null);
   const [stockQty, setStockQty] = useState('');
   const [stockCost, setStockCost] = useState('');
+  const [editPrice, setEditPrice] = useState('');
+  const [editCostPrice, setEditCostPrice] = useState('');
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('');
   const [newCost, setNewCost] = useState('');
@@ -65,34 +67,54 @@ export function ProductsScreen() {
     loadProducts();
   };
 
-  const handleAddStock = () => {
+  const handleSaveProduct = () => {
     if (!showStock || !businessId || !user) return;
     const qty = parseInt(stockQty) || 0;
     const cost = parseFloat(stockCost) || showStock.cost_price;
-    if (qty <= 0) { Alert.alert('Error', 'Enter a valid quantity'); return; }
-
-    const prevQty = showStock.quantity;
-    const newQty = prevQty + qty;
-    const logId = generateUUID();
-    const batchId = generateUUID();
+    const newSellingPrice = parseFloat(editPrice) || showStock.price;
+    const newCostPrice = parseFloat(editCostPrice) || showStock.cost_price;
     const now = new Date().toISOString();
 
-    run('UPDATE products SET quantity = ?, cost_price = ? WHERE id = ?', [newQty, cost, showStock.id]);
-    run(`INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, created_at)
-         VALUES (?, ?, 'added', ?, ?, ?, ?, ?, 'Stock added', ?)`,
-      [logId, showStock.id, qty, prevQty, newQty, user.id, user.full_name, now]);
-    run(`INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`, [batchId, businessId, showStock.id, qty, qty, cost, now]);
+    // Always update prices
+    const priceChanged = newSellingPrice !== showStock.price || newCostPrice !== showStock.cost_price;
+    if (priceChanged) {
+      run('UPDATE products SET price = ?, cost_price = ?, updated_at = ? WHERE id = ?',
+        [newSellingPrice, newCostPrice, now, showStock.id]);
+      emitProductUpdated({
+        productId: showStock.id, businessId,
+        name: showStock.name, price: newSellingPrice, costPrice: newCostPrice,
+        isActive: true, updatedAt: now,
+      });
+    }
 
-    emitInventoryMovement({
-      movementId: logId, productId: showStock.id, qtyDelta: qty,
-      reason: 'stock_in', note: 'Stock added', performedByUserId: user.id, createdAt: now,
-    });
+    // Add stock if quantity entered
+    if (qty > 0) {
+      const prevQty = showStock.quantity;
+      const newQty = prevQty + qty;
+      const logId = generateUUID();
+      const batchId = generateUUID();
 
-    setStockQty(''); setStockCost('');
+      run('UPDATE products SET quantity = ?, cost_price = ? WHERE id = ?', [newQty, cost, showStock.id]);
+      run(`INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, created_at)
+           VALUES (?, ?, 'added', ?, ?, ?, ?, ?, 'Stock added', ?)`,
+        [logId, showStock.id, qty, prevQty, newQty, user.id, user.full_name, now]);
+      run(`INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`, [batchId, businessId, showStock.id, qty, qty, cost, now]);
+
+      emitInventoryMovement({
+        movementId: logId, productId: showStock.id, qtyDelta: qty,
+        reason: 'stock_in', note: 'Stock added', performedByUserId: user.id, createdAt: now,
+      });
+    }
+
+    setStockQty(''); setStockCost(''); setEditPrice(''); setEditCostPrice('');
     setShowStock(null);
     loadProducts();
-    Alert.alert('Stock Added', `Added ${qty} units to ${showStock.name}`);
+
+    const msgs: string[] = [];
+    if (priceChanged) msgs.push('Prices updated');
+    if (qty > 0) msgs.push(`${qty} units added`);
+    if (msgs.length > 0) Alert.alert('Product Updated', msgs.join('. ') + '.');
   };
 
   const onRefresh = async () => {
@@ -148,7 +170,7 @@ export function ProductsScreen() {
         renderItem={({ item }) => (
           <TouchableOpacity
             style={[styles.card, isTablet && { flex: 1 }]}
-            onPress={() => setShowStock(item)}
+            onPress={() => { setShowStock(item); setEditPrice(String(item.price)); setEditCostPrice(String(item.cost_price)); }}
             activeOpacity={0.7}
           >
             <View style={styles.cardLeft}>
@@ -239,7 +261,7 @@ export function ProductsScreen() {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, isTablet && styles.modalTablet]}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add Stock</Text>
+              <Text style={styles.modalTitle}>Edit Product</Text>
               <TouchableOpacity onPress={() => setShowStock(null)}>
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
@@ -247,37 +269,42 @@ export function ProductsScreen() {
 
             <View style={styles.stockInfo}>
               <Text style={styles.stockInfoName}>{showStock?.name}</Text>
-              <View style={styles.stockInfoRow}>
-                <View style={styles.stockInfoItem}>
-                  <Text style={styles.stockInfoValue}>{showStock?.quantity}</Text>
-                  <Text style={styles.stockInfoLabel}>Current Stock</Text>
-                </View>
-                <View style={styles.stockInfoItem}>
-                  <Text style={styles.stockInfoValue}>{formatNaira(showStock?.cost_price ?? 0)}</Text>
-                  <Text style={styles.stockInfoLabel}>Current Cost</Text>
-                </View>
-                <View style={styles.stockInfoItem}>
-                  <Text style={styles.stockInfoValue}>{formatNaira(showStock?.price ?? 0)}</Text>
-                  <Text style={styles.stockInfoLabel}>Sell Price</Text>
-                </View>
+              <Text style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
+                Current stock: {showStock?.quantity} units
+              </Text>
+            </View>
+
+            <View style={isTablet ? styles.modalRow : undefined}>
+              <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
+                <Text style={styles.inputLabel}>Selling Price (₦)</Text>
+                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={editPrice} onChangeText={setEditPrice} keyboardType="numeric" />
+              </View>
+              <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
+                <Text style={styles.inputLabel}>Cost Price (₦)</Text>
+                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={editCostPrice} onChangeText={setEditCostPrice} keyboardType="numeric" />
               </View>
             </View>
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Quantity to Add *</Text>
-              <TextInput style={styles.modalInput} placeholder="e.g. 10" placeholderTextColor="#9ca3af" value={stockQty} onChangeText={setStockQty} keyboardType="numeric" />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Unit Cost (₦) — optional</Text>
-              <TextInput style={styles.modalInput} placeholder={String(showStock?.cost_price ?? '0')} placeholderTextColor="#9ca3af" value={stockCost} onChangeText={setStockCost} keyboardType="numeric" />
+            <View style={{ height: 1, backgroundColor: '#e5e7eb', marginVertical: 8 }} />
+            <Text style={{ fontSize: 14, fontWeight: '700', color: '#0c1220', marginBottom: 10 }}>Add Stock (optional)</Text>
+
+            <View style={isTablet ? styles.modalRow : undefined}>
+              <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
+                <Text style={styles.inputLabel}>Quantity to Add</Text>
+                <TextInput style={styles.modalInput} placeholder="e.g. 10" placeholderTextColor="#9ca3af" value={stockQty} onChangeText={setStockQty} keyboardType="numeric" />
+              </View>
+              <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
+                <Text style={styles.inputLabel}>Unit Cost (₦)</Text>
+                <TextInput style={styles.modalInput} placeholder={String(showStock?.cost_price ?? '0')} placeholderTextColor="#9ca3af" value={stockCost} onChangeText={setStockCost} keyboardType="numeric" />
+              </View>
             </View>
 
             <View style={styles.modalActions}>
               <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowStock(null)}>
                 <Text style={styles.cancelBtnText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: '#059669' }]} onPress={handleAddStock} activeOpacity={0.8}>
-                <Text style={styles.confirmBtnText}>Add Stock</Text>
+              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: '#059669' }]} onPress={handleSaveProduct} activeOpacity={0.8}>
+                <Text style={styles.confirmBtnText}>Save Changes</Text>
               </TouchableOpacity>
             </View>
           </View>

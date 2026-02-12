@@ -8,7 +8,9 @@
     "splash": {
       "backgroundColor": "#0b6ef9"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#0b6ef9"
@@ -21,10 +23,11 @@
       "expo-sqlite"
     ],
     "extra": {
-      "apiUrl": "http://192.168.0.134:3000",
+      "apiUrl": "https://autostockapi-production.up.railway.app",
       "eas": {
-        "projectId": "autostock-mobile"
+        "projectId": "6358f99a-33f3-41bb-850b-67d1269450bf"
       }
-    }
+    },
+    "owner": "rozay523"
   }
 }

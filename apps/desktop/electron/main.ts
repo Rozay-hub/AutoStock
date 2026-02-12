@@ -1,3 +1,8 @@
+// Handle Squirrel installer events (must be first!)
+if (require('electron-squirrel-startup')) {
+  process.exit(0)
+}
+
 // Use CommonJS require to avoid ES module interop issues
 const { app, BrowserWindow, ipcMain, dialog } = require('electron')
 const path = require('path')

@@ -12,7 +12,18 @@
       "Bash(powershell -Command:*)",
       "Bash(curl:*)",
       "Bash(npx expo start:*)",
-      "Bash(cmd /c \"dir /AL C:\\\\Users\\\\USER\\\\Desktop\\\\AutoStock\\\\apps\\\\mobile\\\\node_modules 2>nul | findstr JUNCTION\")"
+      "Bash(cmd /c \"dir /AL C:\\\\Users\\\\USER\\\\Desktop\\\\AutoStock\\\\apps\\\\mobile\\\\node_modules 2>nul | findstr JUNCTION\")",
+      "Bash(git commit:*)",
+      "Bash(export PATH=\"$PATH:/c/Program Files/GitHub CLI\")",
+      "Bash(gh repo create:*)",
+      "Bash(git add:*)",
+      "Bash(git push:*)",
+      "Bash(eas build:*)",
+      "Bash(npm ls:*)",
+      "Bash(npm install:*)",
+      "Bash(npx electron-forge make:*)",
+      "Bash(eas credentials:*)",
+      "Bash(npm run build:desktop:*)"
     ]
   }
 }
