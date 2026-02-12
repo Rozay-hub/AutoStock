@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: autostock-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: autostock_dev
+      POSTGRES_USER: autostock_user
+      POSTGRES_PASSWORD: autostock_pass
+    volumes:
+      - autostock_pgdata:/var/lib/postgresql/data
+
+volumes:
+  autostock_pgdata:

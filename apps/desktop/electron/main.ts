@@ -1,0 +1,455 @@
+// Use CommonJS require to avoid ES module interop issues
+const { app, BrowserWindow, ipcMain, dialog } = require('electron')
+const path = require('path')
+const fs = require('fs')
+import { initDatabase, getDatabase, saveDatabase } from './database'
+import {
+  syncNow,
+  getSyncStatus,
+  getDeviceId,
+  createOutboxEvent,
+  getNextSeq,
+  loginOnline,
+  loginOffline,
+  registerOwnerOnline,
+  getCachedAuth,
+  startAutoSync,
+  stopAutoSync,
+  setTokens,
+  clearTokens,
+} from './sync-engine'
+
+let mainWindow: typeof BrowserWindow.prototype | null = null
+
+const isDev = process.env.NODE_ENV !== 'production' || !app.isPackaged
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 800,
+    minHeight: 600,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+    icon: path.join(__dirname, '../public/icon.ico'),
+    show: false,
+  })
+
+  // Show window when ready
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show()
+  })
+
+  if (isDev) {
+    mainWindow.loadURL('http://localhost:5173')
+    mainWindow.webContents.openDevTools()
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+
+  // Trigger sync on window focus
+  mainWindow.on('focus', () => {
+    syncNow().catch(() => {})
+  })
+}
+
+// Initialize app
+app.whenReady().then(async () => {
+  // Initialize database (async for sql.js)
+  await initDatabase()
+
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    }
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit()
+  }
+})
+
+// ============================================
+// IPC Handlers - Database Operations (sql.js)
+// ============================================
+
+// Helper to convert sql.js results to array of objects
+function resultsToObjects(result: any): any[] {
+  if (!result || result.length === 0) return []
+  const columns = result[0].columns
+  const values = result[0].values
+  return values.map((row: any[]) => {
+    const obj: any = {}
+    columns.forEach((col: string, i: number) => {
+      obj[col] = row[i]
+    })
+    return obj
+  })
+}
+
+// Generic query handler (SELECT)
+ipcMain.handle('db:query', async (_event: any, { sql, params }: { sql: string, params?: any[] }) => {
+  const db = getDatabase()
+  try {
+    let result
+    if (params && params.length > 0) {
+      const stmt = db.prepare(sql)
+      stmt.bind(params)
+      const rows: any[] = []
+      while (stmt.step()) {
+        rows.push(stmt.getAsObject())
+      }
+      stmt.free()
+      result = rows
+    } else {
+      const execResult = db.exec(sql)
+      result = resultsToObjects(execResult)
+    }
+    return { success: true, data: result }
+  } catch (error: any) {
+    console.error('Database query error:', error)
+    return { success: false, error: error.message }
+  }
+})
+
+// Get single row
+ipcMain.handle('db:get', async (_event: any, { sql, params }: { sql: string, params?: any[] }) => {
+  const db = getDatabase()
+  try {
+    const stmt = db.prepare(sql)
+    if (params && params.length > 0) {
+      stmt.bind(params)
+    }
+    let result = null
+    if (stmt.step()) {
+      result = stmt.getAsObject()
+    }
+    stmt.free()
+    return { success: true, data: result }
+  } catch (error: any) {
+    console.error('Database get error:', error)
+    return { success: false, error: error.message }
+  }
+})
+
+// Run insert/update/delete
+ipcMain.handle('db:run', async (_event: any, { sql, params }: { sql: string, params?: any[] }) => {
+  const db = getDatabase()
+  try {
+    if (params && params.length > 0) {
+      db.run(sql, params)
+    } else {
+      db.run(sql)
+    }
+    // sql.js doesn't provide lastInsertRowid directly, but we can query it
+    const lastIdResult = db.exec('SELECT last_insert_rowid() as id')
+    const lastId = lastIdResult.length > 0 ? lastIdResult[0].values[0][0] : 0
+    const changesResult = db.exec('SELECT changes() as changes')
+    const changes = changesResult.length > 0 ? changesResult[0].values[0][0] : 0
+
+    // Save database after write operations
+    saveDatabase()
+
+    return { success: true, data: { lastInsertRowid: lastId, changes } }
+  } catch (error: any) {
+    console.error('Database run error:', error)
+    return { success: false, error: error.message }
+  }
+})
+
+// Transaction support
+ipcMain.handle('db:transaction', async (_event: any, { queries }: { queries: { sql: string, params?: any[] }[] }) => {
+  const db = getDatabase()
+  try {
+    db.run('BEGIN TRANSACTION')
+    const results: any[] = []
+
+    for (const { sql, params } of queries) {
+      if (sql.trim().toUpperCase().startsWith('SELECT')) {
+        const stmt = db.prepare(sql)
+        if (params && params.length > 0) {
+          stmt.bind(params)
+        }
+        const rows: any[] = []
+        while (stmt.step()) {
+          rows.push(stmt.getAsObject())
+        }
+        stmt.free()
+        results.push(rows)
+      } else {
+        if (params && params.length > 0) {
+          db.run(sql, params)
+        } else {
+          db.run(sql)
+        }
+        const changesResult = db.exec('SELECT changes() as changes')
+        const changes = changesResult.length > 0 ? changesResult[0].values[0][0] : 0
+        results.push({ changes })
+      }
+    }
+
+    db.run('COMMIT')
+    saveDatabase()
+
+    return { success: true, data: results }
+  } catch (error: any) {
+    console.error('Transaction error:', error)
+    try {
+      db.run('ROLLBACK')
+    } catch {}
+    return { success: false, error: error.message }
+  }
+})
+
+// ============================================
+// IPC Handlers - Printing
+// ============================================
+ipcMain.handle('print:dialog', async (event: any, { options }: { options?: { silent?: boolean } }) => {
+  try {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) {
+      return { success: false, error: 'No active window to print.' }
+    }
+
+    await win.webContents.print({
+      silent: options?.silent ?? false,
+      printBackground: true,
+    })
+
+    return { success: true }
+  } catch (error: any) {
+    console.error('Print error:', error)
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('print:pdf', async (event: any, { options }: { options?: { defaultPath?: string } }) => {
+  try {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) {
+      return { success: false, error: 'No active window to export.' }
+    }
+
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: 'Save Invoice PDF',
+      defaultPath: options?.defaultPath || 'invoice.pdf',
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    })
+
+    if (canceled || !filePath) {
+      return { success: false, canceled: true }
+    }
+
+    const pdfData = await win.webContents.printToPDF({
+      printBackground: true,
+      pageSize: 'A4',
+    })
+
+    fs.writeFileSync(filePath, pdfData)
+    return { success: true, filePath }
+  } catch (error: any) {
+    console.error('PDF export error:', error)
+    return { success: false, error: error.message }
+  }
+})
+
+function buildPrintWindow(html: string) {
+  const win = new BrowserWindow({
+    show: false,
+    width: 800,
+    height: 1100,
+    backgroundColor: '#ffffff',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+  const tempDir = app.getPath('userData')
+  const tempFile = path.join(tempDir, `invoice_print_${Date.now()}.html`)
+  fs.writeFileSync(tempFile, html, 'utf-8')
+  win.loadFile(tempFile)
+  return { win, tempFile }
+}
+
+ipcMain.handle('print:invoice', async (_event: any, { html }: { html: string }) => {
+  let printWindow: typeof BrowserWindow.prototype | null = null
+  let tempFile: string | null = null
+  try {
+    const built = buildPrintWindow(html)
+    printWindow = built.win
+    tempFile = built.tempFile
+    await new Promise<void>((resolve) => {
+      printWindow?.webContents.once('did-finish-load', () => resolve())
+    })
+
+    await printWindow.webContents.print({
+      silent: false,
+      printBackground: true,
+    })
+
+    printWindow.close()
+    if (tempFile) {
+      try { fs.unlinkSync(tempFile) } catch {}
+    }
+    return { success: true }
+  } catch (error: any) {
+    console.error('Invoice print error:', error)
+    if (printWindow) {
+      printWindow.close()
+    }
+    if (tempFile) {
+      try { fs.unlinkSync(tempFile) } catch {}
+    }
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('print:invoice-pdf', async (_event: any, { html, options }: { html: string; options?: { defaultPath?: string } }) => {
+  let printWindow: typeof BrowserWindow.prototype | null = null
+  let tempFile: string | null = null
+  try {
+    const built = buildPrintWindow(html)
+    printWindow = built.win
+    tempFile = built.tempFile
+    await new Promise<void>((resolve) => {
+      printWindow?.webContents.once('did-finish-load', () => resolve())
+    })
+
+    const { canceled, filePath } = await dialog.showSaveDialog(printWindow, {
+      title: 'Save Invoice PDF',
+      defaultPath: options?.defaultPath || 'invoice.pdf',
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    })
+
+    if (canceled || !filePath) {
+      printWindow.close()
+      if (tempFile) {
+        try { fs.unlinkSync(tempFile) } catch {}
+      }
+      return { success: false, canceled: true }
+    }
+
+    const pdfData = await printWindow.webContents.printToPDF({
+      printBackground: true,
+      pageSize: 'A4',
+    })
+
+    fs.writeFileSync(filePath, pdfData)
+    printWindow.close()
+    if (tempFile) {
+      try { fs.unlinkSync(tempFile) } catch {}
+    }
+    return { success: true, filePath }
+  } catch (error: any) {
+    console.error('Invoice PDF export error:', error)
+    if (printWindow) {
+      printWindow.close()
+    }
+    if (tempFile) {
+      try { fs.unlinkSync(tempFile) } catch {}
+    }
+    return { success: false, error: error.message }
+  }
+})
+
+// ============================================
+// IPC Handlers - Sync Engine
+// ============================================
+
+ipcMain.handle('sync:now', async () => {
+  try {
+    return await syncNow()
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:status', async () => {
+  try {
+    return { success: true, data: getSyncStatus() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:device-id', async () => {
+  try {
+    return { success: true, data: getDeviceId() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:create-event', async (_event: any, { eventId, businessId, deviceId, seq, eventType, payloadJson, createdAt }: any) => {
+  try {
+    createOutboxEvent(eventId, businessId, deviceId, seq, eventType, payloadJson, createdAt)
+    return { success: true }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:next-seq', async () => {
+  try {
+    return { success: true, data: getNextSeq() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+// ============================================
+// IPC Handlers - Online Auth
+// ============================================
+
+ipcMain.handle('auth:login-online', async (_event: any, { emailOrPhone, password }: { emailOrPhone: string; password: string }) => {
+  try {
+    const result = await loginOnline(emailOrPhone, password)
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('auth:login-offline', async (_event: any, { emailOrPhone, password }: { emailOrPhone: string; password: string }) => {
+  try {
+    const result = loginOffline(emailOrPhone, password)
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('auth:register-owner-online', async (_event: any, { businessName, fullName, email, phone, password }: any) => {
+  try {
+    const result = await registerOwnerOnline(businessName, fullName, email, phone, password)
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('auth:cached', async () => {
+  try {
+    const result = getCachedAuth()
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('auth:logout', async () => {
+  clearTokens()
+  stopAutoSync()
+  return { success: true }
+})

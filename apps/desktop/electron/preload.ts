@@ -1,0 +1,110 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+// Expose protected methods to the renderer process
+contextBridge.exposeInMainWorld('electronAPI', {
+  // Database operations
+  db: {
+    query: (sql: string, params?: any[]) =>
+      ipcRenderer.invoke('db:query', { sql, params }),
+
+    get: (sql: string, params?: any[]) =>
+      ipcRenderer.invoke('db:get', { sql, params }),
+
+    run: (sql: string, params?: any[]) =>
+      ipcRenderer.invoke('db:run', { sql, params }),
+
+    transaction: (queries: { sql: string; params?: any[] }[]) =>
+      ipcRenderer.invoke('db:transaction', { queries }),
+  },
+
+  // Printing
+  print: (options?: { silent?: boolean }) =>
+    ipcRenderer.invoke('print:dialog', { options }),
+
+  exportPdf: (options?: { defaultPath?: string }) =>
+    ipcRenderer.invoke('print:pdf', { options }),
+
+  // Invoice printing via isolated window (ensures white background)
+  printInvoice: (html: string) =>
+    ipcRenderer.invoke('print:invoice', { html }),
+
+  exportInvoicePdf: (html: string, options?: { defaultPath?: string }) =>
+    ipcRenderer.invoke('print:invoice-pdf', { html, options }),
+
+  // App info
+  getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+
+  // Sync operations
+  sync: {
+    now: () => ipcRenderer.invoke('sync:now'),
+    status: () => ipcRenderer.invoke('sync:status'),
+    deviceId: () => ipcRenderer.invoke('sync:device-id'),
+    createEvent: (params: {
+      eventId: string;
+      businessId: string;
+      deviceId: string;
+      seq: number;
+      eventType: string;
+      payloadJson: string;
+      createdAt: string;
+    }) => ipcRenderer.invoke('sync:create-event', params),
+    nextSeq: () => ipcRenderer.invoke('sync:next-seq'),
+    onStatusChanged: (callback: (data: any) => void) => {
+      ipcRenderer.on('sync:status-changed', (_event, data) => callback(data))
+    },
+    removeStatusListener: () => {
+      ipcRenderer.removeAllListeners('sync:status-changed')
+    },
+  },
+
+  // Online auth operations
+  auth: {
+    loginOnline: (emailOrPhone: string, password: string) =>
+      ipcRenderer.invoke('auth:login-online', { emailOrPhone, password }),
+    loginOffline: (emailOrPhone: string, password: string) =>
+      ipcRenderer.invoke('auth:login-offline', { emailOrPhone, password }),
+    registerOwnerOnline: (params: {
+      businessName: string;
+      fullName: string;
+      email: string;
+      phone: string;
+      password: string;
+    }) => ipcRenderer.invoke('auth:register-owner-online', params),
+    getCached: () => ipcRenderer.invoke('auth:cached'),
+    logout: () => ipcRenderer.invoke('auth:logout'),
+  },
+})
+
+// TypeScript type declarations
+declare global {
+  interface Window {
+    electronAPI: {
+      db: {
+        query: (sql: string, params?: any[]) => Promise<{ success: boolean; data?: any; error?: string }>
+        get: (sql: string, params?: any[]) => Promise<{ success: boolean; data?: any; error?: string }>
+        run: (sql: string, params?: any[]) => Promise<{ success: boolean; data?: { lastInsertRowid: number; changes: number }; error?: string }>
+        transaction: (queries: { sql: string; params?: any[] }[]) => Promise<{ success: boolean; data?: any[]; error?: string }>
+      }
+      print: (options?: { silent?: boolean }) => Promise<{ success: boolean; error?: string }>
+      exportPdf: (options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
+      printInvoice: (html: string) => Promise<{ success: boolean; error?: string }>
+      exportInvoicePdf: (html: string, options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
+      sync: {
+        now: () => Promise<{ success: boolean; error?: string }>
+        status: () => Promise<{ success: boolean; data?: { pendingCount: number; failedCount: number; lastSyncAt: string | null; cursor: string; isOnline: boolean; isSyncing: boolean }; error?: string }>
+        deviceId: () => Promise<{ success: boolean; data?: string; error?: string }>
+        createEvent: (params: { eventId: string; businessId: string; deviceId: string; seq: number; eventType: string; payloadJson: string; createdAt: string }) => Promise<{ success: boolean; error?: string }>
+        nextSeq: () => Promise<{ success: boolean; data?: number; error?: string }>
+        onStatusChanged: (callback: (data: any) => void) => void
+        removeStatusListener: () => void
+      }
+      auth: {
+        loginOnline: (emailOrPhone: string, password: string) => Promise<{ success: boolean; data?: any; error?: string }>
+        loginOffline: (emailOrPhone: string, password: string) => Promise<{ success: boolean; data?: any; error?: string }>
+        registerOwnerOnline: (params: { businessName: string; fullName: string; email: string; phone: string; password: string }) => Promise<{ success: boolean; data?: any; error?: string }>
+        getCached: () => Promise<{ success: boolean; data?: any; error?: string }>
+        logout: () => Promise<{ success: boolean; error?: string }>
+      }
+    }
+  }
+}

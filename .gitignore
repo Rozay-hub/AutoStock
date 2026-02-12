@@ -1,0 +1,22 @@
+node_modules/
+dist/
+dist-electron/
+release/
+.env
+*.log
+.DS_Store
+Thumbs.db
+
+# Expo
+.expo/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+
+# Build artifacts
+tsconfig.tsbuildinfo
+*.tsbuildinfo
+nul

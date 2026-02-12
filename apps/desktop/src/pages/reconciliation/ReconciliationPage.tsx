@@ -1,0 +1,351 @@
+import { useEffect, useState } from 'react'
+import { Button, Card, Input, Modal } from '@/components/ui'
+import { formatQuantity } from '@/lib/currency'
+import { query, run } from '@/lib/db'
+import { useAuthStore } from '@/store/authStore'
+import { v4 as uuid } from 'uuid'
+import { emitInventoryMovement } from '@/lib/sync-events'
+
+interface NegativeStockProduct {
+  id: string
+  name: string
+  quantity: number
+  engine_name: string | null
+}
+
+interface RecentMovement {
+  id: string
+  action: string
+  quantity: number
+  previous_quantity: number
+  new_quantity: number
+  performed_by_name: string
+  note: string | null
+  created_at: string
+}
+
+export function ReconciliationPage() {
+  const { business, user } = useAuthStore()
+  const [products, setProducts] = useState<NegativeStockProduct[]>([])
+  const [loading, setLoading] = useState(true)
+  const [selectedProduct, setSelectedProduct] = useState<NegativeStockProduct | null>(null)
+  const [movements, setMovements] = useState<RecentMovement[]>([])
+  const [showStockCountModal, setShowStockCountModal] = useState(false)
+  const [showAdjustModal, setShowAdjustModal] = useState(false)
+  const [actualCount, setActualCount] = useState('')
+  const [adjustDelta, setAdjustDelta] = useState('')
+  const [adjustNote, setAdjustNote] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    loadData()
+  }, [business])
+
+  const loadData = async () => {
+    if (!business) return
+    try {
+      const data = await query<NegativeStockProduct>(
+        `SELECT p.id, p.name, p.quantity, e.name as engine_name
+         FROM products p
+         LEFT JOIN engine_types e ON e.id = p.engine_type_id
+         WHERE p.business_id = ? AND p.quantity < 0
+         ORDER BY p.quantity ASC`,
+        [business.id]
+      )
+      setProducts(data)
+    } catch (error) {
+      console.error('Failed to load negative stock products:', error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const loadMovements = async (productId: string) => {
+    try {
+      const data = await query<RecentMovement>(
+        `SELECT * FROM inventory_logs
+         WHERE product_id = ?
+         ORDER BY created_at DESC LIMIT 20`,
+        [productId]
+      )
+      setMovements(data)
+    } catch (error) {
+      console.error('Failed to load movements:', error)
+    }
+  }
+
+  const selectProduct = async (product: NegativeStockProduct) => {
+    setSelectedProduct(product)
+    await loadMovements(product.id)
+  }
+
+  const handleStockCount = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedProduct || !user || !business) return
+
+    const actual = parseInt(actualCount)
+    if (isNaN(actual) || actual < 0) return
+
+    setSaving(true)
+    try {
+      const delta = actual - selectedProduct.quantity
+      const movementId = uuid()
+      const now = new Date().toISOString()
+
+      await run(
+        'UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [actual, selectedProduct.id]
+      )
+
+      await run(
+        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note)
+         VALUES (?, ?, 'added', ?, ?, ?, ?, ?, ?)`,
+        [movementId, selectedProduct.id, Math.abs(delta), selectedProduct.quantity, actual, user.id, user.full_name, `Stock count: set actual to ${actual}`]
+      )
+
+      await emitInventoryMovement({
+        movementId,
+        productId: selectedProduct.id,
+        qtyDelta: delta,
+        reason: 'stock_count',
+        note: `Stock count: set actual to ${actual}`,
+        performedByUserId: user.id,
+        createdAt: now,
+      })
+
+      setShowStockCountModal(false)
+      setActualCount('')
+      setSelectedProduct(null)
+      await loadData()
+    } catch (error) {
+      console.error('Failed to set stock count:', error)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedProduct || !user || !business) return
+
+    const delta = parseInt(adjustDelta)
+    if (isNaN(delta) || delta === 0) return
+
+    setSaving(true)
+    try {
+      const newQty = selectedProduct.quantity + delta
+      const movementId = uuid()
+      const now = new Date().toISOString()
+
+      await run(
+        'UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [newQty, selectedProduct.id]
+      )
+
+      const action = delta > 0 ? 'added' : 'removed'
+      await run(
+        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [movementId, selectedProduct.id, action, Math.abs(delta), selectedProduct.quantity, newQty, user.id, user.full_name, adjustNote || 'Manual adjustment']
+      )
+
+      await emitInventoryMovement({
+        movementId,
+        productId: selectedProduct.id,
+        qtyDelta: delta,
+        reason: 'adjustment',
+        note: adjustNote || 'Manual adjustment',
+        performedByUserId: user.id,
+        createdAt: now,
+      })
+
+      setShowAdjustModal(false)
+      setAdjustDelta('')
+      setAdjustNote('')
+      setSelectedProduct(null)
+      await loadData()
+    } catch (error) {
+      console.error('Failed to adjust stock:', error)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900">Reconciliation</h1>
+        <p className="text-gray-500">
+          Review and fix negative stock from multi-device sales
+        </p>
+      </div>
+
+      {products.length === 0 ? (
+        <Card>
+          <div className="text-center py-12 text-gray-500">
+            <p className="text-lg font-medium">No negative stock items</p>
+            <p className="text-sm mt-1">All products have non-negative inventory levels.</p>
+          </div>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Negative Stock List */}
+          <Card>
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              Negative Stock Items ({products.length})
+            </h2>
+            <div className="space-y-2">
+              {products.map((product) => (
+                <button
+                  key={product.id}
+                  onClick={() => selectProduct(product)}
+                  className={`w-full text-left p-4 rounded-lg border transition-colors ${
+                    selectedProduct?.id === product.id
+                      ? 'border-primary-300 bg-primary-50'
+                      : 'border-gray-200 hover:bg-gray-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="font-medium text-gray-900">{product.name}</p>
+                      {product.engine_name && (
+                        <p className="text-xs text-gray-500">{product.engine_name}</p>
+                      )}
+                    </div>
+                    <span className="text-danger-600 font-bold text-lg">
+                      {formatQuantity(product.quantity)}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </Card>
+
+          {/* Product Detail + Actions */}
+          {selectedProduct && (
+            <Card>
+              <h2 className="text-lg font-semibold text-gray-900 mb-2">
+                {selectedProduct.name}
+              </h2>
+              <p className="text-sm text-gray-500 mb-4">
+                Current stock: <span className="text-danger-600 font-bold">{formatQuantity(selectedProduct.quantity)}</span>
+              </p>
+
+              <div className="flex gap-3 mb-6">
+                <Button
+                  onClick={() => {
+                    setActualCount('')
+                    setShowStockCountModal(true)
+                  }}
+                >
+                  Stock Count (Set Actual)
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setAdjustDelta('')
+                    setAdjustNote('')
+                    setShowAdjustModal(true)
+                  }}
+                >
+                  Adjustment (+/-)
+                </Button>
+              </div>
+
+              <h3 className="text-sm font-semibold text-gray-700 mb-2">Recent Movements</h3>
+              {movements.length === 0 ? (
+                <p className="text-sm text-gray-500">No recent movements</p>
+              ) : (
+                <div className="space-y-2 max-h-96 overflow-y-auto">
+                  {movements.map((m) => (
+                    <div key={m.id} className="text-xs p-3 bg-gray-50 rounded-lg">
+                      <div className="flex justify-between">
+                        <span className={`font-medium ${m.action === 'added' ? 'text-green-600' : 'text-red-600'}`}>
+                          {m.action === 'added' ? '+' : '-'}{m.quantity}
+                        </span>
+                        <span className="text-gray-400">
+                          {new Date(m.created_at).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="text-gray-600 mt-1">
+                        {m.previous_quantity} → {m.new_quantity} | by {m.performed_by_name}
+                      </p>
+                      {m.note && <p className="text-gray-500 mt-0.5">{m.note}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* Stock Count Modal */}
+      <Modal isOpen={showStockCountModal} onClose={() => setShowStockCountModal(false)} title="Stock Count (Set Actual)" size="sm">
+        <form onSubmit={handleStockCount} className="space-y-4">
+          <p className="text-sm text-gray-600">
+            Current computed stock: <strong className="text-danger-600">{formatQuantity(selectedProduct?.quantity ?? 0)}</strong>
+          </p>
+          <Input
+            label="Actual Count"
+            type="number"
+            min="0"
+            value={actualCount}
+            onChange={(e) => setActualCount(e.target.value)}
+            placeholder="Enter actual physical count"
+            required
+          />
+          {actualCount && selectedProduct && (
+            <p className="text-sm text-gray-600">
+              Delta: <strong>{parseInt(actualCount) - selectedProduct.quantity}</strong> units will be adjusted
+            </p>
+          )}
+          <div className="flex justify-end gap-3">
+            <Button type="button" variant="secondary" onClick={() => setShowStockCountModal(false)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Apply</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Adjustment Modal */}
+      <Modal isOpen={showAdjustModal} onClose={() => setShowAdjustModal(false)} title="Stock Adjustment (+/-)" size="sm">
+        <form onSubmit={handleAdjustment} className="space-y-4">
+          <p className="text-sm text-gray-600">
+            Current stock: <strong className="text-danger-600">{formatQuantity(selectedProduct?.quantity ?? 0)}</strong>
+          </p>
+          <Input
+            label="Adjustment (+/-)"
+            type="number"
+            value={adjustDelta}
+            onChange={(e) => setAdjustDelta(e.target.value)}
+            placeholder="e.g., +10 or -5"
+            required
+          />
+          <Input
+            label="Note"
+            value={adjustNote}
+            onChange={(e) => setAdjustNote(e.target.value)}
+            placeholder="Reason for adjustment"
+          />
+          {adjustDelta && selectedProduct && (
+            <p className="text-sm text-gray-600">
+              New stock: <strong>{selectedProduct.quantity + (parseInt(adjustDelta) || 0)}</strong>
+            </p>
+          )}
+          <div className="flex justify-end gap-3">
+            <Button type="button" variant="secondary" onClick={() => setShowAdjustModal(false)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Apply</Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  )
+}

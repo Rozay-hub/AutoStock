@@ -1,0 +1,120 @@
+import { Injectable, ForbiddenException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { EventLogEntity, DeviceRegistryEntity } from '../entities';
+import { SyncEventDto } from './sync.dto';
+
+@Injectable()
+export class SyncService {
+  constructor(
+    @InjectRepository(EventLogEntity)
+    private readonly eventLogRepo: Repository<EventLogEntity>,
+    @InjectRepository(DeviceRegistryEntity)
+    private readonly deviceRepo: Repository<DeviceRegistryEntity>,
+  ) {}
+
+  async sync(
+    businessId: string,
+    deviceId: string,
+    cursor: string | undefined,
+    events: SyncEventDto[],
+    userBusinessId: string,
+  ) {
+    // Business isolation: ensure device belongs to same business as user
+    if (businessId !== userBusinessId) {
+      throw new ForbiddenException('Business mismatch');
+    }
+
+    // Ingest events idempotently
+    let lastSeqAccepted = 0;
+
+    for (const event of events) {
+      // Check if event already exists (idempotent)
+      const existing = await this.eventLogRepo.findOne({
+        where: { event_id: event.event_id },
+      });
+
+      if (existing) {
+        lastSeqAccepted = Math.max(lastSeqAccepted, event.seq);
+        continue;
+      }
+
+      // Parse payload_json if it's a string
+      let payloadObj: object;
+      if (typeof event.payload_json === 'string') {
+        try {
+          payloadObj = JSON.parse(event.payload_json);
+        } catch {
+          payloadObj = { raw: event.payload_json };
+        }
+      } else {
+        payloadObj = event.payload_json as unknown as object;
+      }
+
+      const entry = this.eventLogRepo.create({
+        event_id: event.event_id,
+        business_id: businessId,
+        device_id: deviceId,
+        seq: event.seq,
+        event_type: event.event_type,
+        payload_json: payloadObj,
+        created_at: new Date(event.created_at),
+      });
+
+      await this.eventLogRepo.save(entry);
+      lastSeqAccepted = Math.max(lastSeqAccepted, event.seq);
+    }
+
+    // Update device last_seen
+    await this.deviceRepo.update(
+      { device_id: deviceId },
+      { last_seen_at: new Date() },
+    );
+
+    // Fetch remote events since cursor
+    const cursorSeq = cursor ? parseInt(cursor, 10) || 0 : 0;
+
+    const remoteEvents = await this.eventLogRepo
+      .createQueryBuilder('e')
+      .where('e.business_id = :businessId', { businessId })
+      .andWhere('e.server_seq > :cursorSeq', { cursorSeq })
+      .andWhere('e.device_id != :deviceId', { deviceId })
+      .orderBy('e.server_seq', 'ASC')
+      .limit(500)
+      .getMany();
+
+    // Determine new cursor
+    let newCursor = cursor || '0';
+    if (remoteEvents.length > 0) {
+      newCursor = remoteEvents[remoteEvents.length - 1].server_seq.toString();
+    } else if (events.length > 0) {
+      // If we ingested events but got none back, set cursor to latest server_seq
+      const latest = await this.eventLogRepo
+        .createQueryBuilder('e')
+        .where('e.business_id = :businessId', { businessId })
+        .orderBy('e.server_seq', 'DESC')
+        .limit(1)
+        .getOne();
+
+      if (latest) {
+        newCursor = latest.server_seq.toString();
+      }
+    }
+
+    return {
+      ack: { last_seq_accepted: lastSeqAccepted },
+      cursor: newCursor,
+      events: remoteEvents.map((e) => ({
+        event_id: e.event_id,
+        business_id: e.business_id,
+        device_id: e.device_id,
+        seq: e.seq,
+        event_type: e.event_type,
+        payload_json: typeof e.payload_json === 'object'
+          ? JSON.stringify(e.payload_json)
+          : e.payload_json,
+        created_at: e.created_at.toISOString(),
+      })),
+    };
+  }
+}

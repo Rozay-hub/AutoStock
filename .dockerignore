@@ -1,0 +1,7 @@
+node_modules
+npm-debug.log
+apps/*/dist
+apps/*/dist-electron
+.git
+.gitignore
+.vscode

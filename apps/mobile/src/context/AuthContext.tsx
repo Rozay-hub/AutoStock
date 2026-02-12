@@ -1,0 +1,112 @@
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { ensureSchema } from '../lib/db';
+import {
+  loginOnline, registerOwnerOnline, loginOffline, getCachedAuth, logout as doLogout,
+  type UserProfile, type AuthState,
+} from '../lib/auth';
+
+interface AuthContextValue {
+  user: UserProfile | null;
+  businessId: string | null;
+  businessName: string | null;
+  isOffline: boolean;
+  isLoading: boolean;
+  isInitialized: boolean;
+  error: string | null;
+  login: (emailOrPhone: string, password: string) => Promise<void>;
+  register: (p: { businessName: string; fullName: string; email: string; phone: string; password: string }) => Promise<void>;
+  logout: () => Promise<void>;
+  clearError: () => void;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [businessId, setBusinessId] = useState<string | null>(null);
+  const [businessName, setBusinessName] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isInitialized, setIsInitialized] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      ensureSchema();
+      const cached = getCachedAuth();
+      if (cached?.user) {
+        setUser(cached.user);
+        setBusinessId(cached.businessId);
+        setBusinessName(cached.businessName);
+        setIsOffline(true);
+      }
+    } catch (e: any) {
+      console.error('Init error:', e);
+    } finally {
+      setIsInitialized(true);
+    }
+  }, []);
+
+  const applyAuth = (state: AuthState) => {
+    setUser(state.user);
+    setBusinessId(state.businessId);
+    setBusinessName(state.businessName);
+    setIsOffline(state.isOffline);
+  };
+
+  const login = useCallback(async (emailOrPhone: string, password: string) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      // Try online first, then offline
+      try {
+        const state = await loginOnline(emailOrPhone, password);
+        applyAuth(state);
+      } catch {
+        const state = loginOffline(emailOrPhone, password);
+        applyAuth(state);
+      }
+    } catch (e: any) {
+      setError(e.message);
+      throw e;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const register = useCallback(async (p: { businessName: string; fullName: string; email: string; phone: string; password: string }) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const state = await registerOwnerOnline(p);
+      applyAuth(state);
+    } catch (e: any) {
+      setError(e.message);
+      throw e;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const logout = useCallback(async () => {
+    await doLogout();
+    setUser(null);
+    setBusinessId(null);
+    setBusinessName(null);
+    setIsOffline(false);
+  }, []);
+
+  const clearError = useCallback(() => setError(null), []);
+
+  return (
+    <AuthContext.Provider value={{ user, businessId, businessName, isOffline, isLoading, isInitialized, error, login, register, logout, clearError }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within AuthProvider');
+  return ctx;
+}

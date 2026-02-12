@@ -1,0 +1,253 @@
+/**
+ * Sync event helpers for creating outbox events from renderer mutations.
+ * Each helper creates an outbox event via IPC to the main process.
+ */
+
+function generateUUID(): string {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    const v = c === 'x' ? r : (r & 0x3) | 0x8
+    return v.toString(16)
+  })
+}
+
+async function emitEvent(eventType: string, payload: any): Promise<void> {
+  const seqResult = await window.electronAPI.sync.nextSeq()
+  if (!seqResult.success || seqResult.data === undefined) return
+
+  const deviceIdResult = await window.electronAPI.sync.deviceId()
+  if (!deviceIdResult.success || !deviceIdResult.data) return
+
+  const eventId = generateUUID()
+  const businessId = payload.business_id || payload.businessId || ''
+
+  await window.electronAPI.sync.createEvent({
+    eventId,
+    businessId,
+    deviceId: deviceIdResult.data,
+    seq: seqResult.data,
+    eventType,
+    payloadJson: JSON.stringify(payload),
+    createdAt: new Date().toISOString(),
+  })
+}
+
+// ============================================
+// Sale Events
+// ============================================
+
+export async function emitSaleCreated(params: {
+  saleId: string
+  businessId: string
+  soldByUserId: string
+  soldByRole: 'owner' | 'employee'
+  customerName: string | null
+  createdAt: string
+  paymentMethod: string
+  subtotal: number
+  discount: number
+  total: number
+  items: Array<{
+    productId?: string
+    setId?: string
+    name: string
+    qty: number
+    unitPrice: number
+    lineTotal: number
+    type: 'product' | 'set'
+  }>
+}): Promise<void> {
+  await emitEvent('SALE_CREATED', {
+    sale_id: params.saleId,
+    business_id: params.businessId,
+    sold_by_user_id: params.soldByUserId,
+    sold_by_role: params.soldByRole,
+    customer_name: params.customerName,
+    created_at: params.createdAt,
+    payment_method: params.paymentMethod,
+    totals: {
+      subtotal: params.subtotal,
+      discount: params.discount,
+      total: params.total,
+    },
+    items: params.items.map((i) => ({
+      product_id: i.productId,
+      set_id: i.setId,
+      name: i.name,
+      qty: i.qty,
+      unit_price: i.unitPrice,
+      line_total: i.lineTotal,
+      type: i.type,
+    })),
+  })
+}
+
+// ============================================
+// Inventory Movement Events
+// ============================================
+
+export async function emitInventoryMovement(params: {
+  movementId: string
+  productId: string
+  qtyDelta: number
+  reason: 'stock_in' | 'stock_out_sale' | 'adjustment' | 'stock_count'
+  note: string | null
+  performedByUserId: string
+  createdAt: string
+}): Promise<void> {
+  await emitEvent('INVENTORY_MOVEMENT_CREATED', {
+    movement_id: params.movementId,
+    product_id: params.productId,
+    qty_delta: params.qtyDelta,
+    reason: params.reason,
+    note: params.note,
+    performed_by_user_id: params.performedByUserId,
+    created_at: params.createdAt,
+  })
+}
+
+// ============================================
+// Product Events
+// ============================================
+
+export async function emitProductCreated(params: {
+  productId: string
+  businessId: string
+  engineTypeId: string | null
+  name: string
+  type: 'main' | 'conrod' | 'other'
+  price: number
+  costPrice: number
+  quantity: number
+  isActive: boolean
+  createdAt: string
+}): Promise<void> {
+  await emitEvent('PRODUCT_CREATED', {
+    product_id: params.productId,
+    business_id: params.businessId,
+    engine_type_id: params.engineTypeId,
+    name: params.name,
+    type: params.type,
+    price: params.price,
+    cost_price: params.costPrice,
+    quantity: params.quantity,
+    is_active: params.isActive,
+    created_at: params.createdAt,
+  })
+}
+
+export async function emitProductUpdated(params: {
+  productId: string
+  businessId: string
+  engineTypeId: string | null
+  name: string
+  type: 'main' | 'conrod' | 'other'
+  price: number
+  costPrice: number
+  isActive: boolean
+}): Promise<void> {
+  await emitEvent('PRODUCT_UPDATED', {
+    product_id: params.productId,
+    business_id: params.businessId,
+    engine_type_id: params.engineTypeId,
+    name: params.name,
+    type: params.type,
+    price: params.price,
+    cost_price: params.costPrice,
+    is_active: params.isActive,
+    updated_at: new Date().toISOString(),
+  })
+}
+
+// ============================================
+// Engine Type Events
+// ============================================
+
+export async function emitEngineTypeCreated(params: {
+  engineTypeId: string
+  businessId: string
+  name: string
+  createdAt: string
+}): Promise<void> {
+  await emitEvent('ENGINE_TYPE_CREATED', {
+    engine_type_id: params.engineTypeId,
+    business_id: params.businessId,
+    name: params.name,
+    created_at: params.createdAt,
+  })
+}
+
+export async function emitEngineTypeUpdated(params: {
+  engineTypeId: string
+  businessId: string
+  name: string
+}): Promise<void> {
+  await emitEvent('ENGINE_TYPE_UPDATED', {
+    engine_type_id: params.engineTypeId,
+    business_id: params.businessId,
+    name: params.name,
+    updated_at: new Date().toISOString(),
+  })
+}
+
+export async function emitEngineTypeDeactivated(params: {
+  engineTypeId: string
+  businessId: string
+}): Promise<void> {
+  await emitEvent('ENGINE_TYPE_DEACTIVATED', {
+    engine_type_id: params.engineTypeId,
+    business_id: params.businessId,
+    updated_at: new Date().toISOString(),
+  })
+}
+
+// ============================================
+// Set Events
+// ============================================
+
+export async function emitSetCreated(params: {
+  setId: string
+  businessId: string
+  engineTypeId: string | null
+  name: string
+  price: number
+  items: Array<{ productId: string; qtyRequired: number }>
+  createdAt: string
+}): Promise<void> {
+  await emitEvent('SET_CREATED', {
+    set_id: params.setId,
+    business_id: params.businessId,
+    engine_type_id: params.engineTypeId,
+    name: params.name,
+    price: params.price,
+    items: params.items.map((i) => ({
+      product_id: i.productId,
+      qty_required: i.qtyRequired,
+    })),
+    created_at: params.createdAt,
+  })
+}
+
+export async function emitSetUpdated(params: {
+  setId: string
+  businessId: string
+  engineTypeId: string | null
+  name: string
+  price: number
+  isActive: boolean
+  items: Array<{ productId: string; qtyRequired: number }>
+}): Promise<void> {
+  await emitEvent('SET_UPDATED', {
+    set_id: params.setId,
+    business_id: params.businessId,
+    engine_type_id: params.engineTypeId,
+    name: params.name,
+    price: params.price,
+    is_active: params.isActive,
+    items: params.items.map((i) => ({
+      product_id: i.productId,
+      qty_required: i.qtyRequired,
+    })),
+    updated_at: new Date().toISOString(),
+  })
+}

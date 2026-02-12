@@ -1,0 +1,63 @@
+{
+  "name": "@autostock/desktop",
+  "version": "1.0.0",
+  "description": "AutoStock Desktop - Electron app for inventory & sales management",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "concurrently \"npm run electron:compile -- --watch\" \"vite --port 5173 --strictPort\" \"wait-on http://localhost:5173 && wait-on dist-electron/main.js && electron-forge start\"",
+    "start": "electron-forge start",
+    "electron:compile": "tsc -p tsconfig.electron.json",
+    "build": "npm run electron:compile && vite build",
+    "preview": "vite preview",
+    "package": "electron-forge package",
+    "make": "electron-forge make"
+  },
+  "dependencies": {
+    "@autostock/core": "*",
+    "@autostock/schema": "*",
+    "bcryptjs": "^2.4.3",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^6.22.0",
+    "react-to-print": "^2.15.1",
+    "sql.js": "^1.10.0",
+    "uuid": "^9.0.1",
+    "zustand": "^4.5.0"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "^7.11.1",
+    "@electron-forge/plugin-auto-unpack-natives": "^7.11.1",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^20.11.0",
+    "@types/react": "^18.2.48",
+    "@types/react-dom": "^18.2.18",
+    "@types/uuid": "^9.0.7",
+    "@vitejs/plugin-react": "^4.2.1",
+    "autoprefixer": "^10.4.17",
+    "concurrently": "^8.2.2",
+    "electron": "^40.1.0",
+    "electron-builder": "^24.13.0",
+    "electron-squirrel-startup": "^1.0.1",
+    "electron-vite": "^5.0.0",
+    "postcss": "^8.4.35",
+    "tailwindcss": "^3.4.1",
+    "typescript": "^5.3.3",
+    "vite": "^5.0.12",
+    "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "com.autostock.app",
+    "productName": "AutoStock",
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": ["nsis"],
+      "icon": "public/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

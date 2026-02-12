@@ -1,0 +1,520 @@
+// Use CommonJS require to avoid ES module interop issues
+const initSqlJs = require('sql.js')
+const path = require('path')
+const { app } = require('electron')
+const fs = require('fs')
+
+let db: any = null
+let dbPath: string = ''
+
+export function getDatabase(): any {
+  if (!db) {
+    throw new Error('Database not initialized. Call initDatabase() first.')
+  }
+  return db
+}
+
+export async function initDatabase(): Promise<void> {
+  // Get user data path for storing database
+  const userDataPath = app.getPath('userData')
+  dbPath = path.join(userDataPath, 'autostock.db')
+
+  console.log('Database path:', dbPath)
+
+  // Ensure directory exists
+  if (!fs.existsSync(userDataPath)) {
+    fs.mkdirSync(userDataPath, { recursive: true })
+  }
+
+  // Initialize SQL.js
+  const SQL = await initSqlJs()
+
+  // Load existing database or create new one
+  if (fs.existsSync(dbPath)) {
+    const fileBuffer = fs.readFileSync(dbPath)
+    db = new SQL.Database(fileBuffer)
+  } else {
+    db = new SQL.Database()
+  }
+
+  // Run migrations
+  runMigrations()
+
+  // Save after initialization
+  saveDatabase()
+
+  console.log('Database initialized successfully')
+}
+
+export function saveDatabase(): void {
+  if (db && dbPath) {
+    const data = db.export()
+    const buffer = Buffer.from(data)
+    fs.writeFileSync(dbPath, buffer)
+  }
+}
+
+function runMigrations(): void {
+  if (!db) return
+
+  // Create migrations table if not exists
+  db.run(`
+    CREATE TABLE IF NOT EXISTS _migrations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `)
+
+  // Check if initial schema has been applied
+  const result = db.exec("SELECT * FROM _migrations WHERE name = '001_initial_schema'")
+
+  if (result.length === 0 || result[0].values.length === 0) {
+    console.log('Applying initial schema migration...')
+    applyInitialSchema()
+    db.run("INSERT INTO _migrations (name) VALUES ('001_initial_schema')")
+    saveDatabase()
+    console.log('Initial schema migration applied')
+  }
+
+  // Apply subsequent migrations
+  applyMigrationIfNeeded('002_invoices_sets_sales_updates', applyMigration002)
+  applyMigrationIfNeeded('003_batch_costing_profit', applyMigration003)
+  applyMigrationIfNeeded('004_sync_tables', applyMigration004)
+}
+
+function applyInitialSchema(): void {
+  if (!db) return
+
+  // Execute schema statements one by one
+  const statements = [
+    `CREATE TABLE IF NOT EXISTS businesses (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      address_street TEXT,
+      address_city TEXT,
+      address_state TEXT,
+      phone TEXT,
+      email TEXT,
+      logo_path TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      email TEXT,
+      phone TEXT,
+      password_hash TEXT NOT NULL,
+      role TEXT CHECK (role IN ('owner', 'employee')) NOT NULL,
+      is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS invite_codes (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      code TEXT NOT NULL UNIQUE,
+      used_by TEXT,
+      expires_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (used_by) REFERENCES users(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS engine_types (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      UNIQUE(business_id, name)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS products (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      engine_type_id TEXT,
+      name TEXT NOT NULL,
+      type TEXT CHECK (type IN ('main', 'conrod', 'other')) DEFAULT 'other',
+      price REAL DEFAULT 0,
+      cost_price REAL DEFAULT 0,
+      quantity INTEGER DEFAULT 0,
+      is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (engine_type_id) REFERENCES engine_types(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS sets (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      engine_type_id TEXT,
+      name TEXT NOT NULL,
+      price REAL DEFAULT 0,
+      is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (engine_type_id) REFERENCES engine_types(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS set_items (
+      id TEXT PRIMARY KEY,
+      set_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      qty_required INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (set_id) REFERENCES sets(id) ON DELETE CASCADE,
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      UNIQUE(set_id, product_id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS inventory_logs (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL,
+      action TEXT CHECK (action IN ('added', 'removed', 'sold', 'reset')) NOT NULL,
+      quantity INTEGER NOT NULL,
+      previous_quantity INTEGER NOT NULL,
+      new_quantity INTEGER NOT NULL,
+      performed_by TEXT NOT NULL,
+      performed_by_name TEXT NOT NULL,
+      note TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (performed_by) REFERENCES users(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS customers (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      phone TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      UNIQUE(business_id, name)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS sales (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      customer_id TEXT,
+      customer_name TEXT,
+      subtotal REAL DEFAULT 0,
+      total REAL DEFAULT 0,
+      payment_method TEXT,
+      created_by TEXT NOT NULL,
+      created_by_name TEXT NOT NULL,
+      created_by_role TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (customer_id) REFERENCES customers(id),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS sale_items (
+      id TEXT PRIMARY KEY,
+      sale_id TEXT NOT NULL,
+      product_id TEXT,
+      set_id TEXT,
+      quantity INTEGER NOT NULL,
+      unit_price REAL NOT NULL,
+      subtotal REAL NOT NULL,
+      cost_total REAL DEFAULT 0,
+      profit_total REAL DEFAULT 0,
+      item_name TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (set_id) REFERENCES sets(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS inventory_batches (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      qty_added INTEGER NOT NULL,
+      qty_remaining INTEGER NOT NULL,
+      unit_cost REAL NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS invoices (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      sale_id TEXT NOT NULL UNIQUE,
+      invoice_number INTEGER NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+      UNIQUE(business_id, invoice_number)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS payment_details (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL UNIQUE,
+      bank_name TEXT,
+      account_name TEXT,
+      account_number TEXT,
+      notes TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id)
+    )`,
+
+    // Indexes
+    'CREATE INDEX IF NOT EXISTS idx_users_business ON users(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)',
+    'CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone)',
+    'CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_products_engine ON products(engine_type_id)',
+    'CREATE INDEX IF NOT EXISTS idx_sales_business ON sales(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_sales_created_at ON sales(created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_sales_created_by ON sales(created_by)',
+    'CREATE INDEX IF NOT EXISTS idx_inventory_logs_product ON inventory_logs(product_id)',
+    'CREATE INDEX IF NOT EXISTS idx_customers_business ON customers(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_invoices_business ON invoices(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_invoices_sale ON invoices(sale_id)',
+    'CREATE INDEX IF NOT EXISTS idx_batches_product ON inventory_batches(product_id)',
+    'CREATE INDEX IF NOT EXISTS idx_batches_business ON inventory_batches(business_id)',
+  ]
+
+  for (const stmt of statements) {
+    db.run(stmt)
+  }
+}
+
+function applyMigrationIfNeeded(name: string, fn: () => void): void {
+  if (!db) return
+  const result = db.exec(`SELECT * FROM _migrations WHERE name = '${name}'`)
+  if (result.length === 0 || result[0].values.length === 0) {
+    console.log(`Applying migration: ${name}...`)
+    fn()
+    db.run('INSERT INTO _migrations (name) VALUES (?)', [name])
+    saveDatabase()
+    console.log(`Migration applied: ${name}`)
+  }
+}
+
+function columnExists(table: string, column: string): boolean {
+  if (!db) return false
+  const result = db.exec(`PRAGMA table_info(${table})`)
+  if (!result || result.length === 0) return false
+  const columns = result[0].values.map((row: any[]) => row[1])
+  return columns.includes(column)
+}
+
+function applyMigration002(): void {
+  if (!db) return
+
+  // Add qty_required to set_items
+  if (!columnExists('set_items', 'qty_required')) {
+    db.run('ALTER TABLE set_items ADD COLUMN qty_required INTEGER DEFAULT 1')
+  }
+
+  // Add payment_method to sales
+  if (!columnExists('sales', 'payment_method')) {
+    db.run('ALTER TABLE sales ADD COLUMN payment_method TEXT')
+  }
+
+  // Add cost_price to products
+  if (!columnExists('products', 'cost_price')) {
+    db.run('ALTER TABLE products ADD COLUMN cost_price REAL DEFAULT 0')
+  }
+
+  // Create invoices table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS invoices (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      sale_id TEXT NOT NULL UNIQUE,
+      invoice_number INTEGER NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+      UNIQUE(business_id, invoice_number)
+    )
+  `)
+
+  // Backfill main/conrod products for existing engine types
+  db.run(`
+    INSERT INTO products (id, business_id, engine_type_id, name, type, price, quantity)
+    SELECT hex(randomblob(16)), e.business_id, e.id, e.name || ' Main', 'main', 0, 0
+    FROM engine_types e
+    WHERE NOT EXISTS (
+      SELECT 1 FROM products p WHERE p.engine_type_id = e.id AND p.type = 'main'
+    )
+  `)
+
+  db.run(`
+    INSERT INTO products (id, business_id, engine_type_id, name, type, price, quantity)
+    SELECT hex(randomblob(16)), e.business_id, e.id, e.name || ' Conrod', 'conrod', 0, 0
+    FROM engine_types e
+    WHERE NOT EXISTS (
+      SELECT 1 FROM products p WHERE p.engine_type_id = e.id AND p.type = 'conrod'
+    )
+  `)
+
+  // Indexes
+  db.run('CREATE INDEX IF NOT EXISTS idx_invoices_business ON invoices(business_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_invoices_sale ON invoices(sale_id)')
+}
+
+function applyMigration003(): void {
+  if (!db) return
+
+  if (!columnExists('sale_items', 'cost_total')) {
+    db.run('ALTER TABLE sale_items ADD COLUMN cost_total REAL DEFAULT 0')
+  }
+  if (!columnExists('sale_items', 'profit_total')) {
+    db.run('ALTER TABLE sale_items ADD COLUMN profit_total REAL DEFAULT 0')
+  }
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS inventory_batches (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      qty_added INTEGER NOT NULL,
+      qty_remaining INTEGER NOT NULL,
+      unit_cost REAL NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    )
+  `)
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_batches_product ON inventory_batches(product_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_batches_business ON inventory_batches(business_id)')
+
+  // Seed batches for existing stock without batches
+  db.run(`
+    INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost)
+    SELECT hex(randomblob(16)), p.business_id, p.id, p.quantity, p.quantity, COALESCE(p.cost_price, 0)
+    FROM products p
+    WHERE p.quantity > 0
+      AND NOT EXISTS (
+        SELECT 1 FROM inventory_batches b WHERE b.product_id = p.id
+      )
+  `)
+
+  // Backfill cost_total for product sale items using current product cost_price
+  db.run(`
+    UPDATE sale_items
+    SET cost_total = (
+      SELECT COALESCE(p.cost_price, 0) * sale_items.quantity
+      FROM products p
+      WHERE p.id = sale_items.product_id
+    )
+    WHERE product_id IS NOT NULL
+  `)
+
+  // Backfill cost_total for set sale items using current component cost_price
+  db.run(`
+    UPDATE sale_items
+    SET cost_total = (
+      SELECT COALESCE(SUM(si.qty_required * sale_items.quantity * p.cost_price), 0)
+      FROM set_items si
+      JOIN products p ON p.id = si.product_id
+      WHERE si.set_id = sale_items.set_id
+    )
+    WHERE set_id IS NOT NULL
+  `)
+
+  // Backfill profit_total
+  db.run(`
+    UPDATE sale_items
+    SET profit_total = subtotal - COALESCE(cost_total, 0)
+  `)
+}
+
+function applyMigration004(): void {
+  if (!db) return
+
+  // Sync outbox: stores events pending upload
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sync_outbox (
+      event_id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      event_type TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      status TEXT DEFAULT 'pending' CHECK(status IN ('pending','sent','failed')),
+      retry_count INTEGER DEFAULT 0,
+      last_error TEXT
+    )
+  `)
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_sync_outbox_seq ON sync_outbox(seq)')
+
+  // Sync state: tracks cursor and device identity
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sync_state (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      device_id TEXT NOT NULL,
+      cursor TEXT DEFAULT '',
+      last_sync_at TEXT,
+      last_seq_sent INTEGER DEFAULT 0
+    )
+  `)
+
+  // Applied events: tracks remote events already applied locally
+  db.run(`
+    CREATE TABLE IF NOT EXISTS applied_events (
+      event_id TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    )
+  `)
+
+  // Cached auth: stores session for offline login
+  db.run(`
+    CREATE TABLE IF NOT EXISTS cached_auth (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      user_id TEXT NOT NULL,
+      business_id TEXT NOT NULL,
+      user_profile_json TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      last_online_login TEXT NOT NULL,
+      refresh_token_encrypted TEXT,
+      access_token_encrypted TEXT,
+      token_expires_at TEXT
+    )
+  `)
+
+  // Initialize device_id in sync_state
+  const crypto = require('crypto')
+  const deviceId = crypto.randomUUID()
+  db.run(
+    'INSERT OR IGNORE INTO sync_state (id, device_id, cursor, last_seq_sent) VALUES (1, ?, \'\', 0)',
+    [deviceId]
+  )
+}
+
+export function closeDatabase(): void {
+  if (db) {
+    saveDatabase()
+    db.close()
+    db = null
+  }
+}

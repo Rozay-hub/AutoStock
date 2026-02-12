@@ -1,0 +1,138 @@
+import { useEffect } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
+import { useAuthStore } from '@/store/authStore'
+
+// Auth pages
+import { LoginPage } from '@/pages/auth/LoginPage'
+import { OwnerSignupPage } from '@/pages/auth/OwnerSignupPage'
+import { EmployeeSignupPage } from '@/pages/auth/EmployeeSignupPage'
+
+// Dashboard
+import { DashboardPage } from '@/pages/dashboard/DashboardPage'
+
+// Inventory pages
+import { ProductsPage } from '@/pages/inventory/ProductsPage'
+import { SetsPage } from '@/pages/inventory/SetsPage'
+import { EngineTypesPage } from '@/pages/inventory/EngineTypesPage'
+
+// Sales pages
+import { NewSalePage } from '@/pages/sales/NewSalePage'
+import { SalesHistoryPage } from '@/pages/sales/SalesHistoryPage'
+import { SaleDetailsPage } from '@/pages/sales/SaleDetailsPage'
+
+// Settings pages
+import { BusinessSettingsPage } from '@/pages/settings/BusinessSettingsPage'
+import { PaymentSettingsPage } from '@/pages/settings/PaymentSettingsPage'
+import { EmployeesPage } from '@/pages/settings/EmployeesPage'
+import { ResetPage } from '@/pages/settings/ResetPage'
+
+// Reports
+import { ReportsPage } from '@/pages/reports/ReportsPage'
+
+// Reconciliation
+import { ReconciliationPage } from '@/pages/reconciliation/ReconciliationPage'
+
+// Layout
+import { AppLayout } from '@/components/layout/AppLayout'
+
+// Loading spinner
+function LoadingScreen() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-50">
+      <div className="flex flex-col items-center gap-4">
+        <div className="w-12 h-12 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+        <p className="text-gray-500">Loading AutoStock...</p>
+      </div>
+    </div>
+  )
+}
+
+// Protected route wrapper
+function ProtectedRoute({ ownerOnly = false }: { ownerOnly?: boolean }) {
+  const { user, isInitialized } = useAuthStore()
+
+  if (!isInitialized) {
+    return <LoadingScreen />
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />
+  }
+
+  if (ownerOnly && user.role !== 'owner') {
+    return <Navigate to="/sales/new" replace />
+  }
+
+  return <Outlet />
+}
+
+// Public route wrapper (redirect if authenticated)
+function PublicRoute() {
+  const { user, isInitialized } = useAuthStore()
+
+  if (!isInitialized) {
+    return <LoadingScreen />
+  }
+
+  if (user) {
+    // Redirect based on role
+    return <Navigate to={user.role === 'owner' ? '/dashboard' : '/sales/new'} replace />
+  }
+
+  return <Outlet />
+}
+
+export default function App() {
+  const { initialize, isInitialized } = useAuthStore()
+
+  useEffect(() => {
+    initialize()
+  }, [initialize])
+
+  if (!isInitialized) {
+    return <LoadingScreen />
+  }
+
+  return (
+    <BrowserRouter>
+      <Routes>
+        {/* Public routes (login/signup) */}
+        <Route element={<PublicRoute />}>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/signup" element={<OwnerSignupPage />} />
+          <Route path="/signup/employee" element={<EmployeeSignupPage />} />
+        </Route>
+
+        {/* Protected routes with layout */}
+        <Route element={<ProtectedRoute />}>
+          <Route element={<AppLayout />}>
+            {/* Employee accessible routes */}
+            <Route path="/sales/new" element={<NewSalePage />} />
+            <Route path="/sales/history" element={<SalesHistoryPage />} />
+            <Route path="/sales/:saleId" element={<SaleDetailsPage />} />
+            <Route path="/inventory/products" element={<ProductsPage />} />
+            <Route path="/inventory/sets" element={<SetsPage />} />
+
+            {/* Owner only routes */}
+            <Route element={<ProtectedRoute ownerOnly />}>
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/inventory/engine-types" element={<EngineTypesPage />} />
+              <Route path="/reconciliation" element={<ReconciliationPage />} />
+              <Route path="/reports" element={<ReportsPage />} />
+              <Route path="/settings/business" element={<BusinessSettingsPage />} />
+              <Route path="/settings/payment" element={<PaymentSettingsPage />} />
+              <Route path="/settings/employees" element={<EmployeesPage />} />
+              <Route path="/settings/reset" element={<ResetPage />} />
+            </Route>
+          </Route>
+        </Route>
+
+        {/* Redirect root to appropriate page */}
+        <Route path="/" element={<Navigate to="/login" replace />} />
+
+        {/* Catch all - 404 */}
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    </BrowserRouter>
+  )
+}

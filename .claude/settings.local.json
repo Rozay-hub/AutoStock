@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(xcopy:*)",
+      "Bash(copy:*)",
+      "Bash(copy vite.config.ts appsdesktop )",
+      "Bash(copy tsconfig.json appsdesktop )",
+      "Bash(copy tsconfig.electron.json appsdesktop )",
+      "Bash(copy tailwind.config.js appsdesktop )",
+      "Bash(copy postcss.config.js appsdesktop )",
+      "Bash(copy forge.config.js appsdesktop )",
+      "Bash(powershell -Command:*)",
+      "Bash(curl:*)",
+      "Bash(npx expo start:*)",
+      "Bash(cmd /c \"dir /AL C:\\\\Users\\\\USER\\\\Desktop\\\\AutoStock\\\\apps\\\\mobile\\\\node_modules 2>nul | findstr JUNCTION\")"
+    ]
+  }
+}

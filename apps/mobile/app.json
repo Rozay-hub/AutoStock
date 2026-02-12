@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "AutoStock",
+    "slug": "autostock-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#0b6ef9"
+    },
+    "assetBundlePatterns": ["**/*"],
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0b6ef9"
+      },
+      "package": "com.autostock.mobile"
+    },
+    "plugins": [
+      "expo-asset",
+      "expo-secure-store",
+      "expo-sqlite"
+    ],
+    "extra": {
+      "apiUrl": "http://192.168.0.134:3000",
+      "eas": {
+        "projectId": "autostock-mobile"
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "autostock-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AutoStock monorepo - Inventory, Sales & Sync for Nigerian auto parts businesses",
+  "workspaces": [
+    "packages/*",
+    "apps/desktop",
+    "apps/api"
+  ],
+  "scripts": {
+    "dev:desktop": "npm run dev -w apps/desktop",
+    "build:desktop": "npm run build -w apps/desktop",
+    "dev:api": "npm run dev -w apps/api",
+    "build:api": "npm run build -w apps/api",
+    "build:packages": "npm run build -w packages/schema && npm run build -w packages/core",
+    "dev:mobile": "cd apps/mobile && npx expo start",
+    "e2e:api": "node tests/e2e/run-api-e2e.mjs",
+    "test:e2e": "npm run e2e:api"
+  }
+}

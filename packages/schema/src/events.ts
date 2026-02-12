@@ -1,0 +1,211 @@
+// ============================================
+// Sync Event Types
+// ============================================
+
+export type SyncEventType =
+  | 'SALE_CREATED'
+  | 'INVENTORY_MOVEMENT_CREATED'
+  | 'PRODUCT_CREATED'
+  | 'PRODUCT_UPDATED'
+  | 'ENGINE_TYPE_CREATED'
+  | 'ENGINE_TYPE_UPDATED'
+  | 'ENGINE_TYPE_DEACTIVATED'
+  | 'SET_CREATED'
+  | 'SET_UPDATED';
+
+// ============================================
+// Event Payloads
+// ============================================
+
+export interface SaleCreatedPayload {
+  sale_id: string;
+  business_id: string;
+  sold_by_user_id: string;
+  sold_by_role: 'owner' | 'employee';
+  customer_name: string | null;
+  created_at: string;
+  payment_method: string;
+  totals: {
+    subtotal: number;
+    discount: number;
+    total: number;
+  };
+  items: SaleCreatedItem[];
+}
+
+export interface SaleCreatedItem {
+  product_id?: string;
+  set_id?: string;
+  name: string;
+  qty: number;
+  unit_price: number;
+  line_total: number;
+  type: 'product' | 'set';
+}
+
+export type InventoryMovementReason =
+  | 'stock_in'
+  | 'stock_out_sale'
+  | 'adjustment'
+  | 'stock_count';
+
+export interface InventoryMovementCreatedPayload {
+  movement_id: string;
+  product_id: string;
+  qty_delta: number;
+  reason: InventoryMovementReason;
+  note: string | null;
+  performed_by_user_id: string;
+  created_at: string;
+}
+
+export interface ProductCreatedPayload {
+  product_id: string;
+  business_id: string;
+  engine_type_id: string | null;
+  name: string;
+  type: 'main' | 'conrod' | 'other';
+  price: number;
+  cost_price: number;
+  quantity: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface ProductUpdatedPayload {
+  product_id: string;
+  business_id: string;
+  engine_type_id: string | null;
+  name: string;
+  type: 'main' | 'conrod' | 'other';
+  price: number;
+  cost_price: number;
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface EngineTypeCreatedPayload {
+  engine_type_id: string;
+  business_id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface EngineTypeUpdatedPayload {
+  engine_type_id: string;
+  business_id: string;
+  name: string;
+  updated_at: string;
+}
+
+export interface EngineTypeDeactivatedPayload {
+  engine_type_id: string;
+  business_id: string;
+  updated_at: string;
+}
+
+export interface SetCreatedPayload {
+  set_id: string;
+  business_id: string;
+  engine_type_id: string | null;
+  name: string;
+  price: number;
+  items: SetEventItem[];
+  created_at: string;
+}
+
+export interface SetUpdatedPayload {
+  set_id: string;
+  business_id: string;
+  engine_type_id: string | null;
+  name: string;
+  price: number;
+  is_active: boolean;
+  items: SetEventItem[];
+  updated_at: string;
+}
+
+export interface SetEventItem {
+  product_id: string;
+  qty_required: number;
+}
+
+// ============================================
+// Sync Event Wrapper
+// ============================================
+
+export interface SyncEvent {
+  event_id: string;
+  business_id: string;
+  device_id: string;
+  seq: number;
+  event_type: SyncEventType;
+  payload_json: string;
+  created_at: string;
+}
+
+// ============================================
+// Outbox Entry (client-side)
+// ============================================
+
+export type OutboxStatus = 'pending' | 'sent' | 'failed';
+
+export interface OutboxEntry extends SyncEvent {
+  status: OutboxStatus;
+  retry_count: number;
+  last_error: string | null;
+}
+
+// ============================================
+// Sync Request/Response
+// ============================================
+
+export interface SyncRequest {
+  business_id: string;
+  device_id: string;
+  cursor: string;
+  events: SyncEvent[];
+}
+
+export interface SyncResponse {
+  ack: {
+    last_seq_accepted: number;
+  };
+  cursor: string;
+  events: SyncEvent[];
+}
+
+// ============================================
+// Auth Types (shared between client & server)
+// ============================================
+
+export interface LoginRequest {
+  email_or_phone: string;
+  password: string;
+  device_id: string;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  refresh_token: string;
+  user_profile: {
+    id: string;
+    business_id: string;
+    full_name: string;
+    email: string | null;
+    phone: string | null;
+    role: 'owner' | 'employee';
+  };
+  server_time: string;
+  token_expires_at: string;
+}
+
+export interface RefreshRequest {
+  refresh_token: string;
+  device_id: string;
+}
+
+export interface RefreshResponse {
+  access_token: string;
+  token_expires_at: string;
+}

@@ -1,0 +1,227 @@
+import React, { useState, useCallback, useEffect } from 'react';
+import {
+  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, useWindowDimensions,
+} from 'react-native';
+import { useAuth } from '../context/AuthContext';
+import { query, run, getOne } from '../lib/db';
+
+interface BusinessData {
+  name: string;
+  address_street: string;
+  phone: string;
+  email: string;
+}
+
+interface PaymentDetailsData {
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+}
+
+export function BusinessSettingsScreen() {
+  const { businessId } = useAuth();
+  const { width } = useWindowDimensions();
+  const isTablet = width >= 768;
+
+  const [business, setBusiness] = useState<BusinessData>({ name: '', address_street: '', phone: '', email: '' });
+  const [payment, setPayment] = useState<PaymentDetailsData>({ bank_name: '', account_number: '', account_name: '' });
+  const [saving, setSaving] = useState(false);
+
+  const loadData = useCallback(() => {
+    if (!businessId) return;
+
+    // Ensure payment_details table exists
+    run(
+      `CREATE TABLE IF NOT EXISTS payment_details (id TEXT PRIMARY KEY, business_id TEXT NOT NULL, bank_name TEXT, account_number TEXT, account_name TEXT)`
+    );
+
+    // Load business
+    const biz = getOne<{ name: string; address_street: string; phone: string; email: string }>(
+      'SELECT name, address_street, phone, email FROM businesses WHERE id = ?',
+      [businessId]
+    );
+    if (biz) {
+      setBusiness({
+        name: biz.name || '',
+        address_street: biz.address_street || '',
+        phone: biz.phone || '',
+        email: biz.email || '',
+      });
+    }
+
+    // Load payment details
+    const pd = getOne<{ bank_name: string; account_number: string; account_name: string }>(
+      'SELECT bank_name, account_number, account_name FROM payment_details WHERE business_id = ?',
+      [businessId]
+    );
+    if (pd) {
+      setPayment({
+        bank_name: pd.bank_name || '',
+        account_number: pd.account_number || '',
+        account_name: pd.account_name || '',
+      });
+    }
+  }, [businessId]);
+
+  useEffect(() => { loadData(); }, [loadData]);
+
+  const handleSave = () => {
+    if (!businessId) return;
+    if (!business.name.trim()) {
+      Alert.alert('Validation', 'Business name is required');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      // Update business
+      run(
+        `UPDATE businesses SET name = ?, address_street = ?, phone = ?, email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [business.name.trim(), business.address_street.trim(), business.phone.trim(), business.email.trim(), businessId]
+      );
+
+      // Upsert payment details
+      run(
+        `INSERT OR REPLACE INTO payment_details (id, business_id, bank_name, account_number, account_name) VALUES (COALESCE((SELECT id FROM payment_details WHERE business_id = ?), ?), ?, ?, ?, ?)`,
+        [businessId, `pd-${businessId}`, businessId, payment.bank_name.trim(), payment.account_number.trim(), payment.account_name.trim()]
+      );
+
+      Alert.alert('Saved', 'Business settings updated successfully');
+    } catch (e: any) {
+      Alert.alert('Error', e.message || 'Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ScrollView style={styles.scroll} contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}>
+      {/* Business Info Section */}
+      <Text style={styles.sectionTitle}>BUSINESS INFO</Text>
+      <View style={styles.card}>
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>🏪 Business Name</Text>
+          <TextInput
+            style={styles.input}
+            value={business.name}
+            onChangeText={(t) => setBusiness((prev) => ({ ...prev, name: t }))}
+            placeholder="Enter business name"
+            placeholderTextColor="#9ca3af"
+          />
+        </View>
+        <View style={styles.fieldDivider} />
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>📍 Address</Text>
+          <TextInput
+            style={styles.input}
+            value={business.address_street}
+            onChangeText={(t) => setBusiness((prev) => ({ ...prev, address_street: t }))}
+            placeholder="Enter address"
+            placeholderTextColor="#9ca3af"
+          />
+        </View>
+        <View style={styles.fieldDivider} />
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>📱 Phone</Text>
+          <TextInput
+            style={styles.input}
+            value={business.phone}
+            onChangeText={(t) => setBusiness((prev) => ({ ...prev, phone: t }))}
+            placeholder="Enter phone number"
+            placeholderTextColor="#9ca3af"
+            keyboardType="phone-pad"
+          />
+        </View>
+        <View style={styles.fieldDivider} />
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>📧 Email</Text>
+          <TextInput
+            style={styles.input}
+            value={business.email}
+            onChangeText={(t) => setBusiness((prev) => ({ ...prev, email: t }))}
+            placeholder="Enter email address"
+            placeholderTextColor="#9ca3af"
+            keyboardType="email-address"
+            autoCapitalize="none"
+          />
+        </View>
+      </View>
+
+      {/* Payment Details Section */}
+      <Text style={styles.sectionTitle}>PAYMENT DETAILS (FOR RECEIPTS)</Text>
+      <View style={styles.card}>
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>🏦 Bank Name</Text>
+          <TextInput
+            style={styles.input}
+            value={payment.bank_name}
+            onChangeText={(t) => setPayment((prev) => ({ ...prev, bank_name: t }))}
+            placeholder="e.g. First Bank, GTBank"
+            placeholderTextColor="#9ca3af"
+          />
+        </View>
+        <View style={styles.fieldDivider} />
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>🔢 Account Number</Text>
+          <TextInput
+            style={styles.input}
+            value={payment.account_number}
+            onChangeText={(t) => setPayment((prev) => ({ ...prev, account_number: t }))}
+            placeholder="Enter account number"
+            placeholderTextColor="#9ca3af"
+            keyboardType="numeric"
+          />
+        </View>
+        <View style={styles.fieldDivider} />
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>👤 Account Name</Text>
+          <TextInput
+            style={styles.input}
+            value={payment.account_name}
+            onChangeText={(t) => setPayment((prev) => ({ ...prev, account_name: t }))}
+            placeholder="Enter account name"
+            placeholderTextColor="#9ca3af"
+          />
+        </View>
+      </View>
+
+      {/* Save Button */}
+      <TouchableOpacity
+        style={[styles.saveBtn, saving && { opacity: 0.7 }]}
+        onPress={handleSave}
+        disabled={saving}
+        activeOpacity={0.7}
+      >
+        <Text style={styles.saveBtnText}>{saving ? 'Saving...' : 'Save Changes'}</Text>
+      </TouchableOpacity>
+
+      <View style={{ height: 40 }} />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: { flex: 1, backgroundColor: '#f0f4fa' },
+  container: { padding: 16, paddingBottom: 32 },
+  containerTablet: { maxWidth: 500, alignSelf: 'center' as const, width: '100%', paddingHorizontal: 24 },
+  sectionTitle: {
+    fontSize: 11, fontWeight: '700', color: '#6b7280', letterSpacing: 1.2,
+    marginBottom: 8, marginLeft: 4, marginTop: 20,
+  },
+  card: {
+    backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden',
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
+  },
+  fieldGroup: { paddingHorizontal: 16, paddingVertical: 14 },
+  fieldDivider: { height: 1, backgroundColor: '#f3f4f6', marginHorizontal: 16 },
+  fieldLabel: { fontSize: 12, fontWeight: '600', color: '#6b7280', marginBottom: 8 },
+  input: {
+    fontSize: 15, fontWeight: '500', color: '#0c1220', padding: 0,
+  },
+  saveBtn: {
+    backgroundColor: '#0b6ef9', borderRadius: 14, paddingVertical: 16, alignItems: 'center',
+    marginTop: 28,
+    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+  },
+  saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+});

@@ -1,0 +1,17 @@
+{
+  "name": "@autostock/core",
+  "version": "1.0.0",
+  "description": "Shared business logic for AutoStock",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@autostock/schema": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3"
+  }
+}
