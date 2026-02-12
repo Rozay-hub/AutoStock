@@ -71,6 +71,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       password: string;
     }) => ipcRenderer.invoke('auth:register-owner-online', params),
     getCached: () => ipcRenderer.invoke('auth:cached'),
+    restoreSession: () => ipcRenderer.invoke('auth:restore-session'),
     logout: () => ipcRenderer.invoke('auth:logout'),
   },
 })
@@ -103,6 +104,7 @@ declare global {
         loginOffline: (emailOrPhone: string, password: string) => Promise<{ success: boolean; data?: any; error?: string }>
         registerOwnerOnline: (params: { businessName: string; fullName: string; email: string; phone: string; password: string }) => Promise<{ success: boolean; data?: any; error?: string }>
         getCached: () => Promise<{ success: boolean; data?: any; error?: string }>
+        restoreSession: () => Promise<{ success: boolean; data?: { restored: boolean }; error?: string }>
         logout: () => Promise<{ success: boolean; error?: string }>
       }
     }

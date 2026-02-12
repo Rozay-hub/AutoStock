@@ -83,6 +83,9 @@ export const useAuthStore = create<AuthState>()(
           )
 
           set({ user, business, isInitialized: true })
+
+          // Restore tokens in main process and start auto-sync
+          window.electronAPI.auth.restoreSession().catch(() => {})
         } catch (error: any) {
           console.error('Failed to initialize auth:', error)
           set({ isInitialized: true, error: error.message })

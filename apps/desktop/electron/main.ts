@@ -18,6 +18,7 @@ import {
   loginOffline,
   registerOwnerOnline,
   getCachedAuth,
+  restoreSession,
   startAutoSync,
   stopAutoSync,
   setTokens,
@@ -69,6 +70,9 @@ function createWindow() {
 app.whenReady().then(async () => {
   // Initialize database (async for sql.js)
   await initDatabase()
+
+  // Restore tokens from cached_auth and start auto-sync if valid session exists
+  restoreSession()
 
   createWindow()
 
@@ -448,6 +452,15 @@ ipcMain.handle('auth:cached', async () => {
   try {
     const result = getCachedAuth()
     return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('auth:restore-session', async () => {
+  try {
+    const restored = restoreSession()
+    return { success: true, data: { restored } }
   } catch (error: any) {
     return { success: false, error: error.message }
   }

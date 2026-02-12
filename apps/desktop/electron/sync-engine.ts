@@ -122,11 +122,11 @@ export function getSyncStatus(): {
 
 async function checkOnline(): Promise<boolean> {
   try {
-    const response = await fetch(`${API_BASE_URL}/auth/login`, {
-      method: 'HEAD',
+    const response = await fetch(`${API_BASE_URL}/health`, {
+      method: 'GET',
       signal: AbortSignal.timeout(5000),
     })
-    return true
+    return response.ok
   } catch {
     return false
   }
@@ -285,9 +285,10 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     }
 
     // Update cursor and last_sync_at
+    const newSeq = syncResponse.ack.last_seq_accepted ?? 0
     db.run(
-      'UPDATE sync_state SET cursor = ?, last_sync_at = ?, last_seq_sent = MAX(last_seq_sent, ?) WHERE id = 1',
-      [syncResponse.cursor, new Date().toISOString(), syncResponse.ack.last_seq_accepted]
+      'UPDATE sync_state SET cursor = ?, last_sync_at = ?, last_seq_sent = CASE WHEN ? > last_seq_sent THEN ? ELSE last_seq_sent END WHERE id = 1',
+      [syncResponse.cursor, new Date().toISOString(), newSeq, newSeq]
     )
 
     // Apply remote events
@@ -698,12 +699,41 @@ export function loginOffline(emailOrPhone: string, password: string): any {
 
 export function getCachedAuth(): any {
   const db = getDatabase()
-  const result = db.exec('SELECT user_profile_json, last_online_login FROM cached_auth WHERE id = 1')
+  const result = db.exec('SELECT user_profile_json, last_online_login, refresh_token_encrypted, access_token_encrypted FROM cached_auth WHERE id = 1')
   if (result.length === 0 || result[0].values.length === 0) {
     return null
   }
   return {
     user_profile: JSON.parse(result[0].values[0][0] as string),
     last_online_login: result[0].values[0][1] as string,
+    refresh_token: result[0].values[0][2] as string | null,
+    access_token: result[0].values[0][3] as string | null,
   }
+}
+
+export function restoreSession(): boolean {
+  const cached = getCachedAuth()
+  if (!cached) return false
+
+  // Check 30-day expiry
+  const lastLogin = new Date(cached.last_online_login)
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+  if (lastLogin < thirtyDaysAgo) return false
+
+  // Restore tokens into memory
+  if (cached.access_token) {
+    accessToken = cached.access_token
+  }
+  if (cached.refresh_token) {
+    refreshToken = cached.refresh_token
+  }
+
+  // Start auto sync if we have tokens
+  if (accessToken) {
+    startAutoSync()
+    // Trigger an immediate sync
+    syncNow().catch(() => {})
+  }
+
+  return true
 }
