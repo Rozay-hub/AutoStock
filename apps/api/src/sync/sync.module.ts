@@ -2,12 +2,12 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SyncController } from './sync.controller';
 import { SyncService } from './sync.service';
-import { EventLogEntity, DeviceRegistryEntity } from '../entities';
+import { EventLogEntity, DeviceRegistryEntity, UserEntity } from '../entities';
 import { AuthModule } from '../auth/auth.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([EventLogEntity, DeviceRegistryEntity]),
+    TypeOrmModule.forFeature([EventLogEntity, DeviceRegistryEntity, UserEntity]),
     AuthModule,
   ],
   controllers: [SyncController],
