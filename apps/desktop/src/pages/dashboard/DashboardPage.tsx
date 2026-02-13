@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/ui'
 import { formatNaira, formatQuantity } from '@/lib/currency'
@@ -46,11 +46,7 @@ export function DashboardPage() {
   const [unsyncedCount, setUnsyncedCount] = useState(0)
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
 
-  useEffect(() => {
-    loadDashboardData()
-  }, [business])
-
-  const loadDashboardData = async () => {
+  const loadDashboardData = useCallback(async () => {
     if (!business) return
     try {
       const [todayMetrics, weekMetrics, monthMetrics, lowStockRows, productCountRows, stockRows, lowStockCountRows] = await Promise.all([
@@ -108,7 +104,27 @@ export function DashboardPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [business])
+
+  useEffect(() => {
+    loadDashboardData()
+  }, [loadDashboardData])
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      loadDashboardData()
+    }, 5000)
+
+    const onWindowFocus = () => {
+      loadDashboardData()
+    }
+    window.addEventListener('focus', onWindowFocus)
+
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('focus', onWindowFocus)
+    }
+  }, [loadDashboardData])
 
   const toggleProfitVisibility = () => {
     const next = !showProfit
@@ -166,7 +182,7 @@ export function DashboardPage() {
         <Card className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 text-white border-0">
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <p className="text-xs uppercase tracking-widest text-gray-300">Today Profit</p>
+              <p className="text-xs uppercase tracking-widest text-gray-300">Today Revenue</p>
               <button
                 onClick={toggleProfitVisibility}
                 className="p-1.5 rounded-full bg-white/10 text-white hover:bg-white/20"
@@ -203,7 +219,7 @@ export function DashboardPage() {
             <p className="text-3xl font-semibold">{showProfit ? formatNaira(today.revenue) : '••••'}</p>
             <div className="flex items-center justify-between text-sm text-gray-300">
               <span>{today.salesCount} sales</span>
-              <span>Avg Profit {showProfit ? formatNaira(today.avgOrderValue) : '••••'}</span>
+              <span>Avg Order {showProfit ? formatNaira(today.avgOrderValue) : '••••'}</span>
             </div>
           </div>
         </Card>
@@ -222,7 +238,7 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
         <Card>
           <div className="space-y-2">
-            <p className="text-xs uppercase tracking-widest text-gray-500">Week Profit</p>
+            <p className="text-xs uppercase tracking-widest text-gray-500">Week Revenue</p>
             <p className="text-2xl font-semibold text-gray-900">{showProfit ? formatNaira(week.revenue) : '••••'}</p>
             <p className="text-xs text-gray-500">{week.salesCount} sales</p>
           </div>
@@ -259,8 +275,8 @@ export function DashboardPage() {
         <Card className="lg:col-span-2">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-lg font-semibold text-gray-900">Top Profit Products (Week)</h2>
-              <p className="text-sm text-gray-500">Highest profit contributors</p>
+              <h2 className="text-lg font-semibold text-gray-900">Top Revenue Products (Week)</h2>
+              <p className="text-sm text-gray-500">Highest revenue contributors</p>
             </div>
             <Link to="/reports?range=week" className="text-sm text-primary-600 font-medium">
               View report
@@ -307,8 +323,8 @@ export function DashboardPage() {
       <Card>
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h2 className="text-lg font-semibold text-gray-900">Top Profit Products (Month)</h2>
-            <p className="text-sm text-gray-500">Highest profit contributors</p>
+            <h2 className="text-lg font-semibold text-gray-900">Top Revenue Products (Month)</h2>
+            <p className="text-sm text-gray-500">Highest revenue contributors</p>
           </div>
           <Link to="/reports?range=month" className="text-sm text-primary-600 font-medium">
             View report

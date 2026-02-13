@@ -5,6 +5,7 @@ import { useAuthStore } from '@/store/authStore'
 
 export function BusinessSettingsPage() {
   const { business, refreshUser } = useAuthStore()
+  const [serverUrl, setServerUrl] = useState('Loading...')
   const [formData, setFormData] = useState({
     name: '',
     address_street: '',
@@ -37,6 +38,25 @@ export function BusinessSettingsPage() {
       setInitialData(next)
     }
   }, [business])
+
+  useEffect(() => {
+    let active = true
+    window.electronAPI.getServerUrl()
+      .then((result) => {
+        if (!active) return
+        if (result.success && result.data) {
+          setServerUrl(result.data)
+        } else {
+          setServerUrl('Unavailable')
+        }
+      })
+      .catch(() => {
+        if (active) setServerUrl('Unavailable')
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const isDirty = JSON.stringify(formData) !== JSON.stringify(initialData)
 
@@ -107,6 +127,16 @@ export function BusinessSettingsPage() {
             Save Changes
           </Button>
         </form>
+      </Card>
+
+      <Card>
+        <div className="max-w-lg">
+          <h2 className="text-lg font-semibold text-gray-900">Server</h2>
+          <p className="text-sm text-gray-500 mt-1">Current API endpoint used for auth and sync.</p>
+          <p className="mt-3 text-sm font-mono break-all bg-gray-50 border border-gray-200 rounded-lg p-3">
+            {serverUrl}
+          </p>
+        </div>
       </Card>
     </div>
   )

@@ -3,6 +3,7 @@ const fs = require('fs');
 
 module.exports = {
   packagerConfig: {
+    name: 'AutoStock',
     asar: false,
     icon: './public/icon',
     afterCopy: [(buildPath, electronVersion, platform, arch, callback) => {

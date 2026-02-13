@@ -12,6 +12,8 @@ interface Window {
     exportPdf: (options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
     printInvoice: (html: string) => Promise<{ success: boolean; error?: string }>
     exportInvoicePdf: (html: string, options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
+    getAppVersion: () => Promise<{ success: boolean; data?: string; error?: string }>
+    getServerUrl: () => Promise<{ success: boolean; data?: string; error?: string }>
     sync: {
       now: () => Promise<{ success: boolean; error?: string }>
       status: () => Promise<{ success: boolean; data?: { pendingCount: number; failedCount: number; lastSyncAt: string | null; cursor: string; isOnline: boolean; isSyncing: boolean }; error?: string }>
@@ -25,8 +27,14 @@ interface Window {
       loginOnline: (emailOrPhone: string, password: string) => Promise<{ success: boolean; data?: any; error?: string }>
       loginOffline: (emailOrPhone: string, password: string) => Promise<{ success: boolean; data?: any; error?: string }>
       registerOwnerOnline: (params: { businessName: string; fullName: string; email: string; phone: string; password: string }) => Promise<{ success: boolean; data?: any; error?: string }>
+      registerEmployeeOnline: (params: { fullName: string; email: string; phone: string; password: string; inviteCode: string }) => Promise<{ success: boolean; data?: any; error?: string }>
       getCached: () => Promise<{ success: boolean; data?: any; error?: string }>
+      restoreSession: () => Promise<{ success: boolean; data?: { restored: boolean }; error?: string }>
       logout: () => Promise<{ success: boolean; error?: string }>
+    }
+    invites: {
+      generateOnline: () => Promise<{ success: boolean; data?: any; error?: string }>
+      validateOnline: (code: string) => Promise<{ success: boolean; data?: any; error?: string }>
     }
   }
 }

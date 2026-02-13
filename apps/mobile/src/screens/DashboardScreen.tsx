@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, useWindowDimensions,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, useWindowDimensions, Alert,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
@@ -56,7 +56,12 @@ export function DashboardScreen({ navigation }: any) {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await syncNow().catch(() => {});
+    const result = await syncNow().catch((e: any) => ({ success: false, error: e?.message || 'Sync failed' }));
+    if (result.success) {
+      Alert.alert('Sync Complete', 'All data synced successfully');
+    } else if (result.error && result.error !== 'Sync already in progress') {
+      Alert.alert('Sync Failed', result.error);
+    }
     loadData();
     setRefreshing(false);
   };

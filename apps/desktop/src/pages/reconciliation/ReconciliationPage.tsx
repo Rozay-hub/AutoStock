@@ -104,6 +104,7 @@ export function ReconciliationPage() {
       )
 
       await emitInventoryMovement({
+        businessId: business.id,
         movementId,
         productId: selectedProduct.id,
         qtyDelta: delta,
@@ -150,6 +151,7 @@ export function ReconciliationPage() {
       )
 
       await emitInventoryMovement({
+        businessId: business.id,
         movementId,
         productId: selectedProduct.id,
         qtyDelta: delta,

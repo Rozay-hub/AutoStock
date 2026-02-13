@@ -1,6 +1,27 @@
 import Constants from 'expo-constants';
 
-const API_URL = (Constants.expoConfig?.extra as any)?.apiUrl || 'https://autostockapi-production.up.railway.app';
+const DEFAULT_API_URL = 'https://autostockapi-production.up.railway.app';
+
+function normalizeApiUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return DEFAULT_API_URL;
+  const withScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.protocol}//${parsed.host}${pathname}`;
+  } catch {
+    return DEFAULT_API_URL;
+  }
+}
+
+const API_URL = normalizeApiUrl(
+  process.env.EXPO_PUBLIC_API_URL ||
+  (Constants.expoConfig?.extra as any)?.apiUrl ||
+  DEFAULT_API_URL
+);
+
+console.log(`[AutoStock Mobile] API base URL: ${API_URL}`);
 
 export function getApiUrl(): string { return API_URL; }
 
@@ -23,8 +44,20 @@ export async function apiPost<T = any>(path: string, body: any, token?: string):
 }
 
 export async function checkOnline(): Promise<boolean> {
+  const healthUrl = `${API_URL}/health`;
   try {
-    const res = await fetch(`${API_URL}/health`, { method: 'GET', signal: AbortSignal.timeout(5000) });
+    if (typeof AbortController !== 'undefined') {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(healthUrl, { method: 'GET', signal: controller.signal });
+        return res.ok;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    const res = await fetch(healthUrl, { method: 'GET' });
     return res.ok;
   } catch {
     return false;

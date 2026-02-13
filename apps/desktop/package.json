@@ -4,7 +4,8 @@
   "description": "AutoStock Desktop - Electron app for inventory & sales management",
   "main": "dist-electron/main.js",
   "scripts": {
-    "dev": "concurrently \"npm run electron:compile -- --watch\" \"vite --port 5173 --strictPort\" \"wait-on http://localhost:5173 && wait-on dist-electron/main.js && electron-forge start\"",
+    "dev:clean-port": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$lines = netstat -ano | Select-String ':5173\\s+.*LISTENING'; foreach ($line in $lines) { $parts = ($line -split '\\s+'); $pid = $parts[$parts.Length-1]; if ($pid -match '^[0-9]+$') { Stop-Process -Id ([int]$pid) -Force -ErrorAction SilentlyContinue } }; exit 0\"",
+    "dev": "npm run dev:clean-port && concurrently \"npm run electron:compile -- --watch\" \"vite --port 5173 --strictPort\" \"wait-on http://localhost:5173 && wait-on dist-electron/main.js && electron-forge start\"",
     "start": "electron-forge start",
     "electron:compile": "tsc -p tsconfig.electron.json",
     "build": "npm run electron:compile && vite build",
@@ -52,6 +53,17 @@
     "directories": {
       "output": "release"
     },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "public/**/*",
+      "node_modules/**/*",
+      "package.json",
+      "!release{,/**/*}",
+      "!out{,/**/*}",
+      "!desktop-dev.log",
+      "!packaged-run.log"
+    ],
     "win": {
       "target": [
         "nsis"

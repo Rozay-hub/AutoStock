@@ -26,8 +26,29 @@ export async function initDatabase(): Promise<void> {
     fs.mkdirSync(userDataPath, { recursive: true })
   }
 
+  // Resolve sql.js wasm path for both dev and packaged builds.
+  const wasmCandidates = [
+    path.resolve(__dirname, '../../node_modules/sql.js/dist/sql-wasm.wasm'),
+    path.resolve(__dirname, '../../../node_modules/sql.js/dist/sql-wasm.wasm'),
+    path.resolve(__dirname, '../../../../node_modules/sql.js/dist/sql-wasm.wasm'),
+    path.resolve(process.resourcesPath || '', 'app/node_modules/sql.js/dist/sql-wasm.wasm'),
+    path.resolve(process.resourcesPath || '', 'node_modules/sql.js/dist/sql-wasm.wasm'),
+  ]
+  const wasmPath = wasmCandidates.find((candidate) => candidate && fs.existsSync(candidate))
+  if (wasmPath) {
+    console.log('sql.js wasm path:', wasmPath)
+  } else {
+    console.warn('sql.js wasm path not found in expected locations; using default resolver')
+  }
+
   // Initialize SQL.js
-  const SQL = await initSqlJs()
+  const SQL = await initSqlJs(
+    wasmPath
+      ? {
+          locateFile: (file: string) => (file === 'sql-wasm.wasm' ? wasmPath : file),
+        }
+      : undefined
+  )
 
   // Load existing database or create new one
   if (fs.existsSync(dbPath)) {
@@ -81,6 +102,7 @@ function runMigrations(): void {
   applyMigrationIfNeeded('002_invoices_sets_sales_updates', applyMigration002)
   applyMigrationIfNeeded('003_batch_costing_profit', applyMigration003)
   applyMigrationIfNeeded('004_sync_tables', applyMigration004)
+  applyMigrationIfNeeded('005_repair_sale_item_cost_profit', applyMigration005)
 }
 
 function applyInitialSchema(): void {
@@ -509,6 +531,46 @@ function applyMigration004(): void {
     'INSERT OR IGNORE INTO sync_state (id, device_id, cursor, last_seq_sent) VALUES (1, ?, \'\', 0)',
     [deviceId]
   )
+}
+
+function applyMigration005(): void {
+  if (!db) return
+
+  db.run(`
+    UPDATE sale_items
+    SET cost_total = (
+      SELECT COALESCE(p.cost_price, 0) * sale_items.quantity
+      FROM products p
+      WHERE p.id = sale_items.product_id
+    )
+    WHERE product_id IS NOT NULL
+      AND subtotal > 0
+      AND (cost_total IS NULL OR cost_total = 0)
+  `)
+
+  db.run(`
+    UPDATE sale_items
+    SET cost_total = (
+      SELECT COALESCE(SUM(si.qty_required * sale_items.quantity * p.cost_price), 0)
+      FROM set_items si
+      JOIN products p ON p.id = si.product_id
+      WHERE si.set_id = sale_items.set_id
+    )
+    WHERE set_id IS NOT NULL
+      AND subtotal > 0
+      AND (cost_total IS NULL OR cost_total = 0)
+  `)
+
+  db.run(`
+    UPDATE sale_items
+    SET profit_total = subtotal - COALESCE(cost_total, 0)
+    WHERE subtotal > 0
+      AND (
+        profit_total IS NULL
+        OR profit_total = 0
+        OR ABS(profit_total - subtotal) < 0.0001
+      )
+  `)
 }
 
 export function closeDatabase(): void {

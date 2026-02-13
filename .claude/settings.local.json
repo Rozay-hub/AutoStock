@@ -23,7 +23,8 @@
       "Bash(npm install:*)",
       "Bash(npx electron-forge make:*)",
       "Bash(eas credentials:*)",
-      "Bash(npm run build:desktop:*)"
+      "Bash(npm run build:desktop:*)",
+      "Bash(npx vite:*)"
     ]
   }
 }

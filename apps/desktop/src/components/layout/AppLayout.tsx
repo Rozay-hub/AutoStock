@@ -162,7 +162,11 @@ function SyncStatusBar() {
   const handleSync = async () => {
     setSyncing(true)
     try {
-      await window.electronAPI.sync.now()
+      const result = await window.electronAPI.sync.now()
+      if (!result.success) {
+        const message = result.error || 'Sync failed'
+        window.alert(message === 'Authentication expired' ? 'Session expired. Please log in online again.' : message)
+      }
       await refreshStatus()
     } catch {} finally {
       setSyncing(false)

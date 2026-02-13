@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
+import { EmployeeRegisterScreen } from './src/screens/EmployeeRegisterScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import { NewSaleScreen } from './src/screens/NewSaleScreen';
 import { ProductsScreen } from './src/screens/ProductsScreen';
@@ -169,6 +170,7 @@ function RootNavigator() {
         <>
           <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
           <Stack.Screen name="Register" component={RegisterScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="EmployeeRegister" component={EmployeeRegisterScreen} options={{ headerShown: false }} />
         </>
       )}
     </Stack.Navigator>

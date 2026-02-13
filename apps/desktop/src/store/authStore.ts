@@ -3,7 +3,6 @@ import { persist } from 'zustand/middleware'
 import type { User, Business, Session } from '@/types'
 import { getOne, run } from '@/lib/db'
 import { v4 as uuid } from 'uuid'
-import bcrypt from 'bcryptjs'
 
 interface AuthState {
   user: User | null
@@ -14,7 +13,6 @@ interface AuthState {
   isOffline: boolean
   error: string | null
 
-  // Actions
   initialize: () => Promise<void>
   login: (emailOrPhone: string, password: string, rememberMe: boolean) => Promise<void>
   logout: () => Promise<void>
@@ -38,6 +36,62 @@ interface AuthState {
 
 const SESSION_DURATION_DAYS = 30
 
+async function upsertLocalUserAndBusiness(profile: any, businessNameHint?: string): Promise<void> {
+  await run(
+    `INSERT OR REPLACE INTO users (id, business_id, full_name, email, phone, password_hash, role, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, COALESCE((SELECT password_hash FROM users WHERE id = ?), ''), ?, 1,
+       COALESCE((SELECT created_at FROM users WHERE id = ?), CURRENT_TIMESTAMP), CURRENT_TIMESTAMP)`,
+    [profile.id, profile.business_id, profile.full_name, profile.email, profile.phone, profile.id, profile.role, profile.id]
+  )
+
+  await run(
+    `INSERT OR REPLACE INTO businesses (id, name, address_street, address_city, address_state, phone, email, logo_path, created_at, updated_at)
+     VALUES (
+       ?,
+       COALESCE((SELECT name FROM businesses WHERE id = ?), ?),
+       (SELECT address_street FROM businesses WHERE id = ?),
+       (SELECT address_city FROM businesses WHERE id = ?),
+       (SELECT address_state FROM businesses WHERE id = ?),
+       COALESCE((SELECT phone FROM businesses WHERE id = ?), ?),
+       COALESCE((SELECT email FROM businesses WHERE id = ?), ?),
+       (SELECT logo_path FROM businesses WHERE id = ?),
+       COALESCE((SELECT created_at FROM businesses WHERE id = ?), CURRENT_TIMESTAMP),
+       CURRENT_TIMESTAMP
+     )`,
+    [
+      profile.business_id,
+      profile.business_id,
+      businessNameHint || `${profile.full_name}'s Business`,
+      profile.business_id,
+      profile.business_id,
+      profile.business_id,
+      profile.business_id, profile.phone || null,
+      profile.business_id, profile.email || null,
+      profile.business_id,
+      profile.business_id,
+    ]
+  )
+}
+
+async function createRememberSession(userId: string, rememberMe: boolean): Promise<Session | null> {
+  if (!rememberMe) return null
+  const sessionId = uuid()
+  const expiresAt = new Date()
+  expiresAt.setDate(expiresAt.getDate() + SESSION_DURATION_DAYS)
+
+  await run(
+    'INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)',
+    [sessionId, userId, expiresAt.toISOString()]
+  )
+
+  return {
+    id: sessionId,
+    user_id: userId,
+    expires_at: expiresAt.toISOString(),
+    created_at: new Date().toISOString(),
+  }
+}
+
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
@@ -58,33 +112,21 @@ export const useAuthStore = create<AuthState>()(
             return
           }
 
-          // Check if session is expired
           if (new Date(session.expires_at) < new Date()) {
-            // Session expired, clean up
             await run('DELETE FROM sessions WHERE id = ?', [session.id])
             set({ user: null, business: null, session: null, isInitialized: true })
             return
           }
 
-          // Load user and business
-          const user = await getOne<User>(
-            'SELECT * FROM users WHERE id = ? AND is_active = 1',
-            [session.user_id]
-          )
-
+          const user = await getOne<User>('SELECT * FROM users WHERE id = ? AND is_active = 1', [session.user_id])
           if (!user) {
             set({ user: null, business: null, session: null, isInitialized: true })
             return
           }
 
-          const business = await getOne<Business>(
-            'SELECT * FROM businesses WHERE id = ?',
-            [user.business_id]
-          )
-
+          const business = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [user.business_id])
           set({ user, business, isInitialized: true })
 
-          // Restore tokens in main process and start auto-sync
           window.electronAPI.auth.restoreSession().catch(() => {})
         } catch (error: any) {
           console.error('Failed to initialize auth:', error)
@@ -96,94 +138,39 @@ export const useAuthStore = create<AuthState>()(
         set({ isLoading: true, error: null })
 
         try {
-          // Try online login first via main process
-          let onlineSuccess = false
+          let profile: any = null
+          let businessNameHint: string | undefined
+          let offline = false
+
           try {
             const onlineResult = await window.electronAPI.auth.loginOnline(emailOrPhone, password)
-            if (onlineResult.success && onlineResult.data) {
-              const profile = onlineResult.data.user_profile
-              // Ensure user exists in local DB
-              const existingUser = await getOne<User>('SELECT * FROM users WHERE id = ?', [profile.id])
-              if (!existingUser) {
-                // Create user locally for offline use
-                const passwordHash = bcrypt.hashSync(password, 10)
-                await run(
-                  `INSERT OR REPLACE INTO users (id, business_id, full_name, email, phone, password_hash, role)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                  [profile.id, profile.business_id, profile.full_name, profile.email, profile.phone, passwordHash, profile.role]
-                )
-                // Ensure business exists locally
-                const existingBusiness = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [profile.business_id])
-                if (!existingBusiness) {
-                  await run('INSERT INTO businesses (id, name) VALUES (?, ?)', [profile.business_id, profile.full_name + "'s Business"])
-                }
-              }
-              onlineSuccess = true
-              set({ isOffline: false })
+            if (onlineResult.success && onlineResult.data?.user_profile) {
+              profile = onlineResult.data.user_profile
+              businessNameHint = onlineResult.data.business_name
             }
           } catch {
-            // Online login failed (network error) — try offline
+            // fall back to offline
           }
 
-          if (!onlineSuccess) {
-            // Try offline login via cached auth
-            try {
-              const offlineResult = await window.electronAPI.auth.loginOffline(emailOrPhone, password)
-              if (offlineResult.success && offlineResult.data) {
-                set({ isOffline: true })
-                onlineSuccess = true
-              }
-            } catch {
-              // Offline also failed — fall through to local DB login
+          if (!profile) {
+            const offlineResult = await window.electronAPI.auth.loginOffline(emailOrPhone, password)
+            if (!offlineResult.success || !offlineResult.data?.user_profile) {
+              throw new Error(offlineResult.error || 'Invalid email/phone or password')
             }
+            profile = offlineResult.data.user_profile
+            offline = true
           }
 
-          // Fall back to local DB login (existing behavior)
-          const user = await getOne<User & { password_hash: string }>(
-            'SELECT * FROM users WHERE (email = ? OR phone = ?) AND is_active = 1',
-            [emailOrPhone, emailOrPhone]
-          )
-
-          if (!user) {
-            throw new Error('Invalid email/phone or password')
-          }
-
-          const isValid = bcrypt.compareSync(password, user.password_hash)
-          if (!isValid) {
-            throw new Error('Invalid email/phone or password')
-          }
-
-          const business = await getOne<Business>(
-            'SELECT * FROM businesses WHERE id = ?',
-            [user.business_id]
-          )
-
-          let session: Session | null = null
-
-          if (rememberMe) {
-            const sessionId = uuid()
-            const expiresAt = new Date()
-            expiresAt.setDate(expiresAt.getDate() + SESSION_DURATION_DAYS)
-
-            await run(
-              'INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)',
-              [sessionId, user.id, expiresAt.toISOString()]
-            )
-
-            session = {
-              id: sessionId,
-              user_id: user.id,
-              expires_at: expiresAt.toISOString(),
-              created_at: new Date().toISOString(),
-            }
-          }
-
-          const { password_hash: _, ...userWithoutPassword } = user
+          await upsertLocalUserAndBusiness(profile, businessNameHint)
+          const user = await getOne<User>('SELECT * FROM users WHERE id = ?', [profile.id])
+          const business = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [profile.business_id])
+          const session = await createRememberSession(profile.id, rememberMe)
 
           set({
-            user: userWithoutPassword as User,
+            user,
             business,
             session,
+            isOffline: offline,
             isLoading: false,
           })
         } catch (error: any) {
@@ -194,14 +181,11 @@ export const useAuthStore = create<AuthState>()(
 
       logout: async () => {
         const { session } = get()
-
         if (session) {
           await run('DELETE FROM sessions WHERE id = ?', [session.id])
         }
 
-        // Clear tokens from main process
         await window.electronAPI.auth.logout()
-
         set({ user: null, business: null, session: null, isOffline: false })
       },
 
@@ -209,66 +193,20 @@ export const useAuthStore = create<AuthState>()(
         set({ isLoading: true, error: null })
 
         try {
-          const { businessName, fullName, email, phone, password } = data
-
-          // Check if email or phone already exists
-          const existingUser = await getOne<User>(
-            'SELECT id FROM users WHERE email = ? OR phone = ?',
-            [email || null, phone || null]
-          )
-
-          if (existingUser) {
-            throw new Error('Email or phone already registered')
+          const result = await window.electronAPI.auth.registerOwnerOnline(data)
+          if (!result.success || !result.data?.user_profile) {
+            throw new Error(result.error || 'Registration failed')
           }
 
-          // Create business
-          const businessId = uuid()
-          await run(
-            'INSERT INTO businesses (id, name) VALUES (?, ?)',
-            [businessId, businessName]
-          )
+          const profile = result.data.user_profile
+          await upsertLocalUserAndBusiness(profile, data.businessName)
+          await run('INSERT OR IGNORE INTO payment_details (id, business_id) VALUES (?, ?)', [uuid(), profile.business_id])
 
-          // Create owner user
-          const userId = uuid()
-          const passwordHash = bcrypt.hashSync(password, 10)
+          const user = await getOne<User>('SELECT * FROM users WHERE id = ?', [profile.id])
+          const business = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [profile.business_id])
+          const session = await createRememberSession(profile.id, true)
 
-          await run(
-            `INSERT INTO users (id, business_id, full_name, email, phone, password_hash, role)
-             VALUES (?, ?, ?, ?, ?, ?, 'owner')`,
-            [userId, businessId, fullName, email || null, phone || null, passwordHash]
-          )
-
-          // Create default payment details entry
-          await run(
-            'INSERT INTO payment_details (id, business_id) VALUES (?, ?)',
-            [uuid(), businessId]
-          )
-
-          // Create session
-          const sessionId = uuid()
-          const expiresAt = new Date()
-          expiresAt.setDate(expiresAt.getDate() + SESSION_DURATION_DAYS)
-
-          await run(
-            'INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)',
-            [sessionId, userId, expiresAt.toISOString()]
-          )
-
-          // Load created data
-          const user = await getOne<User>('SELECT * FROM users WHERE id = ?', [userId])
-          const business = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [businessId])
-
-          set({
-            user,
-            business,
-            session: {
-              id: sessionId,
-              user_id: userId,
-              expires_at: expiresAt.toISOString(),
-              created_at: new Date().toISOString(),
-            },
-            isLoading: false,
-          })
+          set({ user, business, session, isOffline: false, isLoading: false })
         } catch (error: any) {
           set({ isLoading: false, error: error.message })
           throw error
@@ -279,78 +217,31 @@ export const useAuthStore = create<AuthState>()(
         set({ isLoading: true, error: null })
 
         try {
-          const { fullName, email, phone, password, inviteCode } = data
-
-          // Validate invite code
-          const normalizedCode = inviteCode.trim().toUpperCase()
-          const invite = await getOne<{ id: string; business_id: string; used_by: string | null; expires_at: string | null }>(
-            'SELECT * FROM invite_codes WHERE code = ?',
-            [normalizedCode]
-          )
-
-          if (!invite) {
-            throw new Error('Invalid invite code')
+          const code = data.inviteCode.trim().toUpperCase()
+          const valid = await window.electronAPI.invites.validateOnline(code)
+          if (!valid.success || !valid.data?.valid) {
+            throw new Error(valid.error || 'Invalid invite code')
           }
 
-          if (invite.used_by) {
-            throw new Error('Invite code has already been used')
-          }
-
-          if (invite.expires_at && new Date(invite.expires_at) < new Date()) {
-            throw new Error('Invite code has expired')
-          }
-
-          // Check if email or phone already exists
-          const existingUser = await getOne<User>(
-            'SELECT id FROM users WHERE email = ? OR phone = ?',
-            [email || null, phone || null]
-          )
-
-          if (existingUser) {
-            throw new Error('Email or phone already registered')
-          }
-
-          // Create employee user
-          const userId = uuid()
-          const passwordHash = bcrypt.hashSync(password, 10)
-
-          await run(
-            `INSERT INTO users (id, business_id, full_name, email, phone, password_hash, role)
-             VALUES (?, ?, ?, ?, ?, ?, 'employee')`,
-            [userId, invite.business_id, fullName, email || null, phone || null, passwordHash]
-          )
-
-          // Mark invite code as used
-          await run(
-            'UPDATE invite_codes SET used_by = ? WHERE id = ?',
-            [userId, invite.id]
-          )
-
-          // Create session
-          const sessionId = uuid()
-          const expiresAt = new Date()
-          expiresAt.setDate(expiresAt.getDate() + SESSION_DURATION_DAYS)
-
-          await run(
-            'INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)',
-            [sessionId, userId, expiresAt.toISOString()]
-          )
-
-          // Load created data
-          const user = await getOne<User>('SELECT * FROM users WHERE id = ?', [userId])
-          const business = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [invite.business_id])
-
-          set({
-            user,
-            business,
-            session: {
-              id: sessionId,
-              user_id: userId,
-              expires_at: expiresAt.toISOString(),
-              created_at: new Date().toISOString(),
-            },
-            isLoading: false,
+          const result = await window.electronAPI.auth.registerEmployeeOnline({
+            fullName: data.fullName,
+            email: data.email,
+            phone: data.phone,
+            password: data.password,
+            inviteCode: code,
           })
+
+          if (!result.success || !result.data?.user_profile) {
+            throw new Error(result.error || 'Registration failed')
+          }
+
+          const profile = result.data.user_profile
+          await upsertLocalUserAndBusiness(profile)
+          const user = await getOne<User>('SELECT * FROM users WHERE id = ?', [profile.id])
+          const business = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [profile.business_id])
+          const session = await createRememberSession(profile.id, true)
+
+          set({ user, business, session, isOffline: false, isLoading: false })
         } catch (error: any) {
           set({ isLoading: false, error: error.message })
           throw error
@@ -361,16 +252,9 @@ export const useAuthStore = create<AuthState>()(
         const { user } = get()
         if (!user) return
 
-        const updatedUser = await getOne<User>(
-          'SELECT * FROM users WHERE id = ?',
-          [user.id]
-        )
-
+        const updatedUser = await getOne<User>('SELECT * FROM users WHERE id = ?', [user.id])
         if (updatedUser) {
-          const business = await getOne<Business>(
-            'SELECT * FROM businesses WHERE id = ?',
-            [updatedUser.business_id]
-          )
+          const business = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [updatedUser.business_id])
           set({ user: updatedUser, business })
         }
       },
@@ -386,13 +270,11 @@ export const useAuthStore = create<AuthState>()(
   )
 )
 
-// Helper hook to check if user is owner
 export const useIsOwner = () => {
   const user = useAuthStore((state) => state.user)
   return user?.role === 'owner'
 }
 
-// Helper hook to check if user is authenticated
 export const useIsAuthenticated = () => {
   const user = useAuthStore((state) => state.user)
   return !!user

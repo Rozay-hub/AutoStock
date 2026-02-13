@@ -102,6 +102,7 @@ export function ProductsScreen() {
            VALUES (?, ?, ?, ?, ?, ?, ?)`, [batchId, businessId, showStock.id, qty, qty, cost, now]);
 
       emitInventoryMovement({
+        businessId,
         movementId: logId, productId: showStock.id, qtyDelta: qty,
         reason: 'stock_in', note: 'Stock added', performedByUserId: user.id, createdAt: now,
       });

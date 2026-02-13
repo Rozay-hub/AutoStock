@@ -4,7 +4,17 @@ export function emitSaleCreated(params: {
   saleId: string; businessId: string; soldByUserId: string; soldByRole: string;
   customerName: string | null; createdAt: string; paymentMethod: string;
   subtotal: number; discount: number; total: number;
-  items: Array<{ productId?: string; setId?: string; name: string; qty: number; unitPrice: number; lineTotal: number; type: string }>;
+  items: Array<{
+    productId?: string;
+    setId?: string;
+    name: string;
+    qty: number;
+    unitPrice: number;
+    lineTotal: number;
+    costTotal?: number;
+    profitTotal?: number;
+    type: string;
+  }>;
 }): void {
   emitSyncEvent('SALE_CREATED', {
     sale_id: params.saleId, business_id: params.businessId,
@@ -14,16 +24,19 @@ export function emitSaleCreated(params: {
     totals: { subtotal: params.subtotal, discount: params.discount, total: params.total },
     items: params.items.map((i) => ({
       product_id: i.productId, set_id: i.setId, name: i.name,
-      qty: i.qty, unit_price: i.unitPrice, line_total: i.lineTotal, type: i.type,
+      qty: i.qty, unit_price: i.unitPrice, line_total: i.lineTotal,
+      cost_total: i.costTotal, profit_total: i.profitTotal, type: i.type,
     })),
   });
 }
 
 export function emitInventoryMovement(params: {
+  businessId: string;
   movementId: string; productId: string; qtyDelta: number;
   reason: string; note: string | null; performedByUserId: string; createdAt: string;
 }): void {
   emitSyncEvent('INVENTORY_MOVEMENT_CREATED', {
+    business_id: params.businessId,
     movement_id: params.movementId, product_id: params.productId,
     qty_delta: params.qtyDelta, reason: params.reason, note: params.note,
     performed_by_user_id: params.performedByUserId, created_at: params.createdAt,
@@ -42,13 +55,13 @@ export function emitProductCreated(params: {
 }
 
 export function emitProductUpdated(params: {
-  productId: string; businessId: string; engineTypeId: string | null;
-  name: string; type: string; price: number; costPrice: number; isActive: boolean;
+  productId: string; businessId: string; engineTypeId?: string | null;
+  name: string; type?: string; price: number; costPrice: number; isActive: boolean; updatedAt?: string;
 }): void {
   emitSyncEvent('PRODUCT_UPDATED', {
-    product_id: params.productId, business_id: params.businessId, engine_type_id: params.engineTypeId,
-    name: params.name, type: params.type, price: params.price, cost_price: params.costPrice,
-    is_active: params.isActive, updated_at: new Date().toISOString(),
+    product_id: params.productId, business_id: params.businessId, engine_type_id: params.engineTypeId ?? null,
+    name: params.name, type: params.type || 'other', price: params.price, cost_price: params.costPrice,
+    is_active: params.isActive, updated_at: params.updatedAt || new Date().toISOString(),
   });
 }
 

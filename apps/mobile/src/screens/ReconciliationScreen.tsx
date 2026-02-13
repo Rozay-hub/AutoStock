@@ -102,6 +102,7 @@ export function ReconciliationScreen() {
     );
 
     emitInventoryMovement({
+      businessId,
       movementId: logId,
       productId: selected.id,
       qtyDelta: delta,

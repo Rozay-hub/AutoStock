@@ -31,22 +31,26 @@ export async function getDashboardMetrics(businessId: string, range: RangeKey) {
 
   const summary = await query<{ revenue: number; salesCount: number; avgOrderValue: number }>(
     `SELECT
-      COALESCE(SUM(si.profit_total), 0) as revenue,
+      COALESCE(SUM(si.subtotal), 0) as revenue,
       COUNT(DISTINCT s.id) as salesCount,
-      COALESCE(SUM(si.profit_total) / NULLIF(COUNT(DISTINCT s.id), 0), 0) as avgOrderValue
+      COALESCE(SUM(si.subtotal) / NULLIF(COUNT(DISTINCT s.id), 0), 0) as avgOrderValue
      FROM sales s
      JOIN sale_items si ON si.sale_id = s.id
-     WHERE s.business_id = ? AND s.created_at >= ? AND s.created_at <= ?`,
+     WHERE s.business_id = ?
+       AND datetime(s.created_at) >= datetime(?)
+       AND datetime(s.created_at) <= datetime(?)`,
     [businessId, start, end]
   )
 
   const topProducts = await query<{ name: string; qty: number; revenue: number }>(
     `SELECT si.item_name as name,
       SUM(si.quantity) as qty,
-      SUM(si.profit_total) as revenue
+      SUM(si.subtotal) as revenue
      FROM sale_items si
      JOIN sales s ON s.id = si.sale_id
-     WHERE s.business_id = ? AND s.created_at >= ? AND s.created_at <= ?
+     WHERE s.business_id = ?
+       AND datetime(s.created_at) >= datetime(?)
+       AND datetime(s.created_at) <= datetime(?)
      GROUP BY si.item_name
      ORDER BY revenue DESC
      LIMIT 5`,

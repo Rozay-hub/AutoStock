@@ -112,6 +112,13 @@ export function LoginScreen({ navigation }: any) {
               >
                 <Text style={styles.registerText}>Create a new account</Text>
               </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.employeeBtn}
+                onPress={() => navigation.navigate('EmployeeRegister')}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.employeeText}>Join with invite code</Text>
+              </TouchableOpacity>
             </View>
           </View>
         </ScrollView>
@@ -183,4 +190,6 @@ const styles = StyleSheet.create({
     paddingVertical: 14, alignItems: 'center',
   },
   registerText: { color: '#0b6ef9', fontSize: 15, fontWeight: '600' },
+  employeeBtn: { paddingVertical: 10, alignItems: 'center' },
+  employeeText: { color: '#6b7280', fontSize: 14, fontWeight: '600' },
 });

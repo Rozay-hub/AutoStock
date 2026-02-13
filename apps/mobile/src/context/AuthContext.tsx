@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { ensureSchema } from '../lib/db';
 import {
-  loginOnline, registerOwnerOnline, loginOffline, getCachedAuth, logout as doLogout,
+  loginOnline, registerOwnerOnline, registerEmployeeOnline, loginOffline, getCachedAuth, logout as doLogout,
   type UserProfile, type AuthState,
 } from '../lib/auth';
 import { startAutoSync, getAccessToken } from '../lib/sync-engine';
@@ -16,6 +16,7 @@ interface AuthContextValue {
   error: string | null;
   login: (emailOrPhone: string, password: string) => Promise<void>;
   register: (p: { businessName: string; fullName: string; email: string; phone: string; password: string }) => Promise<void>;
+  registerEmployee: (p: { fullName: string; email: string; phone: string; password: string; inviteCode: string }) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
 }
@@ -97,6 +98,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const registerEmployee = useCallback(async (p: { fullName: string; email: string; phone: string; password: string; inviteCode: string }) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const state = await registerEmployeeOnline(p);
+      applyAuth(state);
+    } catch (e: any) {
+      setError(e.message);
+      throw e;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     await doLogout();
     setUser(null);
@@ -108,7 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const clearError = useCallback(() => setError(null), []);
 
   return (
-    <AuthContext.Provider value={{ user, businessId, businessName, isOffline, isLoading, isInitialized, error, login, register, logout, clearError }}>
+    <AuthContext.Provider value={{ user, businessId, businessName, isOffline, isLoading, isInitialized, error, login, register, registerEmployee, logout, clearError }}>
       {children}
     </AuthContext.Provider>
   );

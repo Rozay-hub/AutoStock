@@ -2,16 +2,15 @@ import { useEffect, useState } from 'react'
 import { Button, Card, Modal } from '@/components/ui'
 import { query, run } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
-import type { User, InviteCode } from '@/types'
-import { v4 as uuid } from 'uuid'
+import type { User } from '@/types'
 
 export function EmployeesPage() {
   const { business } = useAuthStore()
   const [employees, setEmployees] = useState<User[]>([])
-  const [inviteCodes, setInviteCodes] = useState<InviteCode[]>([])
   const [loading, setLoading] = useState(true)
   const [showCodeModal, setShowCodeModal] = useState(false)
   const [newCode, setNewCode] = useState('')
+  const [newCodeExpiry, setNewCodeExpiry] = useState('')
 
   useEffect(() => {
     loadData()
@@ -20,38 +19,30 @@ export function EmployeesPage() {
   const loadData = async () => {
     if (!business) return
     try {
-      const [emps, codes] = await Promise.all([
-        query<User>(
-          `SELECT * FROM users WHERE business_id = ? AND role = 'employee' ORDER BY full_name`,
-          [business.id]
-        ),
-        query<InviteCode>(
-          `SELECT * FROM invite_codes WHERE business_id = ? AND used_by IS NULL ORDER BY created_at DESC`,
-          [business.id]
-        ),
-      ])
+      const emps = await query<User>(
+        `SELECT * FROM users WHERE business_id = ? AND role = 'employee' ORDER BY full_name`,
+        [business.id]
+      )
       setEmployees(emps)
-      setInviteCodes(codes)
     } catch (error) {
-      console.error('Failed to load data:', error)
+      console.error('Failed to load employees:', error)
     } finally {
       setLoading(false)
     }
   }
 
   const generateInviteCode = async () => {
-    if (!business) return
     try {
-      const code = uuid().slice(0, 8).toUpperCase()
-      await run(
-        'INSERT INTO invite_codes (id, business_id, code) VALUES (?, ?, ?)',
-        [uuid(), business.id, code]
-      )
-      setNewCode(code)
+      const result = await window.electronAPI.invites.generateOnline()
+      if (!result.success || !result.data?.code) {
+        throw new Error(result.error || 'Failed to generate invite code')
+      }
+
+      setNewCode(result.data.code)
+      setNewCodeExpiry(result.data.expires_at || '')
       setShowCodeModal(true)
-      await loadData()
-    } catch (error) {
-      console.error('Failed to generate code:', error)
+    } catch (error: any) {
+      alert(error.message || 'Failed to generate code')
     }
   }
 
@@ -80,24 +71,6 @@ export function EmployeesPage() {
         <Button onClick={generateInviteCode}>Generate Invite Code</Button>
       </div>
 
-      {/* Active invite codes */}
-      {inviteCodes.length > 0 && (
-        <Card>
-          <h2 className="text-lg font-semibold mb-4">Active Invite Codes</h2>
-          <div className="space-y-2">
-            {inviteCodes.map((code) => (
-              <div key={code.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                <code className="font-mono text-lg">{code.code}</code>
-                <span className="text-sm text-gray-500">
-                  Created {new Date(code.created_at).toLocaleDateString()}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {/* Employees list */}
       <Card>
         <h2 className="text-lg font-semibold mb-4">Employee List</h2>
         {employees.length === 0 ? (
@@ -128,13 +101,15 @@ export function EmployeesPage() {
         )}
       </Card>
 
-      {/* New code modal */}
       <Modal isOpen={showCodeModal} onClose={() => setShowCodeModal(false)} title="Invite Code Generated" size="sm">
         <div className="text-center">
           <p className="text-gray-600 mb-4">Share this code with your employee:</p>
           <code className="block text-2xl font-mono bg-gray-100 p-4 rounded-lg">{newCode}</code>
-          <p className="text-sm text-gray-500 mt-4">
-            They can use this at the employee signup page.
+          {newCodeExpiry && (
+            <p className="text-sm text-gray-500 mt-3">Expires: {new Date(newCodeExpiry).toLocaleString()}</p>
+          )}
+          <p className="text-sm text-gray-500 mt-3">
+            Employee should register online using this invite code.
           </p>
           <Button className="mt-4" onClick={() => setShowCodeModal(false)}>Done</Button>
         </div>

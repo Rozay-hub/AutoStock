@@ -118,6 +118,8 @@ export function ensureSchema(): void {
     const deviceId = generateUUID();
     db.runSync("INSERT OR IGNORE INTO sync_state (id, device_id, cursor, last_seq_sent) VALUES (1, ?, '', 0)", [deviceId]);
   }
+
+  backfillSaleItemCostsAndProfit();
 }
 
 export function getSqliteVersion(): string {
@@ -143,6 +145,46 @@ export function run(sql: string, params?: any[]): void {
 export function transact(queries: { sql: string; params?: any[] }[]): void {
   db.withTransactionSync(() => {
     for (const q of queries) { db.runSync(q.sql, q.params ?? []); }
+  });
+}
+
+export function backfillSaleItemCostsAndProfit(): void {
+  db.withTransactionSync(() => {
+    db.runSync(
+      `UPDATE sale_items
+       SET cost_total = (
+         SELECT COALESCE(p.cost_price, 0) * sale_items.quantity
+         FROM products p
+         WHERE p.id = sale_items.product_id
+       )
+       WHERE product_id IS NOT NULL
+         AND subtotal > 0
+         AND (cost_total IS NULL OR cost_total = 0)`
+    );
+
+    db.runSync(
+      `UPDATE sale_items
+       SET cost_total = (
+         SELECT COALESCE(SUM(si.qty_required * sale_items.quantity * p.cost_price), 0)
+         FROM set_items si
+         JOIN products p ON p.id = si.product_id
+         WHERE si.set_id = sale_items.set_id
+       )
+       WHERE set_id IS NOT NULL
+         AND subtotal > 0
+         AND (cost_total IS NULL OR cost_total = 0)`
+    );
+
+    db.runSync(
+      `UPDATE sale_items
+       SET profit_total = subtotal - COALESCE(cost_total, 0)
+       WHERE subtotal > 0
+         AND (
+           profit_total IS NULL
+           OR profit_total = 0
+           OR ABS(profit_total - subtotal) < 0.0001
+         )`
+    );
   });
 }
 

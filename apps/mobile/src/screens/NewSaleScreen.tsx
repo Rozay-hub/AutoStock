@@ -112,6 +112,7 @@ export function NewSaleScreen({ navigation }: any) {
       const saleId = generateUUID();
       const now = new Date().toISOString();
       const queries: { sql: string; params?: any[] }[] = [];
+      const costByCartItem = new Map<string, number>();
 
       const required = new Map<string, number>();
       for (const item of cart) {
@@ -132,10 +133,42 @@ export function NewSaleScreen({ navigation }: any) {
       });
 
       for (const item of cart) {
+        if (item.type === 'product' && item.productId) {
+          const product = products.find((p) => p.id === item.productId);
+          const cost = (product?.cost_price ?? 0) * item.quantity;
+          costByCartItem.set(item.id, cost);
+          continue;
+        }
+
+        if (item.type === 'set' && item.setItems?.length) {
+          let cost = 0;
+          for (const setItem of item.setItems) {
+            const product = products.find((p) => p.id === setItem.product_id);
+            cost += (product?.cost_price ?? 0) * item.quantity * (setItem.qty_required || 1);
+          }
+          costByCartItem.set(item.id, cost);
+        }
+      }
+
+      for (const item of cart) {
+        const itemCost = costByCartItem.get(item.id) ?? 0;
+        const itemProfit = item.subtotal - itemCost;
         queries.push({
-          sql: `INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, item_name, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          params: [generateUUID(), saleId, item.productId || null, item.setId || null, item.quantity, item.unitPrice, item.subtotal, item.name, now],
+          sql: `INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          params: [
+            generateUUID(),
+            saleId,
+            item.productId || null,
+            item.setId || null,
+            item.quantity,
+            item.unitPrice,
+            item.subtotal,
+            itemCost,
+            itemProfit,
+            item.name,
+            now,
+          ],
         });
       }
 
@@ -164,11 +197,17 @@ export function NewSaleScreen({ navigation }: any) {
         subtotal: total, discount: 0, total,
         items: cart.map((i) => ({
           productId: i.productId, setId: i.setId, name: i.name,
-          qty: i.quantity, unitPrice: i.unitPrice, lineTotal: i.subtotal, type: i.type,
+          qty: i.quantity,
+          unitPrice: i.unitPrice,
+          lineTotal: i.subtotal,
+          costTotal: costByCartItem.get(i.id) ?? 0,
+          profitTotal: i.subtotal - (costByCartItem.get(i.id) ?? 0),
+          type: i.type,
         })),
       });
       for (const [productId, qty] of required) {
         emitInventoryMovement({
+          businessId,
           movementId: generateUUID(), productId, qtyDelta: -qty,
           reason: 'stock_out_sale', note: `Sale #${saleId.slice(0, 8)}`,
           performedByUserId: user.id, createdAt: now,

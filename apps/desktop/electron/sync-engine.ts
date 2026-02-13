@@ -1,14 +1,120 @@
 const { getDatabase, saveDatabase } = require('./database/index')
 const { BrowserWindow } = require('electron')
+const path = require('path')
+const fs = require('fs')
 
-const API_BASE_URL = process.env.AUTOSTOCK_API_URL || 'https://autostockapi-production.up.railway.app'
+const DEFAULT_API_BASE_URL = 'https://autostockapi-production.up.railway.app'
 const BATCH_SIZE = 100
-const SYNC_INTERVAL_MS = 5 * 60 * 1000 // 5 minutes
+const REMOTE_PAGE_SIZE = 500
+const MAX_REMOTE_PAGES = 20
+const SYNC_INTERVAL_MS = 60 * 1000
+const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500
 
 let syncTimer: any = null
+let immediateSyncTimer: any = null
 let isSyncing = false
 let accessToken: string | null = null
 let refreshToken: string | null = null
+let resolvedApiBaseUrl: string | null = null
+
+function normalizeApiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return DEFAULT_API_BASE_URL
+  const withScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`
+  try {
+    const parsed = new URL(withScheme)
+    const pathname = parsed.pathname.replace(/\/+$/, '')
+    return `${parsed.protocol}//${parsed.host}${pathname}`
+  } catch {
+    return DEFAULT_API_BASE_URL
+  }
+}
+
+function readEnvValueFromFile(key: string): string | null {
+  const candidates = ['.env.local', '.env']
+  for (const filename of candidates) {
+    const envPath = path.resolve(__dirname, '..', filename)
+    if (!fs.existsSync(envPath)) continue
+    const lines = fs.readFileSync(envPath, 'utf-8').split(/\r?\n/)
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.startsWith('#')) continue
+      const idx = trimmed.indexOf('=')
+      if (idx < 0) continue
+      const currentKey = trimmed.slice(0, idx).trim()
+      if (currentKey !== key) continue
+      const rawValue = trimmed.slice(idx + 1).trim()
+      return rawValue.replace(/^['"]|['"]$/g, '')
+    }
+  }
+  return null
+}
+
+export function getApiBaseUrl(): string {
+  if (resolvedApiBaseUrl) return resolvedApiBaseUrl
+  const raw =
+    process.env.VITE_API_URL ||
+    process.env.AUTOSTOCK_API_URL ||
+    readEnvValueFromFile('VITE_API_URL') ||
+    DEFAULT_API_BASE_URL
+  resolvedApiBaseUrl = normalizeApiBaseUrl(raw)
+  return resolvedApiBaseUrl
+}
+
+function buildSyncRequestPayload(params: {
+  businessId: string
+  deviceId: string
+  cursor: string
+  events: any[]
+}): { business_id: string; device_id: string; cursor: string; events: any[] } {
+  const businessId = params.businessId?.trim()
+  if (!businessId) {
+    throw new Error('Cannot sync: business not loaded. Please login online.')
+  }
+
+  const deviceId = params.deviceId?.trim()
+  if (!deviceId) {
+    throw new Error('Cannot sync: device not initialized. Please restart app.')
+  }
+
+  let prevSeq = 0
+  const events = params.events.map((rawEvent, idx) => {
+    const event = {
+      ...rawEvent,
+      business_id: businessId,
+      device_id: deviceId,
+    }
+
+    if (!event.event_id || typeof event.event_id !== 'string') {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} missing event_id.`)
+    }
+    if (!event.event_type || typeof event.event_type !== 'string') {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} missing event_type.`)
+    }
+    if (!event.payload_json || typeof event.payload_json !== 'string') {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} missing payload_json.`)
+    }
+    if (!event.created_at || typeof event.created_at !== 'string') {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} missing created_at.`)
+    }
+    if (!Number.isInteger(event.seq) || event.seq <= 0) {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} has invalid seq.`)
+    }
+    if (idx > 0 && event.seq <= prevSeq) {
+      throw new Error('Cannot sync: local event sequence is out of order.')
+    }
+
+    prevSeq = event.seq
+    return event
+  })
+
+  return {
+    business_id: businessId,
+    device_id: deviceId,
+    cursor: params.cursor || '',
+    events,
+  }
+}
 
 // ============================================
 // Token Management (main process only)
@@ -26,6 +132,24 @@ export function getAccessToken(): string | null {
 export function clearTokens(): void {
   accessToken = null
   refreshToken = null
+}
+
+function hydrateTokensFromCache(): boolean {
+  const db = getDatabase()
+  const tokenResult = db.exec('SELECT refresh_token_encrypted, access_token_encrypted FROM cached_auth WHERE id = 1')
+  if (tokenResult.length === 0 || tokenResult[0].values.length === 0) return false
+
+  const cachedRefresh = tokenResult[0].values[0][0] as string | null
+  const cachedAccess = tokenResult[0].values[0][1] as string | null
+
+  if (cachedAccess && !accessToken) {
+    accessToken = cachedAccess
+  }
+  if (cachedRefresh && !refreshToken) {
+    refreshToken = cachedRefresh
+  }
+
+  return !!accessToken
 }
 
 // ============================================
@@ -80,6 +204,22 @@ export function createOutboxEvent(
     [eventId, businessId, deviceId, seq, eventType, payloadJson, createdAt]
   )
   saveDatabase()
+  scheduleImmediateSync('local_change')
+}
+
+function scheduleImmediateSync(reason: string): void {
+  if (immediateSyncTimer) {
+    clearTimeout(immediateSyncTimer)
+  }
+
+  immediateSyncTimer = setTimeout(async () => {
+    immediateSyncTimer = null
+    if (!accessToken) return
+    const result = await syncNow()
+    if (!result.success && result.error && result.error !== 'Sync already in progress') {
+      console.warn(`[AutoStock Desktop] immediate sync failed (${reason}): ${result.error}`)
+    }
+  }, IMMEDIATE_SYNC_DEBOUNCE_MS)
 }
 
 // ============================================
@@ -122,10 +262,7 @@ export function getSyncStatus(): {
 
 async function checkOnline(): Promise<boolean> {
   try {
-    const response = await fetch(`${API_BASE_URL}/health`, {
-      method: 'GET',
-      signal: AbortSignal.timeout(5000),
-    })
+    const response = await fetch(`${getApiBaseUrl()}/health`, { method: 'GET' })
     return response.ok
   } catch {
     return false
@@ -141,7 +278,7 @@ async function tryRefreshToken(): Promise<boolean> {
 
   try {
     const deviceId = getDeviceId()
-    const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+    const response = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -185,12 +322,16 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
   }
 
   if (!accessToken) {
+    hydrateTokensFromCache()
+  }
+
+  if (!accessToken) {
     return { success: false, error: 'Not authenticated' }
   }
 
   const online = await checkOnline()
   if (!online) {
-    return { success: false, error: 'Offline' }
+    console.warn('[AutoStock Desktop] health check failed, attempting /sync anyway')
   }
 
   isSyncing = true
@@ -203,7 +344,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     // Get business_id from cached_auth
     const authResult = db.exec('SELECT business_id FROM cached_auth WHERE id = 1')
     if (authResult.length === 0 || authResult[0].values.length === 0) {
-      return { success: false, error: 'No cached auth' }
+      return { success: false, error: 'Cannot sync: business not loaded. Please login online.' }
     }
     const businessId = authResult[0].values[0][0] as string
 
@@ -229,74 +370,75 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     const cursorResult = db.exec('SELECT cursor FROM sync_state WHERE id = 1')
     const cursor = cursorResult.length > 0 ? (cursorResult[0].values[0][0] as string) : ''
 
-    // Call sync endpoint
-    let response = await fetch(`${API_BASE_URL}/sync`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        business_id: businessId,
-        device_id: deviceId,
-        cursor,
-        events,
-      }),
-    })
+    let token = accessToken as string
+    let nextCursor = cursor
+    let ackLastSeq = 0
 
-    // If 401, try token refresh
-    if (response.status === 401) {
-      const refreshed = await tryRefreshToken()
-      if (!refreshed) {
-        return { success: false, error: 'Authentication expired' }
-      }
+    for (let page = 0; page < MAX_REMOTE_PAGES; page += 1) {
+      const syncPayload = buildSyncRequestPayload({
+        businessId,
+        deviceId,
+        cursor: nextCursor,
+        events: page === 0 ? events : [],
+      })
 
-      response = await fetch(`${API_BASE_URL}/sync`, {
+      let response = await fetch(`${getApiBaseUrl()}/sync`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`,
+          'Authorization': `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          business_id: businessId,
-          device_id: deviceId,
-          cursor,
-          events,
-        }),
+        body: JSON.stringify(syncPayload),
       })
+
+      if (response.status === 401) {
+        const refreshed = await tryRefreshToken()
+        if (!refreshed || !accessToken) {
+          return { success: false, error: 'Authentication expired' }
+        }
+        token = accessToken
+        response = await fetch(`${getApiBaseUrl()}/sync`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`,
+          },
+          body: JSON.stringify(syncPayload),
+        })
+      }
+
+      if (!response.ok) {
+        const errorText = await response.text()
+        throw new Error(`Sync failed: ${response.status} ${errorText}`)
+      }
+
+      const syncResponse: any = await response.json()
+      ackLastSeq = Math.max(ackLastSeq, syncResponse.ack?.last_seq_accepted ?? 0)
+      nextCursor = syncResponse.cursor ?? nextCursor
+
+      if (syncResponse.events && syncResponse.events.length > 0) {
+        for (const event of syncResponse.events) {
+          await applyRemoteEvent(event)
+        }
+      }
+
+      if (!syncResponse.events || syncResponse.events.length < REMOTE_PAGE_SIZE) {
+        break
+      }
     }
 
-    if (!response.ok) {
-      const errorText = await response.text()
-      throw new Error(`Sync failed: ${response.status} ${errorText}`)
-    }
-
-    const syncResponse: any = await response.json()
-
-    // Mark sent events
-    if (syncResponse.ack && syncResponse.ack.last_seq_accepted > 0) {
+    if (ackLastSeq > 0) {
       db.run(
         "UPDATE sync_outbox SET status = 'sent' WHERE seq <= ? AND status = 'pending'",
-        [syncResponse.ack.last_seq_accepted]
+        [ackLastSeq]
       )
-
-      // Clean up sent events
       db.run("DELETE FROM sync_outbox WHERE status = 'sent'")
     }
 
-    // Update cursor and last_sync_at
-    const newSeq = syncResponse.ack.last_seq_accepted ?? 0
     db.run(
       'UPDATE sync_state SET cursor = ?, last_sync_at = ?, last_seq_sent = CASE WHEN ? > last_seq_sent THEN ? ELSE last_seq_sent END WHERE id = 1',
-      [syncResponse.cursor, new Date().toISOString(), newSeq, newSeq]
+      [nextCursor, new Date().toISOString(), ackLastSeq, ackLastSeq]
     )
-
-    // Apply remote events
-    if (syncResponse.events && syncResponse.events.length > 0) {
-      for (const event of syncResponse.events) {
-        await applyRemoteEvent(event)
-      }
-    }
 
     saveDatabase()
 
@@ -388,11 +530,36 @@ function applySaleCreated(p: any): void {
 
   for (const item of p.items) {
     const itemId = require('crypto').randomUUID()
+    let costTotal = typeof item.cost_total === 'number' ? item.cost_total : 0
+    if (!(typeof item.cost_total === 'number')) {
+      if (item.product_id) {
+        const costResult = db.exec('SELECT cost_price FROM products WHERE id = ?', [item.product_id])
+        const unitCost = costResult.length > 0 && costResult[0].values.length > 0
+          ? Number(costResult[0].values[0][0]) || 0
+          : 0
+        costTotal = unitCost * item.qty
+      } else if (item.set_id) {
+        const setCostResult = db.exec(
+          `SELECT COALESCE(SUM(si.qty_required * p.cost_price), 0) as cost_total
+           FROM set_items si
+           JOIN products p ON p.id = si.product_id
+           WHERE si.set_id = ?`,
+          [item.set_id]
+        )
+        const setUnitCost = setCostResult.length > 0 && setCostResult[0].values.length > 0
+          ? Number(setCostResult[0].values[0][0]) || 0
+          : 0
+        costTotal = setUnitCost * item.qty
+      }
+    }
+    const profitTotal = typeof item.profit_total === 'number'
+      ? item.profit_total
+      : (item.line_total - costTotal)
     db.run(
-      `INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, item_name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [itemId, p.sale_id, item.product_id || null, item.set_id || null,
-       item.qty, item.unit_price, item.line_total, item.name, p.created_at]
+       item.qty, item.unit_price, item.line_total, costTotal, profitTotal, item.name, p.created_at]
     )
   }
 }
@@ -517,6 +684,7 @@ function applySetUpdated(p: any): void {
 
 export function startAutoSync(): void {
   if (syncTimer) return
+  scheduleImmediateSync('startup')
   syncTimer = setInterval(() => {
     if (accessToken) {
       syncNow().catch(() => {})
@@ -554,7 +722,7 @@ export async function loginOnline(
 ): Promise<any> {
   const deviceId = getDeviceId()
 
-  const response = await fetch(`${API_BASE_URL}/auth/login`, {
+  const response = await fetch(`${getApiBaseUrl()}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -611,7 +779,7 @@ export async function registerOwnerOnline(
 ): Promise<any> {
   const deviceId = getDeviceId()
 
-  const response = await fetch(`${API_BASE_URL}/auth/register/owner`, {
+  const response = await fetch(`${getApiBaseUrl()}/auth/register/owner`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -656,6 +824,115 @@ export async function registerOwnerOnline(
 
   startAutoSync()
   return data
+}
+
+export async function registerEmployeeOnline(
+  fullName: string,
+  email: string,
+  phone: string,
+  password: string,
+  inviteCode: string
+): Promise<any> {
+  const deviceId = getDeviceId()
+
+  const response = await fetch(`${getApiBaseUrl()}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: fullName,
+      email: email || undefined,
+      phone: phone || undefined,
+      password,
+      invite_code: inviteCode,
+      device_id: deviceId,
+    }),
+  })
+
+  if (!response.ok) {
+    const err: any = await response.json().catch(() => ({ message: 'Registration failed' }))
+    throw new Error(err.message || 'Registration failed')
+  }
+
+  const data: any = await response.json()
+  accessToken = data.access_token
+  refreshToken = data.refresh_token
+
+  const db = getDatabase()
+  const bcrypt = require('bcryptjs')
+  const passwordHash = bcrypt.hashSync(password, 10)
+
+  db.run(
+    `INSERT OR REPLACE INTO cached_auth (id, user_id, business_id, user_profile_json, password_hash, last_online_login, refresh_token_encrypted, access_token_encrypted, token_expires_at)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      data.user_profile.id,
+      data.user_profile.business_id,
+      JSON.stringify(data.user_profile),
+      passwordHash,
+      new Date().toISOString(),
+      data.refresh_token,
+      data.access_token,
+      data.token_expires_at,
+    ]
+  )
+  saveDatabase()
+
+  startAutoSync()
+  return data
+}
+
+export async function generateInviteOnline(): Promise<any> {
+  if (!accessToken) {
+    hydrateTokensFromCache()
+  }
+  if (!accessToken) {
+    throw new Error('Not authenticated')
+  }
+
+  let response = await fetch(`${getApiBaseUrl()}/invites/generate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${accessToken}`,
+    },
+    body: '{}',
+  })
+
+  if (response.status === 401) {
+    const refreshed = await tryRefreshToken()
+    if (!refreshed || !accessToken) {
+      throw new Error('Authentication expired')
+    }
+    response = await fetch(`${getApiBaseUrl()}/invites/generate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${accessToken}`,
+      },
+      body: '{}',
+    })
+  }
+
+  if (!response.ok) {
+    const err: any = await response.json().catch(() => ({ message: 'Failed to generate invite code' }))
+    throw new Error(err.message || 'Failed to generate invite code')
+  }
+
+  return response.json()
+}
+
+export async function validateInviteOnline(code: string): Promise<any> {
+  const response = await fetch(`${getApiBaseUrl()}/invites/validate?code=${encodeURIComponent(code)}`, {
+    method: 'GET',
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+  if (!response.ok) {
+    const err: any = await response.json().catch(() => ({ message: 'Invalid invite code' }))
+    throw new Error(err.message || 'Invalid invite code')
+  }
+
+  return response.json()
 }
 
 export function loginOffline(emailOrPhone: string, password: string): any {

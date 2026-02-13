@@ -445,6 +445,8 @@ export function NewSalePage() {
           qty: item.quantity,
           unitPrice: item.unit_price,
           lineTotal: item.subtotal,
+          costTotal: costByCartItem.get(item.id) || 0,
+          profitTotal: item.subtotal - (costByCartItem.get(item.id) || 0),
           type: item.type,
         })),
       })
@@ -452,6 +454,7 @@ export function NewSalePage() {
       // Emit inventory movements for each product consumed
       for (const [productId, qty] of requiredProducts.entries()) {
         await emitInventoryMovement({
+          businessId: business.id,
           movementId: uuid(),
           productId,
           qtyDelta: -qty,

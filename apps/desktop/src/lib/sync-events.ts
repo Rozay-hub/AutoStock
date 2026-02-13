@@ -19,7 +19,16 @@ async function emitEvent(eventType: string, payload: any): Promise<void> {
   if (!deviceIdResult.success || !deviceIdResult.data) return
 
   const eventId = generateUUID()
-  const businessId = payload.business_id || payload.businessId || ''
+  let businessId = payload.business_id || payload.businessId || ''
+  if (!businessId) {
+    const cachedAuth = await window.electronAPI.db.get('SELECT business_id FROM cached_auth WHERE id = 1')
+    if (cachedAuth.success && cachedAuth.data?.business_id) {
+      businessId = cachedAuth.data.business_id
+    }
+  }
+  if (!businessId) {
+    throw new Error('Cannot sync: business not loaded. Please login online.')
+  }
 
   await window.electronAPI.sync.createEvent({
     eventId,
@@ -54,6 +63,8 @@ export async function emitSaleCreated(params: {
     qty: number
     unitPrice: number
     lineTotal: number
+    costTotal?: number
+    profitTotal?: number
     type: 'product' | 'set'
   }>
 }): Promise<void> {
@@ -77,6 +88,8 @@ export async function emitSaleCreated(params: {
       qty: i.qty,
       unit_price: i.unitPrice,
       line_total: i.lineTotal,
+      cost_total: i.costTotal,
+      profit_total: i.profitTotal,
       type: i.type,
     })),
   })
@@ -87,6 +100,7 @@ export async function emitSaleCreated(params: {
 // ============================================
 
 export async function emitInventoryMovement(params: {
+  businessId: string
   movementId: string
   productId: string
   qtyDelta: number
@@ -96,6 +110,7 @@ export async function emitInventoryMovement(params: {
   createdAt: string
 }): Promise<void> {
   await emitEvent('INVENTORY_MOVEMENT_CREATED', {
+    business_id: params.businessId,
     movement_id: params.movementId,
     product_id: params.productId,
     qty_delta: params.qtyDelta,

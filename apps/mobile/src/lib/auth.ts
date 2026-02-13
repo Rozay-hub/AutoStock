@@ -119,6 +119,57 @@ export async function registerOwnerOnline(params: {
   };
 }
 
+export async function registerEmployeeOnline(params: {
+  fullName: string; email: string; phone: string; password: string; inviteCode: string;
+}): Promise<AuthState> {
+  const deviceId = getDeviceId();
+
+  const res = await fetch(`${getApiUrl()}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: params.fullName,
+      email: params.email || undefined,
+      phone: params.phone || undefined,
+      password: params.password,
+      invite_code: params.inviteCode.trim().toUpperCase(),
+      device_id: deviceId,
+    }),
+  });
+
+  if (!res.ok) {
+    const err: any = await res.json().catch(() => ({ message: 'Registration failed' }));
+    throw new Error(err.message || 'Registration failed');
+  }
+
+  const data: any = await res.json();
+  await setTokens(data.access_token, data.refresh_token);
+
+  const simpleHash = await hashPassword(params.password);
+
+  run('INSERT OR REPLACE INTO businesses (id, name) VALUES (?, ?)',
+    [data.user_profile.business_id, data.business_name || 'My Business']);
+  run('INSERT OR REPLACE INTO users (id, business_id, full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [data.user_profile.id, data.user_profile.business_id, data.user_profile.full_name,
+     data.user_profile.email, data.user_profile.phone, simpleHash, 'employee']);
+
+  run(
+    `INSERT OR REPLACE INTO cached_auth (id, user_id, business_id, user_profile_json, password_hash, last_online_login, refresh_token_encrypted, access_token_encrypted, token_expires_at)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [data.user_profile.id, data.user_profile.business_id, JSON.stringify(data.user_profile),
+     simpleHash, new Date().toISOString(), data.refresh_token, data.access_token, data.token_expires_at]
+  );
+
+  startAutoSync();
+
+  return {
+    user: data.user_profile,
+    businessId: data.user_profile.business_id,
+    businessName: data.business_name || 'My Business',
+    isOffline: false,
+  };
+}
+
 export function loginOffline(emailOrPhone: string, password: string): AuthState {
   const row = getOne<{ user_profile_json: string; password_hash: string; last_online_login: string }>(
     'SELECT user_profile_json, password_hash, last_online_login FROM cached_auth WHERE id = 1'

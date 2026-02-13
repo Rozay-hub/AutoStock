@@ -1,13 +1,29 @@
-import { query, run, getOne, generateUUID, transact } from './db';
+import { query, run, getOne, generateUUID, transact, backfillSaleItemCostsAndProfit } from './db';
 import { getApiUrl, checkOnline } from './api';
 import * as SecureStore from 'expo-secure-store';
 
 const BATCH_SIZE = 100;
-const SYNC_INTERVAL_MS = 5 * 60 * 1000;
+const REMOTE_PAGE_SIZE = 500;
+const MAX_REMOTE_PAGES = 20;
+const SYNC_INTERVAL_MS = 60 * 1000;
+const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500;
 
 let syncTimer: ReturnType<typeof setInterval> | null = null;
+let immediateSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let isSyncing = false;
 let onSyncStatusChanged: ((status: SyncStatus) => void) | null = null;
+
+const EVENT_APPLY_ORDER: Record<string, number> = {
+  ENGINE_TYPE_CREATED: 10,
+  ENGINE_TYPE_UPDATED: 11,
+  ENGINE_TYPE_DEACTIVATED: 12,
+  PRODUCT_CREATED: 20,
+  PRODUCT_UPDATED: 21,
+  SET_CREATED: 30,
+  SET_UPDATED: 31,
+  SALE_CREATED: 40,
+  INVENTORY_MOVEMENT_CREATED: 50,
+};
 
 export interface SyncStatus {
   pendingCount: number;
@@ -16,6 +32,60 @@ export interface SyncStatus {
   cursor: string;
   isOnline: boolean;
   isSyncing: boolean;
+}
+
+function buildSyncRequestPayload(params: {
+  businessId: string | null | undefined;
+  deviceId: string;
+  cursor: string;
+  events: any[];
+}): { business_id: string; device_id: string; cursor: string; events: any[] } {
+  const businessId = params.businessId?.trim();
+  if (!businessId) {
+    throw new Error('Cannot sync: business not loaded. Please login online.');
+  }
+
+  const deviceId = params.deviceId?.trim();
+  if (!deviceId) {
+    throw new Error('Cannot sync: device not initialized. Please restart app.');
+  }
+
+  let prevSeq = 0;
+  const events = params.events.map((rawEvent, idx) => {
+    const event = {
+      ...rawEvent,
+      business_id: businessId,
+      device_id: deviceId,
+    };
+
+    if (!event.event_id || typeof event.event_id !== 'string') {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} missing event_id.`);
+    }
+    if (!event.event_type || typeof event.event_type !== 'string') {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} missing event_type.`);
+    }
+    if (!event.payload_json || typeof event.payload_json !== 'string') {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} missing payload_json.`);
+    }
+    if (!event.created_at || typeof event.created_at !== 'string') {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} missing created_at.`);
+    }
+    if (!Number.isInteger(event.seq) || event.seq <= 0) {
+      throw new Error(`Cannot sync: outbox event ${idx + 1} has invalid seq.`);
+    }
+    if (idx > 0 && event.seq <= prevSeq) {
+      throw new Error('Cannot sync: local event sequence is out of order.');
+    }
+    prevSeq = event.seq;
+    return event;
+  });
+
+  return {
+    business_id: businessId,
+    device_id: deviceId,
+    cursor: params.cursor || '',
+    events,
+  };
 }
 
 // ============================================
@@ -75,6 +145,28 @@ export function createOutboxEvent(
   );
 }
 
+function scheduleImmediateSync(reason: string): void {
+  if (immediateSyncTimer) {
+    clearTimeout(immediateSyncTimer);
+  }
+
+  immediateSyncTimer = setTimeout(async () => {
+    immediateSyncTimer = null;
+    const token = await getAccessToken();
+    if (!token) return;
+    const result = await syncNow();
+    if (!result.success && result.error && result.error !== 'Sync already in progress') {
+      console.warn(`[AutoStock Mobile] immediate sync failed (${reason}): ${result.error}`);
+    }
+  }, IMMEDIATE_SYNC_DEBOUNCE_MS);
+}
+
+function ensureBusinessExists(businessId: string, fallbackName?: string): void {
+  if (!businessId) return;
+  if (rowExists('SELECT 1 FROM businesses WHERE id = ?', [businessId])) return;
+  run('INSERT INTO businesses (id, name) VALUES (?, ?)', [businessId, fallbackName || 'My Business']);
+}
+
 // ============================================
 // Sync Status
 // ============================================
@@ -131,7 +223,9 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
   if (!accessToken) return { success: false, error: 'Not authenticated' };
 
   const online = await checkOnline();
-  if (!online) return { success: false, error: 'Offline' };
+  if (!online) {
+    console.warn('[AutoStock Mobile] health check failed, attempting /sync anyway');
+  }
 
   isSyncing = true;
   notifyStatusChanged();
@@ -139,8 +233,19 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
   try {
     const deviceId = getDeviceId();
     const authRow = getOne<{ business_id: string }>('SELECT business_id FROM cached_auth WHERE id = 1');
-    if (!authRow) return { success: false, error: 'No cached auth' };
+    if (!authRow?.business_id) {
+      return { success: false, error: 'Cannot sync: business not loaded. Please login online.' };
+    }
     const businessId = authRow.business_id;
+    const cachedProfileRow = getOne<{ user_profile_json: string }>('SELECT user_profile_json FROM cached_auth WHERE id = 1');
+    let businessNameFallback = 'My Business';
+    if (cachedProfileRow?.user_profile_json) {
+      try {
+        const profile = JSON.parse(cachedProfileRow.user_profile_json);
+        businessNameFallback = profile.business_name || businessNameFallback;
+      } catch {}
+    }
+    ensureBusinessExists(businessId, businessNameFallback);
 
     const pendingEvents = query<any>(
       `SELECT event_id, business_id, device_id, seq, event_type, payload_json, created_at
@@ -156,44 +261,59 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     const cursor = cursorRow?.cursor ?? '';
 
     let token = accessToken;
-    let res = await fetch(`${getApiUrl()}/sync`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({ business_id: businessId, device_id: deviceId, cursor, events }),
-    });
+    let nextCursor = cursor;
+    let ackLastSeq = 0;
 
-    if (res.status === 401) {
-      const refreshed = await tryRefreshToken();
-      if (!refreshed) return { success: false, error: 'Authentication expired' };
-      token = (await getAccessToken())!;
-      res = await fetch(`${getApiUrl()}/sync`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ business_id: businessId, device_id: deviceId, cursor, events }),
+    for (let page = 0; page < MAX_REMOTE_PAGES; page += 1) {
+      const syncPayload = buildSyncRequestPayload({
+        businessId,
+        deviceId,
+        cursor: nextCursor,
+        events: page === 0 ? events : [],
       });
+
+      let res = await fetch(`${getApiUrl()}/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(syncPayload),
+      });
+
+      if (res.status === 401) {
+        const refreshed = await tryRefreshToken();
+        if (!refreshed) return { success: false, error: 'Authentication expired' };
+        token = (await getAccessToken())!;
+        res = await fetch(`${getApiUrl()}/sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(syncPayload),
+        });
+      }
+
+      if (!res.ok) throw new Error(`Sync failed: ${res.status}`);
+
+      const syncResponse: any = await res.json();
+      ackLastSeq = Math.max(ackLastSeq, syncResponse.ack?.last_seq_accepted ?? 0);
+      nextCursor = syncResponse.cursor ?? nextCursor;
+
+      if (syncResponse.events?.length > 0) {
+        applyRemoteEventsWithRetry(syncResponse.events);
+        backfillSaleItemCostsAndProfit();
+      }
+
+      if (!syncResponse.events?.length || syncResponse.events.length < REMOTE_PAGE_SIZE) {
+        break;
+      }
     }
 
-    if (!res.ok) throw new Error(`Sync failed: ${res.status}`);
-
-    const syncResponse: any = await res.json();
-
-    // Mark sent events
-    if (syncResponse.ack?.last_seq_accepted > 0) {
-      run("UPDATE sync_outbox SET status = 'sent' WHERE seq <= ? AND status = 'pending'", [syncResponse.ack.last_seq_accepted]);
+    if (ackLastSeq > 0) {
+      run("UPDATE sync_outbox SET status = 'sent' WHERE seq <= ? AND status = 'pending'", [ackLastSeq]);
       run("DELETE FROM sync_outbox WHERE status = 'sent'");
     }
 
-    // Update cursor
-    const newSeq = syncResponse.ack?.last_seq_accepted ?? 0;
-    run('UPDATE sync_state SET cursor = ?, last_sync_at = ?, last_seq_sent = CASE WHEN ? > last_seq_sent THEN ? ELSE last_seq_sent END WHERE id = 1',
-      [syncResponse.cursor, new Date().toISOString(), newSeq, newSeq]);
-
-    // Apply remote events
-    if (syncResponse.events?.length > 0) {
-      for (const event of syncResponse.events) {
-        applyRemoteEvent(event);
-      }
-    }
+    run(
+      'UPDATE sync_state SET cursor = ?, last_sync_at = ?, last_seq_sent = CASE WHEN ? > last_seq_sent THEN ? ELSE last_seq_sent END WHERE id = 1',
+      [nextCursor, new Date().toISOString(), ackLastSeq, ackLastSeq]
+    );
 
     notifyStatusChanged();
     return { success: true };
@@ -215,6 +335,10 @@ function applyRemoteEvent(event: any): void {
   if (existsRow) return;
 
   const payload = typeof event.payload_json === 'string' ? JSON.parse(event.payload_json) : event.payload_json;
+  const remoteBusinessId = event.business_id || payload?.business_id || '';
+  if (remoteBusinessId) {
+    ensureBusinessExists(remoteBusinessId);
+  }
 
   switch (event.event_type) {
     case 'SALE_CREATED': applySaleCreated(payload); break;
@@ -231,15 +355,82 @@ function applyRemoteEvent(event: any): void {
   run('INSERT INTO applied_events (event_id, applied_at) VALUES (?, ?)', [event.event_id, new Date().toISOString()]);
 }
 
+function applyRemoteEventsWithRetry(events: any[]): void {
+  const ordered = [...events].sort((a, b) => (EVENT_APPLY_ORDER[a.event_type] ?? 999) - (EVENT_APPLY_ORDER[b.event_type] ?? 999));
+  let pending = ordered;
+  let lastError: Error | null = null;
+
+  for (let pass = 0; pass < 3 && pending.length > 0; pass += 1) {
+    const nextPending: any[] = [];
+    let appliedCount = 0;
+
+    for (const event of pending) {
+      try {
+        applyRemoteEvent(event);
+        appliedCount += 1;
+      } catch (err: any) {
+        lastError = new Error(`Apply failed for ${event.event_type} (${event.event_id}): ${err?.message || String(err)}`);
+        nextPending.push(event);
+      }
+    }
+
+    pending = nextPending;
+    if (pending.length === 0) return;
+    if (appliedCount === 0) break;
+  }
+
+  if (pending.length > 0) {
+    throw lastError || new Error('Failed to apply remote events due to unresolved dependency order.');
+  }
+}
+
+function rowExists(sql: string, params: any[] = []): boolean {
+  return !!getOne(sql, params);
+}
+
+function ensureUserExists(userId: string | null | undefined, businessId: string, role: string, fallbackName?: string): void {
+  const id = (userId || '').trim();
+  if (!id) return;
+  ensureBusinessExists(businessId);
+  if (rowExists('SELECT 1 FROM users WHERE id = ?', [id])) return;
+  run(
+    'INSERT INTO users (id, business_id, full_name, email, phone, password_hash, role, is_active) VALUES (?, ?, ?, NULL, NULL, ?, ?, 1)',
+    [id, businessId, fallbackName || 'Synced User', 'synced-placeholder', role === 'owner' ? 'owner' : 'employee']
+  );
+}
+
 function applySaleCreated(p: any): void {
   if (getOne('SELECT 1 FROM sales WHERE id = ?', [p.sale_id])) return;
+  ensureBusinessExists(p.business_id);
+  ensureUserExists(p.sold_by_user_id, p.business_id, p.sold_by_role, p.created_by_name || p.sold_by_name);
   run(`INSERT INTO sales (id, business_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
     [p.sale_id, p.business_id, p.customer_name, p.totals.subtotal, p.totals.total, p.payment_method, p.sold_by_user_id, p.sold_by_role, p.created_at]);
   for (const item of p.items) {
-    run(`INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, item_name, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [generateUUID(), p.sale_id, item.product_id || null, item.set_id || null, item.qty, item.unit_price, item.line_total, item.name, p.created_at]);
+    const productId = item.product_id && rowExists('SELECT 1 FROM products WHERE id = ?', [item.product_id]) ? item.product_id : null;
+    const setId = item.set_id && rowExists('SELECT 1 FROM sets WHERE id = ?', [item.set_id]) ? item.set_id : null;
+    let costTotal = typeof item.cost_total === 'number' ? item.cost_total : 0;
+    if (!(typeof item.cost_total === 'number')) {
+      if (productId) {
+        const product = getOne<{ cost_price: number }>('SELECT cost_price FROM products WHERE id = ?', [productId]);
+        costTotal = (product?.cost_price ?? 0) * item.qty;
+      } else if (setId) {
+        const setCost = getOne<{ cost_total: number }>(
+          `SELECT COALESCE(SUM(si.qty_required * p.cost_price), 0) as cost_total
+           FROM set_items si
+           JOIN products p ON p.id = si.product_id
+           WHERE si.set_id = ?`,
+          [setId]
+        );
+        costTotal = (setCost?.cost_total ?? 0) * item.qty;
+      }
+    }
+    const profitTotal = typeof item.profit_total === 'number'
+      ? item.profit_total
+      : item.line_total - costTotal;
+    run(`INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [generateUUID(), p.sale_id, productId, setId, item.qty, item.unit_price, item.line_total, costTotal, profitTotal, item.name, p.created_at]);
   }
 }
 
@@ -247,6 +438,7 @@ function applyInventoryMovement(p: any): void {
   if (getOne('SELECT 1 FROM inventory_logs WHERE id = ?', [p.movement_id])) return;
   const product = getOne<{ quantity: number }>('SELECT quantity FROM products WHERE id = ?', [p.product_id]);
   if (!product) return;
+  ensureUserExists(p.performed_by_user_id, p.business_id, 'employee');
   const newQty = product.quantity + p.qty_delta;
   run('UPDATE products SET quantity = ? WHERE id = ?', [newQty, p.product_id]);
   const action = p.qty_delta >= 0 ? 'added' : (p.reason === 'stock_out_sale' ? 'sold' : 'removed');
@@ -257,18 +449,26 @@ function applyInventoryMovement(p: any): void {
 
 function applyProductCreated(p: any): void {
   if (getOne('SELECT 1 FROM products WHERE id = ?', [p.product_id])) return;
+  ensureBusinessExists(p.business_id);
+  const engineTypeId = p.engine_type_id && rowExists('SELECT 1 FROM engine_types WHERE id = ?', [p.engine_type_id])
+    ? p.engine_type_id
+    : null;
   run(`INSERT INTO products (id, business_id, engine_type_id, name, type, price, cost_price, quantity, is_active, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [p.product_id, p.business_id, p.engine_type_id, p.name, p.type, p.price, p.cost_price, p.quantity, p.is_active ? 1 : 0, p.created_at]);
+    [p.product_id, p.business_id, engineTypeId, p.name, p.type, p.price, p.cost_price, p.quantity, p.is_active ? 1 : 0, p.created_at]);
 }
 
 function applyProductUpdated(p: any): void {
+  const engineTypeId = p.engine_type_id && rowExists('SELECT 1 FROM engine_types WHERE id = ?', [p.engine_type_id])
+    ? p.engine_type_id
+    : null;
   run(`UPDATE products SET engine_type_id = ?, name = ?, type = ?, price = ?, cost_price = ?, is_active = ?, updated_at = ? WHERE id = ?`,
-    [p.engine_type_id, p.name, p.type, p.price, p.cost_price, p.is_active ? 1 : 0, p.updated_at, p.product_id]);
+    [engineTypeId, p.name, p.type, p.price, p.cost_price, p.is_active ? 1 : 0, p.updated_at, p.product_id]);
 }
 
 function applyEngineTypeCreated(p: any): void {
   if (getOne('SELECT 1 FROM engine_types WHERE id = ?', [p.engine_type_id])) return;
+  ensureBusinessExists(p.business_id);
   run('INSERT INTO engine_types (id, business_id, name, created_at) VALUES (?, ?, ?, ?)',
     [p.engine_type_id, p.business_id, p.name, p.created_at]);
 }
@@ -283,19 +483,28 @@ function applyEngineTypeDeactivated(p: any): void {
 
 function applySetCreated(p: any): void {
   if (getOne('SELECT 1 FROM sets WHERE id = ?', [p.set_id])) return;
+  ensureBusinessExists(p.business_id);
+  const engineTypeId = p.engine_type_id && rowExists('SELECT 1 FROM engine_types WHERE id = ?', [p.engine_type_id])
+    ? p.engine_type_id
+    : null;
   run('INSERT INTO sets (id, business_id, engine_type_id, name, price, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    [p.set_id, p.business_id, p.engine_type_id, p.name, p.price, p.created_at]);
+    [p.set_id, p.business_id, engineTypeId, p.name, p.price, p.created_at]);
   for (const item of p.items) {
+    if (!rowExists('SELECT 1 FROM products WHERE id = ?', [item.product_id])) continue;
     run('INSERT INTO set_items (id, set_id, product_id, qty_required) VALUES (?, ?, ?, ?)',
       [generateUUID(), p.set_id, item.product_id, item.qty_required]);
   }
 }
 
 function applySetUpdated(p: any): void {
+  const engineTypeId = p.engine_type_id && rowExists('SELECT 1 FROM engine_types WHERE id = ?', [p.engine_type_id])
+    ? p.engine_type_id
+    : null;
   run('UPDATE sets SET engine_type_id = ?, name = ?, price = ?, is_active = ?, updated_at = ? WHERE id = ?',
-    [p.engine_type_id, p.name, p.price, p.is_active ? 1 : 0, p.updated_at, p.set_id]);
+    [engineTypeId, p.name, p.price, p.is_active ? 1 : 0, p.updated_at, p.set_id]);
   run('DELETE FROM set_items WHERE set_id = ?', [p.set_id]);
   for (const item of p.items) {
+    if (!rowExists('SELECT 1 FROM products WHERE id = ?', [item.product_id])) continue;
     run('INSERT INTO set_items (id, set_id, product_id, qty_required) VALUES (?, ?, ?, ?)',
       [generateUUID(), p.set_id, item.product_id, item.qty_required]);
   }
@@ -309,8 +518,13 @@ export function emitSyncEvent(eventType: string, payload: any): void {
   const seq = getNextSeq();
   const deviceId = getDeviceId();
   const eventId = generateUUID();
-  const businessId = payload.business_id || payload.businessId || '';
+  const authRow = getOne<{ business_id: string }>('SELECT business_id FROM cached_auth WHERE id = 1');
+  const businessId = payload.business_id || payload.businessId || authRow?.business_id || '';
+  if (!businessId) {
+    throw new Error('Cannot sync: business not loaded. Please login online.');
+  }
   createOutboxEvent(eventId, businessId, deviceId, seq, eventType, JSON.stringify(payload), new Date().toISOString());
+  scheduleImmediateSync('local_change');
 }
 
 // ============================================
@@ -319,6 +533,7 @@ export function emitSyncEvent(eventType: string, payload: any): void {
 
 export function startAutoSync(): void {
   if (syncTimer) return;
+  scheduleImmediateSync('startup');
   syncTimer = setInterval(async () => {
     const token = await getAccessToken();
     if (token) syncNow().catch(() => {});

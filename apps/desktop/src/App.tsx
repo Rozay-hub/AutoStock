@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
+import { BrowserRouter, HashRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 
 // Auth pages
@@ -84,6 +84,7 @@ function PublicRoute() {
 
 export default function App() {
   const { initialize, isInitialized } = useAuthStore()
+  const Router = window.location.protocol === 'file:' ? HashRouter : BrowserRouter
 
   useEffect(() => {
     initialize()
@@ -94,7 +95,7 @@ export default function App() {
   }
 
   return (
-    <BrowserRouter>
+    <Router>
       <Routes>
         {/* Public routes (login/signup) */}
         <Route element={<PublicRoute />}>
@@ -133,6 +134,6 @@ export default function App() {
         {/* Catch all - 404 */}
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
-    </BrowserRouter>
+    </Router>
   )
 }

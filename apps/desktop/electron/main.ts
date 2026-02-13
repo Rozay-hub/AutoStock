@@ -17,17 +17,35 @@ import {
   loginOnline,
   loginOffline,
   registerOwnerOnline,
+  registerEmployeeOnline,
+  generateInviteOnline,
+  validateInviteOnline,
   getCachedAuth,
   restoreSession,
   startAutoSync,
   stopAutoSync,
   setTokens,
   clearTokens,
+  getApiBaseUrl,
 } from './sync-engine'
 
 let mainWindow: typeof BrowserWindow.prototype | null = null
 
-const isDev = process.env.NODE_ENV !== 'production' || !app.isPackaged
+const isDev = !app.isPackaged
+
+function getRendererDevUrl(): string {
+  const raw =
+    process.env.ELECTRON_RENDERER_URL ||
+    process.env.VITE_DEV_SERVER_URL ||
+    'http://localhost:5173'
+  return raw
+}
+
+// Prevent duplicate desktop instances competing over Chromium cache/profile files.
+const singleInstanceLock = app.requestSingleInstanceLock()
+if (!singleInstanceLock) {
+  app.quit()
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -50,11 +68,19 @@ function createWindow() {
   })
 
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173')
+    const devUrl = getRendererDevUrl()
+    console.log(`[AutoStock] Loading renderer from ${devUrl}`)
+    mainWindow.loadURL(devUrl)
     mainWindow.webContents.openDevTools()
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
+    const distIndexPath = path.join(__dirname, '../dist/index.html')
+    console.log(`[AutoStock] Loading renderer file ${distIndexPath}`)
+    mainWindow.loadFile(distIndexPath)
   }
+
+  mainWindow.webContents.on('did-fail-load', (_event: any, code: number, desc: string, validatedURL: string) => {
+    console.error(`[AutoStock] Renderer failed to load (${code}) ${desc} URL=${validatedURL}`)
+  })
 
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -70,6 +96,7 @@ function createWindow() {
 app.whenReady().then(async () => {
   // Initialize database (async for sql.js)
   await initDatabase()
+  console.log(`[AutoStock] API base URL: ${getApiBaseUrl()}`)
 
   // Restore tokens from cached_auth and start auto-sync if valid session exists
   restoreSession()
@@ -81,6 +108,13 @@ app.whenReady().then(async () => {
       createWindow()
     }
   })
+})
+
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+  }
 })
 
 app.on('window-all-closed', () => {
@@ -448,6 +482,15 @@ ipcMain.handle('auth:register-owner-online', async (_event: any, { businessName,
   }
 })
 
+ipcMain.handle('auth:register-employee-online', async (_event: any, { fullName, email, phone, password, inviteCode }: any) => {
+  try {
+    const result = await registerEmployeeOnline(fullName, email, phone, password, inviteCode)
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
 ipcMain.handle('auth:cached', async () => {
   try {
     const result = getCachedAuth()
@@ -470,4 +513,38 @@ ipcMain.handle('auth:logout', async () => {
   clearTokens()
   stopAutoSync()
   return { success: true }
+})
+
+ipcMain.handle('invites:generate-online', async () => {
+  try {
+    const result = await generateInviteOnline()
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('invites:validate-online', async (_event: any, { code }: { code: string }) => {
+  try {
+    const result = await validateInviteOnline(code)
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('app:get-server-url', async () => {
+  try {
+    return { success: true, data: getApiBaseUrl() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('get-app-version', async () => {
+  try {
+    return { success: true, data: app.getVersion() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
 })

@@ -480,6 +480,7 @@ function InventoryModal({
 
       // Emit sync event
       await emitInventoryMovement({
+        businessId: product.business_id,
         movementId,
         productId: product.id,
         qtyDelta: action === 'add' ? qty : -qty,

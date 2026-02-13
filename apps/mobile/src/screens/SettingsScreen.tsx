@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { getSyncStatus, syncNow } from '../lib/sync-engine';
+import { getApiUrl } from '../lib/api';
 
 export function SettingsScreen({ navigation }: any) {
   const { user, businessName, isOffline, logout } = useAuth();
@@ -52,6 +53,19 @@ export function SettingsScreen({ navigation }: any) {
           <SettingRow icon="📱" label="Phone" value={user?.phone || 'Not set'} />
           <SettingRow icon="🏪" label="Business" value={businessName || '-'} />
           <SettingRow icon="🌐" label="Status" value={isOffline ? '🔴 Offline' : '🟢 Online'} isLast />
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>SERVER</Text>
+        <View style={styles.card}>
+          <View style={styles.serverRow}>
+            <Text style={styles.rowIcon}>🔗</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>API Base URL</Text>
+              <Text style={styles.serverValue}>{getApiUrl()}</Text>
+            </View>
+          </View>
         </View>
       </View>
 
@@ -184,6 +198,10 @@ const styles = StyleSheet.create({
   rowIcon: { fontSize: 16, marginRight: 12, width: 24 },
   rowLabel: { fontSize: 14, color: '#6b7280', flex: 1 },
   rowValue: { fontSize: 14, fontWeight: '600', color: '#0c1220', maxWidth: '50%', textAlign: 'right' },
+  serverRow: {
+    flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 14, paddingHorizontal: 16,
+  },
+  serverValue: { fontSize: 12, fontWeight: '600', color: '#0c1220', marginTop: 4 },
   syncStats: { flexDirection: 'row', padding: 16 },
   syncStatItem: { flex: 1, alignItems: 'center' },
   syncStatDivider: { width: 1, backgroundColor: '#f3f4f6' },
