@@ -21,9 +21,9 @@ async function bootstrap() {
     }),
   );
 
-  const port = process.env.PORT || 3000;
-  await app.listen(port);
-  console.log(`AutoStock API running on port ${port}`);
+  const port = parseInt(process.env.PORT || '3000', 10);
+  await app.listen(port, '0.0.0.0');
+  console.log(`AutoStock API running on 0.0.0.0:${port}`);
 }
 
 bootstrap();
