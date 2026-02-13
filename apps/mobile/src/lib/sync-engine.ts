@@ -12,8 +12,12 @@ let syncTimer: ReturnType<typeof setInterval> | null = null;
 let immediateSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let isSyncing = false;
 let onSyncStatusChanged: ((status: SyncStatus) => void) | null = null;
+let onSessionInvalidated: ((reason: string) => void) | null = null;
 
 const EVENT_APPLY_ORDER: Record<string, number> = {
+  BUSINESS_UPDATED: 5,
+  PAYMENT_DETAILS_UPDATED: 5,
+  USER_CREATED: 6,
   ENGINE_TYPE_CREATED: 10,
   ENGINE_TYPE_UPDATED: 11,
   ENGINE_TYPE_DEACTIVATED: 12,
@@ -21,6 +25,8 @@ const EVENT_APPLY_ORDER: Record<string, number> = {
   PRODUCT_UPDATED: 21,
   SET_CREATED: 30,
   SET_UPDATED: 31,
+  EMPLOYEE_DEACTIVATED: 35,
+  EMPLOYEE_REACTIVATED: 36,
   SALE_CREATED: 40,
   INVENTORY_MOVEMENT_CREATED: 50,
 };
@@ -108,6 +114,10 @@ export async function setTokens(access: string, refresh: string): Promise<void> 
 export async function clearTokens(): Promise<void> {
   await SecureStore.deleteItemAsync('access_token');
   await SecureStore.deleteItemAsync('refresh_token');
+}
+
+function notifySessionInvalidated(reason: string): void {
+  if (onSessionInvalidated) onSessionInvalidated(reason);
 }
 
 // ============================================
@@ -264,6 +274,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     let nextCursor = cursor;
     let ackLastSeq = 0;
 
+    let appliedAnyRemoteEvents = false;
     for (let page = 0; page < MAX_REMOTE_PAGES; page += 1) {
       const syncPayload = buildSyncRequestPayload({
         businessId,
@@ -271,16 +282,24 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
         cursor: nextCursor,
         events: page === 0 ? events : [],
       });
+      console.log(
+        `[AutoStock Mobile] /sync request page=${page + 1} business=${businessId} cursor=${syncPayload.cursor} events=${syncPayload.events.length}`
+      );
 
       let res = await fetch(`${getApiUrl()}/sync`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(syncPayload),
       });
+      console.log(`[AutoStock Mobile] /sync response status=${res.status} page=${page + 1}`);
 
       if (res.status === 401) {
         const refreshed = await tryRefreshToken();
-        if (!refreshed) return { success: false, error: 'Authentication expired' };
+        if (!refreshed) {
+          await clearTokens();
+          notifySessionInvalidated('Authentication expired');
+          return { success: false, error: 'Authentication expired' };
+        }
         token = (await getAccessToken())!;
         res = await fetch(`${getApiUrl()}/sync`, {
           method: 'POST',
@@ -292,12 +311,15 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
       if (!res.ok) throw new Error(`Sync failed: ${res.status}`);
 
       const syncResponse: any = await res.json();
+      console.log(
+        `[AutoStock Mobile] /sync ack=${syncResponse.ack?.last_seq_accepted ?? 0} remote_events=${syncResponse.events?.length ?? 0}`
+      );
       ackLastSeq = Math.max(ackLastSeq, syncResponse.ack?.last_seq_accepted ?? 0);
       nextCursor = syncResponse.cursor ?? nextCursor;
 
       if (syncResponse.events?.length > 0) {
         applyRemoteEventsWithRetry(syncResponse.events);
-        backfillSaleItemCostsAndProfit();
+        appliedAnyRemoteEvents = true;
       }
 
       if (!syncResponse.events?.length || syncResponse.events.length < REMOTE_PAGE_SIZE) {
@@ -308,6 +330,10 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     if (ackLastSeq > 0) {
       run("UPDATE sync_outbox SET status = 'sent' WHERE seq <= ? AND status = 'pending'", [ackLastSeq]);
       run("DELETE FROM sync_outbox WHERE status = 'sent'");
+    }
+
+    if (appliedAnyRemoteEvents) {
+      backfillSaleItemCostsAndProfit();
     }
 
     run(
@@ -341,6 +367,9 @@ function applyRemoteEvent(event: any): void {
   }
 
   switch (event.event_type) {
+    case 'BUSINESS_UPDATED': applyBusinessUpdated(payload); break;
+    case 'PAYMENT_DETAILS_UPDATED': applyPaymentDetailsUpdated(payload); break;
+    case 'USER_CREATED': applyUserCreated(payload); break;
     case 'SALE_CREATED': applySaleCreated(payload); break;
     case 'INVENTORY_MOVEMENT_CREATED': applyInventoryMovement(payload); break;
     case 'PRODUCT_CREATED': applyProductCreated(payload); break;
@@ -350,9 +379,94 @@ function applyRemoteEvent(event: any): void {
     case 'ENGINE_TYPE_DEACTIVATED': applyEngineTypeDeactivated(payload); break;
     case 'SET_CREATED': applySetCreated(payload); break;
     case 'SET_UPDATED': applySetUpdated(payload); break;
+    case 'EMPLOYEE_DEACTIVATED': applyEmployeeDeactivated(payload); break;
+    case 'EMPLOYEE_REACTIVATED': applyEmployeeReactivated(payload); break;
   }
 
   run('INSERT INTO applied_events (event_id, applied_at) VALUES (?, ?)', [event.event_id, new Date().toISOString()]);
+}
+
+function applyBusinessUpdated(p: any): void {
+  if (!p?.business_id) return;
+  ensureBusinessExists(p.business_id, p.name || 'My Business');
+  run(
+    `UPDATE businesses
+     SET name = COALESCE(?, name),
+         address_street = COALESCE(?, address_street),
+         address_city = COALESCE(?, address_city),
+         address_state = COALESCE(?, address_state),
+         phone = COALESCE(?, phone),
+         email = COALESCE(?, email),
+         updated_at = COALESCE(?, updated_at)
+     WHERE id = ?`,
+    [
+      p.name ?? null,
+      p.address_street ?? null,
+      p.address_city ?? null,
+      p.address_state ?? null,
+      p.phone ?? null,
+      p.email ?? null,
+      p.updated_at ?? new Date().toISOString(),
+      p.business_id,
+    ]
+  );
+}
+
+function applyPaymentDetailsUpdated(p: any): void {
+  if (!p?.business_id) return;
+  run(
+    `INSERT OR REPLACE INTO payment_details (
+       id, business_id, bank_name, account_number, account_name, notes, created_at, updated_at
+     ) VALUES (
+       COALESCE((SELECT id FROM payment_details WHERE business_id = ?), ?),
+       ?, ?, ?, ?, COALESCE(?, (SELECT notes FROM payment_details WHERE business_id = ?), ''),
+       COALESCE((SELECT created_at FROM payment_details WHERE business_id = ?), CURRENT_TIMESTAMP),
+       CURRENT_TIMESTAMP
+     )`,
+    [
+      p.business_id,
+      `pd-${p.business_id}`,
+      p.business_id,
+      p.bank_name ?? null,
+      p.account_number ?? null,
+      p.account_name ?? null,
+      p.notes ?? null,
+      p.business_id,
+      p.business_id,
+    ]
+  );
+}
+
+function applyUserCreated(p: any): void {
+  if (!p?.user_id || !p?.business_id) return;
+  ensureBusinessExists(p.business_id);
+  const role = String(p.role || 'employee').toLowerCase() === 'owner' ? 'owner' : 'employee';
+  run(
+    `INSERT OR REPLACE INTO users (id, business_id, full_name, email, phone, password_hash, role, is_active, created_at, updated_at)
+     VALUES (
+       ?,
+       ?,
+       COALESCE(?, COALESCE((SELECT full_name FROM users WHERE id = ?), 'Synced User')),
+       COALESCE(?, (SELECT email FROM users WHERE id = ?)),
+       COALESCE(?, (SELECT phone FROM users WHERE id = ?)),
+       COALESCE((SELECT password_hash FROM users WHERE id = ?), 'synced-placeholder'),
+       ?,
+       COALESCE(?, 1),
+       COALESCE(?, (SELECT created_at FROM users WHERE id = ?), CURRENT_TIMESTAMP),
+       CURRENT_TIMESTAMP
+     )`,
+    [
+      p.user_id,
+      p.business_id,
+      p.full_name || null, p.user_id,
+      p.email || null, p.user_id,
+      p.phone || null, p.user_id,
+      p.user_id,
+      role,
+      p.is_active === undefined ? 1 : (p.is_active ? 1 : 0),
+      p.created_at || null, p.user_id,
+    ]
+  );
 }
 
 function applyRemoteEventsWithRetry(events: any[]): void {
@@ -392,7 +506,37 @@ function ensureUserExists(userId: string | null | undefined, businessId: string,
   const id = (userId || '').trim();
   if (!id) return;
   ensureBusinessExists(businessId);
-  if (rowExists('SELECT 1 FROM users WHERE id = ?', [id])) return;
+  const existing = getOne<{ full_name: string; role: string }>('SELECT full_name, role FROM users WHERE id = ?', [id]);
+  if (existing) {
+    const currentName = String(existing.full_name || '').trim().toLowerCase();
+    const nextName = String(fallbackName || '').trim();
+    const shouldUpgradeName = !!nextName && (!currentName || currentName === 'synced user' || currentName === 'unknown user');
+    const nextRole = role === 'owner' ? 'owner' : 'employee';
+    if (shouldUpgradeName || (String(existing.role || '').toLowerCase() !== nextRole && String(existing.role || '').toLowerCase() !== 'owner')) {
+      run(
+        `UPDATE users
+         SET full_name = CASE
+               WHEN ? <> '' AND (full_name IS NULL OR TRIM(full_name) = '' OR LOWER(TRIM(full_name)) IN ('synced user','unknown user'))
+               THEN ?
+               ELSE full_name
+             END,
+             role = CASE WHEN role = 'owner' THEN 'owner' ELSE ? END,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [nextName, nextName, nextRole, id]
+      );
+      if (nextName) {
+        run(
+          `UPDATE sales
+           SET created_by_name = ?
+           WHERE created_by = ?
+             AND (created_by_name IS NULL OR TRIM(created_by_name) = '' OR LOWER(TRIM(created_by_name)) IN ('unknown user','synced user'))`,
+          [nextName, id]
+        );
+      }
+    }
+    return;
+  }
   run(
     'INSERT INTO users (id, business_id, full_name, email, phone, password_hash, role, is_active) VALUES (?, ?, ?, NULL, NULL, ?, ?, 1)',
     [id, businessId, fallbackName || 'Synced User', 'synced-placeholder', role === 'owner' ? 'owner' : 'employee']
@@ -404,9 +548,9 @@ function applySaleCreated(p: any): void {
   ensureBusinessExists(p.business_id);
   ensureUserExists(p.sold_by_user_id, p.business_id, p.sold_by_role, p.created_by_name || p.sold_by_name);
   run(`INSERT INTO sales (id, business_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
-    [p.sale_id, p.business_id, p.customer_name, p.totals.subtotal, p.totals.total, p.payment_method, p.sold_by_user_id, p.sold_by_role, p.created_at]);
-  for (const item of p.items) {
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p.sale_id, p.business_id, p.customer_name, p.totals.subtotal, p.totals.total, p.payment_method, p.sold_by_user_id, p.sold_by_name || '', p.sold_by_role, p.created_at]);
+  for (const item of (p.items || [])) {
     const productId = item.product_id && rowExists('SELECT 1 FROM products WHERE id = ?', [item.product_id]) ? item.product_id : null;
     const setId = item.set_id && rowExists('SELECT 1 FROM sets WHERE id = ?', [item.set_id]) ? item.set_id : null;
     let costTotal = typeof item.cost_total === 'number' ? item.cost_total : 0;
@@ -431,6 +575,16 @@ function applySaleCreated(p: any): void {
     run(`INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [generateUUID(), p.sale_id, productId, setId, item.qty, item.unit_price, item.line_total, costTotal, profitTotal, item.name, p.created_at]);
+  }
+
+  const existingInvoice = getOne('SELECT 1 FROM invoices WHERE sale_id = ?', [p.sale_id]);
+  if (!existingInvoice) {
+    run(
+      `INSERT OR IGNORE INTO invoices (id, business_id, sale_id, invoice_number, created_at)
+       SELECT ?, ?, ?, COALESCE(MAX(invoice_number), 0) + 1, ?
+       FROM invoices WHERE business_id = ?`,
+      [generateUUID(), p.business_id, p.sale_id, p.created_at || new Date().toISOString(), p.business_id]
+    );
   }
 }
 
@@ -510,6 +664,28 @@ function applySetUpdated(p: any): void {
   }
 }
 
+function applyEmployeeDeactivated(p: any): void {
+  if (!p?.user_id) return;
+  run(
+    'UPDATE users SET is_active = 0, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ? AND business_id = ?',
+    [p.updated_at || null, p.user_id, p.business_id]
+  );
+
+  const authRow = getOne<{ user_id: string }>('SELECT user_id FROM cached_auth WHERE id = 1');
+  if (authRow?.user_id && authRow.user_id === String(p.user_id)) {
+    void clearTokens();
+    notifySessionInvalidated('Account deactivated');
+  }
+}
+
+function applyEmployeeReactivated(p: any): void {
+  if (!p?.user_id) return;
+  run(
+    'UPDATE users SET is_active = 1, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ? AND business_id = ?',
+    [p.updated_at || null, p.user_id, p.business_id]
+  );
+}
+
 // ============================================
 // Sync event emitter (used by screens)
 // ============================================
@@ -550,6 +726,10 @@ export function stopAutoSync(): void {
 
 export function setOnSyncStatusChanged(cb: ((status: SyncStatus) => void) | null): void {
   onSyncStatusChanged = cb;
+}
+
+export function setOnSessionInvalidated(cb: ((reason: string) => void) | null): void {
+  onSessionInvalidated = cb;
 }
 
 function notifyStatusChanged(): void {

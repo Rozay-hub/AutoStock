@@ -1,7 +1,7 @@
 import { Injectable, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { EventLogEntity, DeviceRegistryEntity } from '../entities';
+import { EventLogEntity, DeviceRegistryEntity, UserEntity } from '../entities';
 import { SyncEventDto } from './sync.dto';
 
 @Injectable()
@@ -11,6 +11,8 @@ export class SyncService {
     private readonly eventLogRepo: Repository<EventLogEntity>,
     @InjectRepository(DeviceRegistryEntity)
     private readonly deviceRepo: Repository<DeviceRegistryEntity>,
+    @InjectRepository(UserEntity)
+    private readonly userRepo: Repository<UserEntity>,
   ) {}
 
   async sync(
@@ -19,6 +21,7 @@ export class SyncService {
     cursor: string | undefined,
     events: SyncEventDto[],
     userBusinessId: string,
+    userRole: string,
   ) {
     // Business isolation: ensure device belongs to same business as user
     if (businessId !== userBusinessId) {
@@ -62,6 +65,7 @@ export class SyncService {
       });
 
       await this.eventLogRepo.save(entry);
+      await this.applyServerSideMutations(businessId, event.event_type, payloadObj as any, userRole);
       lastSeqAccepted = Math.max(lastSeqAccepted, event.seq);
     }
 
@@ -116,5 +120,29 @@ export class SyncService {
         created_at: e.created_at.toISOString(),
       })),
     };
+  }
+
+  private async applyServerSideMutations(
+    businessId: string,
+    eventType: string,
+    payload: any,
+    userRole: string,
+  ): Promise<void> {
+    if (eventType !== 'EMPLOYEE_DEACTIVATED' && eventType !== 'EMPLOYEE_REACTIVATED') {
+      return;
+    }
+
+    if (userRole !== 'owner') {
+      throw new ForbiddenException('Only owners can modify employee status');
+    }
+
+    const userId = String(payload?.user_id || '').trim();
+    if (!userId) return;
+
+    const nextActive = eventType === 'EMPLOYEE_REACTIVATED';
+    await this.userRepo.update(
+      { id: userId, business_id: businessId, role: 'employee' },
+      { is_active: nextActive },
+    );
   }
 }

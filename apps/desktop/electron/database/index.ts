@@ -103,6 +103,10 @@ function runMigrations(): void {
   applyMigrationIfNeeded('003_batch_costing_profit', applyMigration003)
   applyMigrationIfNeeded('004_sync_tables', applyMigration004)
   applyMigrationIfNeeded('005_repair_sale_item_cost_profit', applyMigration005)
+  applyMigrationIfNeeded('006_repair_sales_created_by_name', applyMigration006)
+  applyMigrationIfNeeded('007_backfill_missing_invoices', applyMigration007)
+  applyMigrationIfNeeded('008_backfill_users_from_sales', applyMigration008)
+  applyMigrationIfNeeded('009_repair_missing_invoices_again', applyMigration007)
 }
 
 function applyInitialSchema(): void {
@@ -570,6 +574,107 @@ function applyMigration005(): void {
         OR profit_total = 0
         OR ABS(profit_total - subtotal) < 0.0001
       )
+  `)
+}
+
+function applyMigration006(): void {
+  if (!db) return
+
+  db.run(`
+    UPDATE sales
+    SET created_by_name = COALESCE(
+      (SELECT u.full_name FROM users u WHERE u.id = sales.created_by),
+      sales.created_by_name,
+      'Unknown user'
+    )
+    WHERE created_by IS NOT NULL
+      AND (created_by_name IS NULL OR TRIM(created_by_name) = '')
+  `)
+
+  db.run(`
+    UPDATE sales
+    SET created_by_name = 'Unknown user'
+    WHERE created_by_name IS NULL OR TRIM(created_by_name) = ''
+  `)
+}
+
+function applyMigration007(): void {
+  if (!db) return
+
+  const missing = db.exec(`
+    SELECT s.id as sale_id, s.business_id as business_id, s.created_at as created_at
+    FROM sales s
+    LEFT JOIN invoices i ON i.sale_id = s.id
+    WHERE i.id IS NULL
+    ORDER BY s.business_id ASC, datetime(s.created_at) ASC
+  `)
+
+  if (!missing || missing.length === 0 || missing[0].values.length === 0) return
+
+  const nextInvoiceByBusiness = new Map<string, number>()
+  const rows = missing[0].values
+  for (const row of rows) {
+    const saleId = row[0] as string
+    const businessId = row[1] as string
+    const createdAt = (row[2] as string) || new Date().toISOString()
+
+    if (!nextInvoiceByBusiness.has(businessId)) {
+      const maxResult = db.exec('SELECT COALESCE(MAX(invoice_number), 0) FROM invoices WHERE business_id = ?', [businessId])
+      const currentMax = maxResult.length > 0 && maxResult[0].values.length > 0
+        ? Number(maxResult[0].values[0][0]) || 0
+        : 0
+      nextInvoiceByBusiness.set(businessId, currentMax + 1)
+    }
+
+    const invoiceNo = nextInvoiceByBusiness.get(businessId) || 1
+    db.run(
+      'INSERT OR IGNORE INTO invoices (id, business_id, sale_id, invoice_number, created_at) VALUES (hex(randomblob(16)), ?, ?, ?, ?)',
+      [businessId, saleId, invoiceNo, createdAt]
+    )
+    nextInvoiceByBusiness.set(businessId, invoiceNo + 1)
+  }
+}
+
+function applyMigration008(): void {
+  if (!db) return
+
+  db.run(`
+    INSERT OR IGNORE INTO users (
+      id, business_id, full_name, email, phone, password_hash, role, is_active, created_at, updated_at
+    )
+    SELECT
+      s.created_by,
+      s.business_id,
+      COALESCE(NULLIF(TRIM(s.created_by_name), ''), 'Synced User'),
+      NULL,
+      NULL,
+      'synced-placeholder',
+      CASE WHEN LOWER(COALESCE(s.created_by_role, 'employee')) = 'owner' THEN 'owner' ELSE 'employee' END,
+      1,
+      COALESCE(s.created_at, CURRENT_TIMESTAMP),
+      CURRENT_TIMESTAMP
+    FROM sales s
+    WHERE s.created_by IS NOT NULL AND TRIM(s.created_by) <> ''
+  `)
+
+  db.run(`
+    INSERT OR IGNORE INTO users (
+      id, business_id, full_name, email, phone, password_hash, role, is_active, created_at, updated_at
+    )
+    SELECT
+      il.performed_by,
+      p.business_id,
+      COALESCE(NULLIF(TRIM(il.performed_by_name), ''), 'Synced User'),
+      NULL,
+      NULL,
+      'synced-placeholder',
+      'employee',
+      1,
+      COALESCE(il.created_at, CURRENT_TIMESTAMP),
+      CURRENT_TIMESTAMP
+    FROM inventory_logs il
+    JOIN products p ON p.id = il.product_id
+    WHERE il.performed_by IS NOT NULL AND TRIM(il.performed_by) <> ''
   `)
 }
 

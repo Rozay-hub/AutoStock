@@ -56,6 +56,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     removeStatusListener: () => {
       ipcRenderer.removeAllListeners('sync:status-changed')
     },
+    onSessionInvalidated: (callback: (data: any) => void) => {
+      ipcRenderer.on('sync:session-invalidated', (_event, data) => callback(data))
+    },
+    removeSessionInvalidatedListener: () => {
+      ipcRenderer.removeAllListeners('sync:session-invalidated')
+    },
   },
 
   // Online auth operations
@@ -112,6 +118,8 @@ declare global {
         nextSeq: () => Promise<{ success: boolean; data?: number; error?: string }>
         onStatusChanged: (callback: (data: any) => void) => void
         removeStatusListener: () => void
+        onSessionInvalidated: (callback: (data: any) => void) => void
+        removeSessionInvalidatedListener: () => void
       }
       auth: {
         loginOnline: (emailOrPhone: string, password: string) => Promise<{ success: boolean; data?: any; error?: string }>

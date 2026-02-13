@@ -432,6 +432,7 @@ export function NewSalePage() {
         businessId: business.id,
         soldByUserId: user.id,
         soldByRole: user.role as 'owner' | 'employee',
+        soldByName: user.full_name,
         customerName: customerName.trim() || null,
         createdAt: now,
         paymentMethod: paymentMethod || 'Cash',
@@ -486,18 +487,46 @@ export function NewSalePage() {
     </div>
   }
 
+  const isEmployee = user?.role === 'employee'
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">New Sale</h1>
-        <p className="text-gray-500">Create a new sales transaction</p>
-      </div>
+      {isEmployee ? (
+        <Card className="border border-primary-100 bg-gradient-to-r from-sky-50 to-blue-50">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-widest text-primary-600">Employee Sale Desk</p>
+              <h1 className="text-2xl font-bold text-gray-900 mt-1">Quick Sale</h1>
+              <p className="text-sm text-gray-600 mt-1">Fast checkout mode for shop floor operations.</p>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-white/90 px-3 py-2 border border-white/70">
+                <p className="text-xs text-gray-500">Products</p>
+                <p className="text-lg font-semibold text-gray-900">{products.length}</p>
+              </div>
+              <div className="rounded-xl bg-white/90 px-3 py-2 border border-white/70">
+                <p className="text-xs text-gray-500">Sets</p>
+                <p className="text-lg font-semibold text-gray-900">{sets.length}</p>
+              </div>
+              <div className="rounded-xl bg-white/90 px-3 py-2 border border-white/70">
+                <p className="text-xs text-gray-500">Cart</p>
+                <p className="text-lg font-semibold text-gray-900">{cart.length}</p>
+              </div>
+            </div>
+          </div>
+        </Card>
+      ) : (
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">New Sale</h1>
+          <p className="text-gray-500">Create a new sales transaction</p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Products */}
         <div className="lg:col-span-2">
           <Card>
-            <h2 className="text-lg font-semibold mb-4">Products</h2>
+            <h2 className="text-lg font-semibold mb-4">{isEmployee ? 'Tap Product to Add' : 'Products'}</h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {products.map((product) => (
                 <button
@@ -514,7 +543,7 @@ export function NewSalePage() {
           </Card>
 
           <Card className="mt-6">
-            <h2 className="text-lg font-semibold mb-4">Product Sets</h2>
+            <h2 className="text-lg font-semibold mb-4">{isEmployee ? 'Tap Set to Add' : 'Product Sets'}</h2>
             {sets.length === 0 ? (
               <p className="text-gray-500 text-center py-6">No sets available</p>
             ) : (
@@ -541,7 +570,7 @@ export function NewSalePage() {
         {/* Cart */}
         <div>
           <Card>
-            <h2 className="text-lg font-semibold mb-4">Cart</h2>
+            <h2 className="text-lg font-semibold mb-4">{isEmployee ? 'Current Checkout' : 'Cart'}</h2>
 
             <Input
               label="Customer Name"

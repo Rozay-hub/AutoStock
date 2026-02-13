@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Modal } from '@/components/ui'
 import { query, run } from '@/lib/db'
+import { emitEmployeeDeactivated, emitEmployeeReactivated } from '@/lib/sync-events'
 import { useAuthStore } from '@/store/authStore'
 import type { User } from '@/types'
 
@@ -8,9 +9,13 @@ export function EmployeesPage() {
   const { business } = useAuthStore()
   const [employees, setEmployees] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
+  const [searchTerm, setSearchTerm] = useState('')
+  const [filter, setFilter] = useState<'all' | 'active' | 'inactive'>('active')
+  const [workingEmployeeId, setWorkingEmployeeId] = useState<string | null>(null)
   const [showCodeModal, setShowCodeModal] = useState(false)
   const [newCode, setNewCode] = useState('')
   const [newCodeExpiry, setNewCodeExpiry] = useState('')
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     loadData()
@@ -20,7 +25,7 @@ export function EmployeesPage() {
     if (!business) return
     try {
       const emps = await query<User>(
-        `SELECT * FROM users WHERE business_id = ? AND role = 'employee' ORDER BY full_name`,
+        `SELECT * FROM users WHERE business_id = ? AND LOWER(role) = 'employee' ORDER BY is_active DESC, full_name`,
         [business.id]
       )
       setEmployees(emps)
@@ -31,6 +36,25 @@ export function EmployeesPage() {
     }
   }
 
+  const filteredEmployees = employees.filter((emp) => {
+    const term = searchTerm.trim().toLowerCase()
+    const matchesSearch =
+      term.length === 0 ||
+      emp.full_name.toLowerCase().includes(term) ||
+      (emp.email || '').toLowerCase().includes(term) ||
+      (emp.phone || '').toLowerCase().includes(term)
+
+    const matchesFilter =
+      filter === 'all' ||
+      (filter === 'active' && emp.is_active === 1) ||
+      (filter === 'inactive' && emp.is_active === 0)
+
+    return matchesSearch && matchesFilter
+  })
+
+  const activeCount = employees.filter((e) => e.is_active === 1).length
+  const inactiveCount = employees.filter((e) => e.is_active === 0).length
+
   const generateInviteCode = async () => {
     try {
       const result = await window.electronAPI.invites.generateOnline()
@@ -40,18 +64,40 @@ export function EmployeesPage() {
 
       setNewCode(result.data.code)
       setNewCodeExpiry(result.data.expires_at || '')
+      setCopied(false)
       setShowCodeModal(true)
     } catch (error: any) {
       alert(error.message || 'Failed to generate code')
     }
   }
 
-  const toggleEmployee = async (emp: User) => {
+  const copyInviteCode = async () => {
+    if (!newCode) return
     try {
-      await run('UPDATE users SET is_active = ? WHERE id = ?', [emp.is_active ? 0 : 1, emp.id])
+      await navigator.clipboard.writeText(newCode)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      alert('Failed to copy code. Copy manually.')
+    }
+  }
+
+  const toggleEmployee = async (emp: User) => {
+    if (!business) return
+    try {
+      setWorkingEmployeeId(emp.id)
+      const nextActive = emp.is_active ? 0 : 1
+      await run('UPDATE users SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [nextActive, emp.id])
+      if (nextActive === 0) {
+        await emitEmployeeDeactivated({ businessId: business.id, userId: emp.id })
+      } else {
+        await emitEmployeeReactivated({ businessId: business.id, userId: emp.id })
+      }
       await loadData()
     } catch (error) {
       console.error('Failed to toggle employee:', error)
+    } finally {
+      setWorkingEmployeeId(null)
     }
   }
 
@@ -63,38 +109,93 @@ export function EmployeesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Employees</h1>
-          <p className="text-gray-500">Manage staff access</p>
+          <p className="text-gray-500">Manage staff access, status, and onboarding.</p>
         </div>
-        <Button onClick={generateInviteCode}>Generate Invite Code</Button>
+        <div className="flex items-center gap-3">
+          <div className="rounded-xl border border-white/70 bg-white/70 px-4 py-2 text-sm">
+            <span className="text-gray-500">Active:</span>{' '}
+            <span className="font-semibold text-emerald-700">{activeCount}</span>
+          </div>
+          <div className="rounded-xl border border-white/70 bg-white/70 px-4 py-2 text-sm">
+            <span className="text-gray-500">Inactive:</span>{' '}
+            <span className="font-semibold text-gray-700">{inactiveCount}</span>
+          </div>
+          <Button onClick={generateInviteCode}>Generate Invite Code</Button>
+        </div>
       </div>
 
       <Card>
-        <h2 className="text-lg font-semibold mb-4">Employee List</h2>
+        <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <h2 className="text-lg font-semibold">Employee Directory</h2>
+          <div className="flex flex-col gap-2 md:flex-row md:items-center">
+            <input
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search by name, email, phone"
+              className="min-w-[260px] rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-200"
+            />
+            <div className="inline-flex rounded-xl border border-gray-200 bg-white p-1">
+              {(['active', 'inactive', 'all'] as const).map((value) => (
+                <button
+                  key={value}
+                  onClick={() => setFilter(value)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize ${
+                    filter === value ? 'bg-primary-600 text-white' : 'text-gray-600 hover:bg-gray-100'
+                  }`}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
         {employees.length === 0 ? (
           <p className="text-gray-500 text-center py-8">No employees yet. Share an invite code to add staff.</p>
+        ) : filteredEmployees.length === 0 ? (
+          <p className="text-gray-500 text-center py-8">No employees match this filter.</p>
         ) : (
-          <div className="space-y-2">
-            {employees.map((emp) => (
+          <div className="space-y-3">
+            {filteredEmployees.map((emp) => (
               <div
                 key={emp.id}
-                className={`flex items-center justify-between p-4 rounded-lg border ${
-                  emp.is_active ? 'bg-white border-gray-200' : 'bg-gray-50 border-gray-200'
+                className={`flex items-center justify-between gap-4 rounded-xl border p-4 ${
+                  emp.is_active ? 'bg-white border-gray-200' : 'bg-gray-50 border-gray-200 opacity-90'
                 }`}
               >
-                <div>
-                  <p className={`font-medium ${!emp.is_active && 'text-gray-400'}`}>{emp.full_name}</p>
-                  <p className="text-sm text-gray-500">{emp.email || emp.phone}</p>
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl text-sm font-semibold ${
+                      emp.is_active ? 'bg-primary-50 text-primary-700' : 'bg-gray-200 text-gray-600'
+                    }`}
+                  >
+                    {(emp.full_name || 'U').charAt(0).toUpperCase()}
+                  </div>
+                  <div>
+                    <p className={`font-medium ${!emp.is_active ? 'text-gray-500' : 'text-gray-900'}`}>{emp.full_name || 'Unknown user'}</p>
+                    <p className="text-sm text-gray-500">{emp.email || emp.phone || 'No contact info'}</p>
+                  </div>
                 </div>
-                <Button
-                  size="sm"
-                  variant={emp.is_active ? 'danger' : 'primary'}
-                  onClick={() => toggleEmployee(emp)}
-                >
-                  {emp.is_active ? 'Deactivate' : 'Activate'}
-                </Button>
+                <div className="flex items-center gap-3">
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                      emp.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-200 text-gray-700'
+                    }`}
+                  >
+                    {emp.is_active ? 'Active' : 'Inactive'}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant={emp.is_active ? 'danger' : 'primary'}
+                    onClick={() => toggleEmployee(emp)}
+                    loading={workingEmployeeId === emp.id}
+                  >
+                    {emp.is_active ? 'Deactivate' : 'Activate'}
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
@@ -105,6 +206,11 @@ export function EmployeesPage() {
         <div className="text-center">
           <p className="text-gray-600 mb-4">Share this code with your employee:</p>
           <code className="block text-2xl font-mono bg-gray-100 p-4 rounded-lg">{newCode}</code>
+          <div className="mt-3 flex items-center justify-center gap-2">
+            <Button size="sm" variant="secondary" onClick={copyInviteCode}>
+              {copied ? 'Copied' : 'Copy Code'}
+            </Button>
+          </div>
           {newCodeExpiry && (
             <p className="text-sm text-gray-500 mt-3">Expires: {new Date(newCodeExpiry).toLocaleString()}</p>
           )}

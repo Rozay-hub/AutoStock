@@ -35,6 +35,24 @@ interface BusinessRow {
   email: string | null;
 }
 
+interface PaymentDetailsRow {
+  bank_name: string | null;
+  account_name: string | null;
+  account_number: string | null;
+  notes: string | null;
+}
+
+let receiptTaskQueue: Promise<void> = Promise.resolve();
+
+function enqueueReceiptTask(task: () => Promise<void>): Promise<void> {
+  const nextTask = receiptTaskQueue.then(task, task);
+  receiptTaskQueue = nextTask.then(
+    () => undefined,
+    () => undefined,
+  );
+  return nextTask;
+}
+
 export function generateReceiptHtml(saleId: string): string {
   const sale = getOne<SaleRow>(
     'SELECT * FROM sales WHERE id = ?',
@@ -56,6 +74,22 @@ export function generateReceiptHtml(saleId: string): string {
     'SELECT name, address_street, address_city, address_state, phone, email FROM businesses WHERE id = ?',
     [sale.business_id],
   );
+  let paymentDetails: PaymentDetailsRow | null = null;
+  try {
+    paymentDetails = getOne<PaymentDetailsRow>(
+      'SELECT bank_name, account_name, account_number, notes FROM payment_details WHERE business_id = ?',
+      [sale.business_id],
+    );
+  } catch {
+    // Legacy mobile schema may not have notes yet.
+    const legacy = getOne<{ bank_name: string | null; account_name: string | null; account_number: string | null }>(
+      'SELECT bank_name, account_name, account_number FROM payment_details WHERE business_id = ?',
+      [sale.business_id],
+    );
+    paymentDetails = legacy
+      ? { ...legacy, notes: null }
+      : null;
+  }
 
   const businessName = business?.name ?? 'AutoStock';
   const addressParts = [
@@ -64,28 +98,25 @@ export function generateReceiptHtml(saleId: string): string {
     business?.address_state,
   ].filter(Boolean);
   const address = addressParts.length > 0 ? addressParts.join(', ') : '';
-  const phone = business?.phone ?? '';
-  const invoiceNo = invoice ? `#${String(invoice.invoice_number).padStart(6, '0')}` : '';
+  const hasContact = !!(business?.phone || business?.email);
+  const invoiceNo = invoice ? `#${invoice.invoice_number}` : '';
   const customerName = sale.customer_name || 'Walk-in Customer';
-  const saleDate = new Date(sale.created_at);
-  const dateStr = saleDate.toLocaleDateString('en-NG', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  });
-  const timeStr = saleDate.toLocaleTimeString('en-NG', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const dateTime = new Date(sale.created_at).toLocaleString('en-NG');
+  const hasPaymentDetails = !!(
+    paymentDetails?.bank_name ||
+    paymentDetails?.account_name ||
+    paymentDetails?.account_number ||
+    paymentDetails?.notes
+  );
 
   const itemRows = items
     .map(
       (item) => `
-      <tr>
-        <td style="padding:6px 4px;border-bottom:1px solid #eee;">${item.item_name}</td>
-        <td style="padding:6px 4px;border-bottom:1px solid #eee;text-align:center;">${item.quantity}</td>
-        <td style="padding:6px 4px;border-bottom:1px solid #eee;text-align:right;">${formatNaira(item.unit_price)}</td>
-        <td style="padding:6px 4px;border-bottom:1px solid #eee;text-align:right;">${formatNaira(item.subtotal)}</td>
+      <tr style="border-top:1px solid #f1f5f9;">
+        <td style="padding:10px 12px;">${item.item_name}</td>
+        <td style="padding:10px 12px;text-align:right;">${item.quantity}</td>
+        <td style="padding:10px 12px;text-align:right;">${formatNaira(item.unit_price)}</td>
+        <td style="padding:10px 12px;text-align:right;font-weight:600;">${formatNaira(item.subtotal)}</td>
       </tr>`,
     )
     .join('');
@@ -94,84 +125,196 @@ export function generateReceiptHtml(saleId: string): string {
 <html>
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <style>
-    * { margin:0; padding:0; box-sizing:border-box; }
-    body { font-family: 'Helvetica Neue', Arial, sans-serif; color:#222; padding:24px; max-width:400px; margin:0 auto; }
-    .header { text-align:center; margin-bottom:20px; border-bottom:2px solid #333; padding-bottom:16px; }
-    .header h1 { font-size:20px; margin-bottom:4px; }
-    .header p { font-size:12px; color:#555; line-height:1.5; }
-    .meta { margin-bottom:16px; font-size:13px; line-height:1.6; }
-    .meta .label { color:#777; }
-    table { width:100%; border-collapse:collapse; margin-bottom:16px; font-size:13px; }
-    thead th { padding:8px 4px; border-bottom:2px solid #333; text-align:left; font-size:12px; text-transform:uppercase; color:#555; }
-    thead th:nth-child(2) { text-align:center; }
-    thead th:nth-child(3), thead th:nth-child(4) { text-align:right; }
-    .totals { border-top:2px solid #333; padding-top:12px; margin-bottom:16px; font-size:14px; }
-    .totals .row { display:flex; justify-content:space-between; padding:4px 0; }
-    .totals .grand { font-weight:bold; font-size:16px; border-top:1px solid #ccc; padding-top:8px; margin-top:4px; }
-    .info { font-size:12px; color:#555; margin-bottom:20px; line-height:1.6; }
-    .footer { text-align:center; font-size:13px; color:#333; border-top:1px dashed #aaa; padding-top:16px; font-style:italic; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      margin: 0;
+      padding: 24px;
+    }
+    .sheet {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 28px;
+      max-width: 860px;
+      margin: 0 auto;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .biz {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 260px;
+    }
+    .logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: #0ea5e9;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 18px;
+    }
+    h1 { margin: 0; font-size: 22px; }
+    .muted { margin: 0; color: #64748b; font-size: 13px; line-height: 1.4; }
+    .invoice-box {
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 12px 16px;
+      min-width: 170px;
+    }
+    .tiny {
+      margin: 0;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: #94a3b8;
+    }
+    .bill { margin-bottom: 14px; }
+    .bill strong { font-size: 15px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; }
+    thead { background: #f8fafc; }
+    th { padding: 10px 12px; text-align: left; color: #64748b; font-weight: 600; }
+    th.r, td.r { text-align: right; }
+    .summary-wrap {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-top: 16px;
+    }
+    .pay-method { min-width: 180px; }
+    .totals {
+      min-width: 220px;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      background: #f8fafc;
+      padding: 12px 16px;
+    }
+    .row { display: flex; justify-content: space-between; font-size: 13px; color: #64748b; }
+    .row + .row { margin-top: 6px; }
+    .grand { border-top: 1px solid #e2e8f0; padding-top: 8px; margin-top: 8px; font-size: 15px; font-weight: 700; color: #0f172a; }
+    .payment-details { border-top: 1px solid #e2e8f0; padding-top: 16px; margin-top: 16px; font-size: 13px; color: #64748b; }
+    .payment-details p { margin: 0 0 6px 0; }
+    .footer { margin-top: 18px; color: #64748b; font-size: 12px; text-align: center; }
   </style>
 </head>
 <body>
-  <div class="header">
-    <h1>${businessName}</h1>
-    ${address ? `<p>${address}</p>` : ''}
-    ${phone ? `<p>Tel: ${phone}</p>` : ''}
-  </div>
-
-  <div class="meta">
-    ${invoiceNo ? `<div><span class="label">Invoice:</span> ${invoiceNo}</div>` : ''}
-    <div><span class="label">Date:</span> ${dateStr} at ${timeStr}</div>
-    <div><span class="label">Customer:</span> ${customerName}</div>
-  </div>
-
-  <table>
-    <thead>
-      <tr>
-        <th>Item</th>
-        <th>Qty</th>
-        <th>Price</th>
-        <th>Subtotal</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${itemRows}
-    </tbody>
-  </table>
-
-  <div class="totals">
-    <div class="row">
-      <span>Subtotal</span>
-      <span>${formatNaira(sale.subtotal)}</span>
+  <div class="sheet">
+    <div class="header">
+      <div style="display:flex; flex-direction:column; gap:8px; min-width:260px;">
+        <div class="biz">
+          <div class="logo">${businessName.charAt(0).toUpperCase()}</div>
+          <div>
+            <h1>${businessName}</h1>
+            ${address ? `<p class="muted">${address}</p>` : ''}
+          </div>
+        </div>
+        ${hasContact ? `<p class="muted">${business?.phone || ''}${business?.phone && business?.email ? ' • ' : ''}${business?.email || ''}</p>` : ''}
+      </div>
+      <div class="invoice-box">
+        <p class="tiny">Invoice</p>
+        <p style="font-size:20px;font-weight:700;margin:6px 0 0;">${invoiceNo || '-'}</p>
+        <p class="tiny" style="margin-top:8px;">Date</p>
+        <p style="font-size:13px;margin:4px 0 0;">${dateTime}</p>
+      </div>
     </div>
-    <div class="row grand">
-      <span>Total</span>
-      <span>${formatNaira(sale.total)}</span>
+
+    <div class="bill">
+      <p class="tiny">Bill To</p>
+      <p style="margin:6px 0 0;"><strong>${customerName}</strong></p>
     </div>
-  </div>
 
-  <div class="info">
-    ${sale.payment_method ? `<div><span class="label">Payment:</span> ${sale.payment_method}</div>` : ''}
-    <div><span class="label">Sold by:</span> ${sale.created_by_name}</div>
-    ${sale.notes ? `<div><span class="label">Notes:</span> ${sale.notes}</div>` : ''}
-  </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th class="r">Qty</th>
+          <th class="r">Unit Price</th>
+          <th class="r">Line Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${itemRows}
+      </tbody>
+    </table>
 
-  <div class="footer">
-    Thank you for your patronage!
+    <div class="summary-wrap">
+      <div class="pay-method">
+        <p class="tiny">Payment Method</p>
+        <p style="margin:6px 0 0;font-size:14px;font-weight:700;">${sale.payment_method || 'Not specified'}</p>
+      </div>
+      <div class="totals">
+        <div class="row"><span>Subtotal</span><span>${formatNaira(sale.subtotal)}</span></div>
+        <div class="row grand"><span>Total</span><span>${formatNaira(sale.total)}</span></div>
+      </div>
+    </div>
+
+    ${hasPaymentDetails ? `
+      <div class="payment-details">
+        <p class="tiny" style="margin:0 0 8px;">Payment Details</p>
+        ${paymentDetails?.bank_name ? `<p><strong style="color:#0f172a;">Bank:</strong> ${paymentDetails.bank_name}</p>` : ''}
+        ${paymentDetails?.account_name ? `<p><strong style="color:#0f172a;">Account Name:</strong> ${paymentDetails.account_name}</p>` : ''}
+        ${paymentDetails?.account_number ? `<p><strong style="color:#0f172a;">Account Number:</strong> ${paymentDetails.account_number}</p>` : ''}
+        ${paymentDetails?.notes ? `<p><strong style="color:#0f172a;">Notes:</strong> ${paymentDetails.notes}</p>` : ''}
+      </div>
+    ` : ''}
+
+    <div class="footer">
+      Sold by: ${sale.created_by_name}
+    </div>
   </div>
 </body>
 </html>`;
 }
 
 export async function shareReceipt(saleId: string): Promise<void> {
-  const html = generateReceiptHtml(saleId);
-  const { uri } = await Print.printToFileAsync({ html });
-  await Sharing.shareAsync(uri);
+  return enqueueReceiptTask(async () => {
+    const html = generateReceiptHtml(saleId);
+    const { uri } = await Print.printToFileAsync({ html });
+    const sharingAvailable = await Sharing.isAvailableAsync();
+    if (!sharingAvailable) {
+      throw new Error('Sharing is not available on this device.');
+    }
+    await Sharing.shareAsync(uri);
+  });
 }
 
 export async function printReceipt(saleId: string): Promise<void> {
-  const html = generateReceiptHtml(saleId);
-  await Print.printAsync({ html });
+  return enqueueReceiptTask(async () => {
+    const html = generateReceiptHtml(saleId);
+    try {
+      await Print.printAsync({ html });
+      return;
+    } catch (error: any) {
+      const message = typeof error?.message === 'string' ? error.message : '';
+      if (message.toLowerCase().includes('already in progress')) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await Print.printAsync({ html });
+        return;
+      }
+
+      // Some Android emulators/devices don't have a print service configured.
+      // Fallback to generated file sharing so receipt action still works.
+      const { uri } = await Print.printToFileAsync({ html });
+      const sharingAvailable = await Sharing.isAvailableAsync();
+      if (!sharingAvailable) {
+        throw error;
+      }
+      await Sharing.shareAsync(uri);
+    }
+  });
 }

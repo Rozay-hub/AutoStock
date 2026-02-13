@@ -78,6 +78,12 @@ const SCHEMA_STATEMENTS = [
     invoice_number INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (business_id) REFERENCES businesses(id), FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE
   )`,
+  `CREATE TABLE IF NOT EXISTS payment_details (
+    id TEXT PRIMARY KEY, business_id TEXT NOT NULL UNIQUE,
+    bank_name TEXT, account_number TEXT, account_name TEXT, notes TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (business_id) REFERENCES businesses(id)
+  )`,
 
   // Sync tables
   `CREATE TABLE IF NOT EXISTS sync_outbox (
@@ -113,6 +119,11 @@ export function ensureSchema(): void {
   for (const stmt of SCHEMA_STATEMENTS) {
     db.execSync(stmt);
   }
+
+  // Backward-compatible migration for older installs where payment_details
+  // was created without notes/timestamps.
+  ensurePaymentDetailsColumns();
+
   const rows = db.getAllSync<{ device_id: string }>('SELECT device_id FROM sync_state WHERE id = 1');
   if (rows.length === 0) {
     const deviceId = generateUUID();
@@ -151,6 +162,17 @@ export function transact(queries: { sql: string; params?: any[] }[]): void {
 export function backfillSaleItemCostsAndProfit(): void {
   db.withTransactionSync(() => {
     db.runSync(
+      `UPDATE sales
+       SET created_by_name = (
+         SELECT COALESCE(u.full_name, sales.created_by_name)
+         FROM users u
+         WHERE u.id = sales.created_by
+       )
+       WHERE created_by IS NOT NULL
+         AND (created_by_name IS NULL OR TRIM(created_by_name) = '')`
+    );
+
+    db.runSync(
       `UPDATE sale_items
        SET cost_total = (
          SELECT COALESCE(p.cost_price, 0) * sale_items.quantity
@@ -186,6 +208,22 @@ export function backfillSaleItemCostsAndProfit(): void {
          )`
     );
   });
+}
+
+function ensurePaymentDetailsColumns(): void {
+  const columns = db.getAllSync<{ name: string }>('PRAGMA table_info(payment_details)');
+  if (!columns || columns.length === 0) return;
+
+  const names = new Set(columns.map((c) => c.name));
+  if (!names.has('notes')) {
+    db.runSync('ALTER TABLE payment_details ADD COLUMN notes TEXT');
+  }
+  if (!names.has('created_at')) {
+    db.runSync('ALTER TABLE payment_details ADD COLUMN created_at TEXT DEFAULT CURRENT_TIMESTAMP');
+  }
+  if (!names.has('updated_at')) {
+    db.runSync('ALTER TABLE payment_details ADD COLUMN updated_at TEXT DEFAULT CURRENT_TIMESTAMP');
+  }
 }
 
 export function generateUUID(): string {

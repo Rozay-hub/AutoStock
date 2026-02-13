@@ -12,7 +12,7 @@ export function SaleDetailsPage() {
   const { saleId } = useParams()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { business } = useAuthStore()
+  const { business, user } = useAuthStore()
   const [sale, setSale] = useState<Sale | null>(null)
   const [items, setItems] = useState<SaleItem[]>([])
   const [invoice, setInvoice] = useState<Invoice | null>(null)
@@ -134,6 +134,9 @@ export function SaleDetailsPage() {
           <p className="text-gray-500">
             Total {formatNaira(sale.total)} • {new Date(sale.created_at).toLocaleString('en-NG')}
           </p>
+          {user?.role === 'owner' && (
+            <p className="text-gray-500">Sold by: {sale.created_by_name || 'Unknown user'}</p>
+          )}
         </div>
         <div className="flex flex-wrap gap-3">
           <Button variant="secondary" onClick={() => navigate('/sales/history')}>Back</Button>
@@ -152,3 +155,4 @@ export function SaleDetailsPage() {
     </div>
   )
 }
+

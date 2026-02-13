@@ -5,7 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtStrategy } from '../guards/jwt.strategy';
-import { BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, InviteCodeEntity } from '../entities';
+import { BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, InviteCodeEntity, EventLogEntity } from '../entities';
 
 @Module({
   imports: [
@@ -14,7 +14,7 @@ import { BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, I
       secret: process.env.JWT_SECRET || 'autostock-jwt-secret-change-in-production',
       signOptions: { expiresIn: '15m' },
     }),
-    TypeOrmModule.forFeature([BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, InviteCodeEntity]),
+    TypeOrmModule.forFeature([BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, InviteCodeEntity, EventLogEntity]),
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy],

@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { query, run, getOne } from '../lib/db';
+import { emitBusinessUpdated, emitPaymentDetailsUpdated } from '../lib/sync-events';
 
 interface BusinessData {
   name: string;
@@ -26,14 +27,11 @@ export function BusinessSettingsScreen() {
   const [business, setBusiness] = useState<BusinessData>({ name: '', address_street: '', phone: '', email: '' });
   const [payment, setPayment] = useState<PaymentDetailsData>({ bank_name: '', account_number: '', account_name: '' });
   const [saving, setSaving] = useState(false);
+  const [initialBusiness, setInitialBusiness] = useState<BusinessData>({ name: '', address_street: '', phone: '', email: '' });
+  const [initialPayment, setInitialPayment] = useState<PaymentDetailsData>({ bank_name: '', account_number: '', account_name: '' });
 
   const loadData = useCallback(() => {
     if (!businessId) return;
-
-    // Ensure payment_details table exists
-    run(
-      `CREATE TABLE IF NOT EXISTS payment_details (id TEXT PRIMARY KEY, business_id TEXT NOT NULL, bank_name TEXT, account_number TEXT, account_name TEXT)`
-    );
 
     // Load business
     const biz = getOne<{ name: string; address_street: string; phone: string; email: string }>(
@@ -41,12 +39,14 @@ export function BusinessSettingsScreen() {
       [businessId]
     );
     if (biz) {
-      setBusiness({
+      const nextBusiness = {
         name: biz.name || '',
         address_street: biz.address_street || '',
         phone: biz.phone || '',
         email: biz.email || '',
-      });
+      };
+      setBusiness(nextBusiness);
+      setInitialBusiness(nextBusiness);
     }
 
     // Load payment details
@@ -55,11 +55,13 @@ export function BusinessSettingsScreen() {
       [businessId]
     );
     if (pd) {
-      setPayment({
+      const nextPayment = {
         bank_name: pd.bank_name || '',
         account_number: pd.account_number || '',
         account_name: pd.account_name || '',
-      });
+      };
+      setPayment(nextPayment);
+      setInitialPayment(nextPayment);
     }
   }, [businessId]);
 
@@ -80,11 +82,71 @@ export function BusinessSettingsScreen() {
         [business.name.trim(), business.address_street.trim(), business.phone.trim(), business.email.trim(), businessId]
       );
 
-      // Upsert payment details
-      run(
-        `INSERT OR REPLACE INTO payment_details (id, business_id, bank_name, account_number, account_name) VALUES (COALESCE((SELECT id FROM payment_details WHERE business_id = ?), ?), ?, ?, ?, ?)`,
-        [businessId, `pd-${businessId}`, businessId, payment.bank_name.trim(), payment.account_number.trim(), payment.account_name.trim()]
-      );
+      const nextBusiness = {
+        name: business.name.trim(),
+        address_street: business.address_street.trim(),
+        phone: business.phone.trim(),
+        email: business.email.trim(),
+      };
+
+      const changed =
+        nextBusiness.name !== initialBusiness.name ||
+        nextBusiness.address_street !== initialBusiness.address_street ||
+        nextBusiness.phone !== initialBusiness.phone ||
+        nextBusiness.email !== initialBusiness.email;
+
+      if (changed) {
+        emitBusinessUpdated({
+          businessId,
+          name: nextBusiness.name,
+          addressStreet: nextBusiness.address_street,
+          phone: nextBusiness.phone,
+          email: nextBusiness.email,
+          updatedAt: new Date().toISOString(),
+        });
+        setInitialBusiness(nextBusiness);
+      }
+
+      const nextPayment = {
+        bank_name: payment.bank_name.trim(),
+        account_number: payment.account_number.trim(),
+        account_name: payment.account_name.trim(),
+      };
+
+      const paymentChanged =
+        nextPayment.bank_name !== initialPayment.bank_name ||
+        nextPayment.account_number !== initialPayment.account_number ||
+        nextPayment.account_name !== initialPayment.account_name;
+
+      if (paymentChanged) {
+        run(
+          `INSERT OR REPLACE INTO payment_details (
+            id, business_id, bank_name, account_number, account_name, notes, created_at, updated_at
+          ) VALUES (
+            COALESCE((SELECT id FROM payment_details WHERE business_id = ?), ?),
+            ?, ?, ?, ?, COALESCE((SELECT notes FROM payment_details WHERE business_id = ?), ''),
+            COALESCE((SELECT created_at FROM payment_details WHERE business_id = ?), CURRENT_TIMESTAMP),
+            CURRENT_TIMESTAMP
+          )`,
+          [
+            businessId,
+            `pd-${businessId}`,
+            businessId,
+            nextPayment.bank_name,
+            nextPayment.account_number,
+            nextPayment.account_name,
+            businessId,
+            businessId,
+          ]
+        );
+        emitPaymentDetailsUpdated({
+          businessId,
+          bankName: nextPayment.bank_name,
+          accountNumber: nextPayment.account_number,
+          accountName: nextPayment.account_name,
+        });
+        setInitialPayment(nextPayment);
+      }
 
       Alert.alert('Saved', 'Business settings updated successfully');
     } catch (e: any) {

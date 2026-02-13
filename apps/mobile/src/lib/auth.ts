@@ -185,6 +185,10 @@ export function loginOffline(emailOrPhone: string, password: string): AuthState 
   if (!verifyPassword(password, row.password_hash)) throw new Error('Invalid credentials');
 
   const profile: UserProfile = JSON.parse(row.user_profile_json);
+  const localUser = getOne<{ is_active: number }>('SELECT is_active FROM users WHERE id = ?', [profile.id]);
+  if (localUser && Number(localUser.is_active) !== 1) {
+    throw new Error('Account deactivated. Contact your business owner.');
+  }
   const business = getOne<{ name: string }>('SELECT name FROM businesses WHERE id = ?', [profile.business_id]);
 
   return {

@@ -17,6 +17,7 @@ interface Product {
 
 export function ProductsScreen() {
   const { businessId, user } = useAuth();
+  const isOwner = user?.role === 'owner';
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
@@ -151,7 +152,7 @@ export function ProductsScreen() {
             </TouchableOpacity>
           )}
         </View>
-        {user?.role === 'owner' && (
+        {isOwner && (
           <TouchableOpacity style={styles.addBtn} onPress={() => setShowAdd(true)} activeOpacity={0.7}>
             <Text style={styles.addBtnText}>+ New Product</Text>
           </TouchableOpacity>
@@ -171,7 +172,12 @@ export function ProductsScreen() {
         renderItem={({ item }) => (
           <TouchableOpacity
             style={[styles.card, isTablet && { flex: 1 }]}
-            onPress={() => { setShowStock(item); setEditPrice(String(item.price)); setEditCostPrice(String(item.cost_price)); }}
+            onPress={() => {
+              if (!isOwner) return;
+              setShowStock(item);
+              setEditPrice(String(item.price));
+              setEditCostPrice(String(item.cost_price));
+            }}
             activeOpacity={0.7}
           >
             <View style={styles.cardLeft}>
@@ -187,7 +193,7 @@ export function ProductsScreen() {
                 )}
                 <View style={styles.priceRow}>
                   <Text style={styles.price}>{formatNaira(item.price)}</Text>
-                  <Text style={styles.costPrice}>Cost: {formatNaira(item.cost_price)}</Text>
+                  {isOwner && <Text style={styles.costPrice}>Cost: {formatNaira(item.cost_price)}</Text>}
                 </View>
               </View>
             </View>
@@ -213,7 +219,7 @@ export function ProductsScreen() {
             <Text style={styles.emptyIcon}>📦</Text>
             <Text style={styles.emptyTitle}>No products found</Text>
             <Text style={styles.emptySub}>
-              {search ? 'Try a different search term' : 'Tap "+ New Product" to add your first product'}
+              {search ? 'Try a different search term' : isOwner ? 'Tap "+ New Product" to add your first product' : 'Search by product name to check stock and price'}
             </Text>
           </View>
         }

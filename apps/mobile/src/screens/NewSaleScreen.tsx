@@ -191,8 +191,25 @@ export function NewSaleScreen({ navigation }: any) {
 
       transact(queries);
 
+      const sellerName =
+        (user as any).full_name ||
+        (user as any).fullName ||
+        (() => {
+          try {
+            const cached = query<{ user_profile_json: string }>('SELECT user_profile_json FROM cached_auth WHERE id = 1')[0];
+            if (!cached?.user_profile_json) return '';
+            const parsed = JSON.parse(cached.user_profile_json);
+            return parsed?.full_name || parsed?.fullName || '';
+          } catch {
+            return '';
+          }
+        })() ||
+        query<{ full_name: string }>('SELECT full_name FROM users WHERE id = ?', [user.id])[0]?.full_name ||
+        'Unknown user';
+
       emitSaleCreated({
         saleId, businessId, soldByUserId: user.id, soldByRole: user.role,
+        soldByName: sellerName,
         customerName: customerName.trim() || null, createdAt: now, paymentMethod,
         subtotal: total, discount: 0, total,
         items: cart.map((i) => ({

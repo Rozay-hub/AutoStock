@@ -11,6 +11,7 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
 import { EmployeeRegisterScreen } from './src/screens/EmployeeRegisterScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
+import { EmployeeHomeScreen } from './src/screens/EmployeeHomeScreen';
 import { NewSaleScreen } from './src/screens/NewSaleScreen';
 import { ProductsScreen } from './src/screens/ProductsScreen';
 import { SalesHistoryScreen } from './src/screens/SalesHistoryScreen';
@@ -22,6 +23,7 @@ import { ReportsScreen } from './src/screens/ReportsScreen';
 import { ReconciliationScreen } from './src/screens/ReconciliationScreen';
 import { BusinessSettingsScreen } from './src/screens/BusinessSettingsScreen';
 import { EmployeesScreen } from './src/screens/EmployeesScreen';
+import { getApiUrl } from './src/lib/api';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -43,7 +45,6 @@ function TabIcon({ icon, focused }: { icon: string; focused: boolean }) {
 function MainTabs() {
   const { user } = useAuth();
   const { width } = useWindowDimensions();
-  const isOwner = user?.role === 'owner';
   const isTablet = width >= 768;
 
   return (
@@ -80,16 +81,14 @@ function MainTabs() {
         },
       }}
     >
-      {isOwner && (
-        <Tab.Screen
-          name="Dashboard"
-          component={DashboardScreen}
-          options={{
-            tabBarLabel: 'Home',
-            tabBarIcon: ({ focused }) => <TabIcon icon="🏠" focused={focused} />,
-          }}
-        />
-      )}
+            <Tab.Screen
+        name="Dashboard"
+        component={user?.role === 'owner' ? DashboardScreen : EmployeeHomeScreen}
+        options={{
+          tabBarLabel: 'Home',
+          tabBarIcon: ({ focused }) => <TabIcon icon="🏠" focused={focused} />,
+        }}
+      />
       <Tab.Screen
         name="NewSale"
         component={NewSaleScreen}
@@ -178,6 +177,10 @@ function RootNavigator() {
 }
 
 export default function App() {
+  React.useEffect(() => {
+    console.log(`[AutoStock Mobile] API base URL (startup): ${getApiUrl()}`);
+  }, []);
+
   return (
     <SafeAreaProvider>
       <AuthProvider>
@@ -189,3 +192,5 @@ export default function App() {
     </SafeAreaProvider>
   );
 }
+
+

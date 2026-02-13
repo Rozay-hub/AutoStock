@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore, useIsOwner } from '@/store/authStore'
 import { Button } from '@/components/ui'
 
@@ -130,7 +130,7 @@ interface SyncStatus {
   isOnline: boolean
 }
 
-function SyncStatusBar() {
+function SyncStatusBar({ onSessionExpired }: { onSessionExpired: () => Promise<void> | void }) {
   const [status, setStatus] = useState<SyncStatus>({
     pendingCount: 0, failedCount: 0, lastSyncAt: null, isSyncing: false, isOnline: false,
   })
@@ -165,7 +165,11 @@ function SyncStatusBar() {
       const result = await window.electronAPI.sync.now()
       if (!result.success) {
         const message = result.error || 'Sync failed'
-        window.alert(message === 'Authentication expired' ? 'Session expired. Please log in online again.' : message)
+        if (message === 'Authentication expired') {
+          await onSessionExpired()
+        } else {
+          window.alert(message)
+        }
       }
       await refreshStatus()
     } catch {} finally {
@@ -208,15 +212,47 @@ function SyncStatusBar() {
 }
 
 export function AppLayout() {
-  const { user, business, logout, isOffline } = useAuthStore()
+  const { user, business, logout, isOffline, refreshUser } = useAuthStore()
   const isOwner = useIsOwner()
   const navigate = useNavigate()
+  const location = useLocation()
   const [sidebarOpen, setSidebarOpen] = useState(true)
 
   const handleLogout = async () => {
     await logout()
     navigate('/login')
   }
+
+  useEffect(() => {
+    const onInvalidated = async (data: any) => {
+      window.alert(data?.reason || 'Session expired. Please log in online again.')
+      await handleLogout()
+    }
+
+    window.electronAPI.sync.onSessionInvalidated(onInvalidated)
+    return () => {
+      window.electronAPI.sync.removeSessionInvalidatedListener()
+    }
+  }, [])
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const active = document.activeElement as HTMLElement | null
+      const isEditing =
+        !!active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable)
+
+      if (isEditing || location.pathname.startsWith('/settings/business') || location.pathname.startsWith('/settings/payment')) {
+        return
+      }
+
+      refreshUser().catch(() => {})
+    }, 30000)
+    return () => clearInterval(id)
+  }, [refreshUser, location.pathname])
 
   const closeSidebar = () => {
     if (window.innerWidth < 1024) {
@@ -249,6 +285,11 @@ export function AppLayout() {
           <div className="px-6 py-5 border-b border-white/60 bg-gradient-to-r from-primary-600 to-sky-500 text-white">
             <h1 className="text-xl font-bold tracking-tight">AutoStock</h1>
             <p className="text-sm text-white/80 truncate">{business?.name}</p>
+            {!isOwner && (
+              <p className="mt-2 inline-flex items-center rounded-full bg-white/15 px-2 py-0.5 text-xs font-medium text-white">
+                Employee Workspace
+              </p>
+            )}
           </div>
 
           {/* Navigation */}
@@ -257,18 +298,29 @@ export function AppLayout() {
               <NavItem to="/dashboard" icon={<DashboardIcon />} label="Dashboard" onClick={closeSidebar} />
             )}
 
-            <NavGroup icon={<SalesIcon />} label="Sales" defaultOpen>
-              <NavItem to="/sales/new" icon={<span className="w-5" />} label="New Sale" onClick={closeSidebar} />
-              <NavItem to="/sales/history" icon={<span className="w-5" />} label="History" onClick={closeSidebar} />
-            </NavGroup>
+            {isOwner ? (
+              <>
+                <NavGroup icon={<SalesIcon />} label="Sales" defaultOpen>
+                  <NavItem to="/sales/new" icon={<span className="w-5" />} label="New Sale" onClick={closeSidebar} />
+                  <NavItem to="/sales/history" icon={<span className="w-5" />} label="History" onClick={closeSidebar} />
+                </NavGroup>
 
-            <NavGroup icon={<InventoryIcon />} label="Inventory" defaultOpen>
-              <NavItem to="/inventory/products" icon={<span className="w-5" />} label="Products" onClick={closeSidebar} />
-              <NavItem to="/inventory/sets" icon={<span className="w-5" />} label="Sets" onClick={closeSidebar} />
-              {isOwner && (
-                <NavItem to="/inventory/engine-types" icon={<span className="w-5" />} label="Engine Types" onClick={closeSidebar} />
-              )}
-            </NavGroup>
+                <NavGroup icon={<InventoryIcon />} label="Inventory" defaultOpen>
+                  <NavItem to="/inventory/products" icon={<span className="w-5" />} label="Products" onClick={closeSidebar} />
+                  <NavItem to="/inventory/sets" icon={<span className="w-5" />} label="Sets" onClick={closeSidebar} />
+                  {isOwner && (
+                    <NavItem to="/inventory/engine-types" icon={<span className="w-5" />} label="Engine Types" onClick={closeSidebar} />
+                  )}
+                </NavGroup>
+              </>
+            ) : (
+              <>
+                <NavItem to="/sales/new" icon={<SalesIcon />} label="Quick Sale" onClick={closeSidebar} />
+                <NavItem to="/sales/history" icon={<SalesIcon />} label="Sales History" onClick={closeSidebar} />
+                <NavItem to="/inventory/products" icon={<InventoryIcon />} label="Stock Lookup" onClick={closeSidebar} />
+                <NavItem to="/inventory/sets" icon={<InventoryIcon />} label="Set Lookup" onClick={closeSidebar} />
+              </>
+            )}
 
             {isOwner && (
               <>
@@ -286,7 +338,7 @@ export function AppLayout() {
           </nav>
 
           {/* Sync Status */}
-          <SyncStatusBar />
+          <SyncStatusBar onSessionExpired={handleLogout} />
 
           {/* User section */}
           <div className="p-4 border-t border-gray-200">

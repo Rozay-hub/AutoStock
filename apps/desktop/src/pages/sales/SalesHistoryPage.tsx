@@ -8,7 +8,7 @@ import { useNavigate } from 'react-router-dom'
 import { getRangeBounds, RangeKey } from '@/lib/analytics'
 
 export function SalesHistoryPage() {
-  const { business } = useAuthStore()
+  const { business, user } = useAuthStore()
   const [sales, setSales] = useState<Sale[]>([])
   const [loading, setLoading] = useState(true)
   const navigate = useNavigate()
@@ -24,7 +24,9 @@ export function SalesHistoryPage() {
       const { start, end } = getRangeBounds(range)
       const data = await query<Sale>(
         `SELECT * FROM sales
-         WHERE business_id = ? AND created_at >= ? AND created_at <= ?
+         WHERE business_id = ?
+           AND datetime(created_at) >= datetime(?)
+           AND datetime(created_at) <= datetime(?)
          ORDER BY created_at DESC LIMIT 300`,
         [business.id, start, end]
       )
@@ -76,6 +78,9 @@ export function SalesHistoryPage() {
                   <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Month</th>
                   <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Date</th>
                   <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Customer</th>
+                  {user?.role === 'owner' && (
+                    <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Sold By</th>
+                  )}
                   <th className="text-right py-3 px-4 text-sm font-medium text-gray-500">Total</th>
                   <th className="text-right py-3 px-4 text-sm font-medium text-gray-500">Actions</th>
                 </tr>
@@ -96,6 +101,9 @@ export function SalesHistoryPage() {
                       })}
                     </td>
                     <td className="py-3 px-4">{sale.customer_name || 'Walk-in'}</td>
+                    {user?.role === 'owner' && (
+                      <td className="py-3 px-4">{sale.created_by_name || 'Unknown user'}</td>
+                    )}
                     <td className="py-3 px-4 text-right font-medium">{formatNaira(sale.total)}</td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-2">

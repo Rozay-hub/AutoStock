@@ -16,6 +16,7 @@ let isSyncing = false
 let accessToken: string | null = null
 let refreshToken: string | null = null
 let resolvedApiBaseUrl: string | null = null
+let sessionInvalidatedNotified = false
 
 function normalizeApiBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim()
@@ -123,6 +124,7 @@ function buildSyncRequestPayload(params: {
 export function setTokens(access: string, refresh: string): void {
   accessToken = access
   refreshToken = refresh
+  sessionInvalidatedNotified = false
 }
 
 export function getAccessToken(): string | null {
@@ -132,6 +134,12 @@ export function getAccessToken(): string | null {
 export function clearTokens(): void {
   accessToken = null
   refreshToken = null
+}
+
+function notifySessionInvalidated(reason: string): void {
+  if (sessionInvalidatedNotified) return
+  sessionInvalidatedNotified = true
+  notifyRenderer('sync:session-invalidated', { reason })
 }
 
 function hydrateTokensFromCache(): boolean {
@@ -394,6 +402,8 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
       if (response.status === 401) {
         const refreshed = await tryRefreshToken()
         if (!refreshed || !accessToken) {
+          clearTokens()
+          notifySessionInvalidated('Authentication expired')
           return { success: false, error: 'Authentication expired' }
         }
         token = accessToken
@@ -478,11 +488,26 @@ async function applyRemoteEvent(event: any): Promise<void> {
     : event.payload_json
 
   switch (event.event_type) {
+    case 'BUSINESS_UPDATED':
+      applyBusinessUpdated(payload)
+      break
+    case 'PAYMENT_DETAILS_UPDATED':
+      applyPaymentDetailsUpdated(payload)
+      break
+    case 'USER_CREATED':
+      applyUserCreated(payload)
+      break
     case 'SALE_CREATED':
       applySaleCreated(payload)
       break
     case 'INVENTORY_MOVEMENT_CREATED':
       applyInventoryMovement(payload)
+      break
+    case 'EMPLOYEE_DEACTIVATED':
+      applyEmployeeDeactivated(payload)
+      break
+    case 'EMPLOYEE_REACTIVATED':
+      applyEmployeeReactivated(payload)
       break
     case 'PRODUCT_CREATED':
       applyProductCreated(payload)
@@ -514,58 +539,225 @@ async function applyRemoteEvent(event: any): Promise<void> {
   ])
 }
 
+function applyBusinessUpdated(p: any): void {
+  if (!p?.business_id) return
+  const db = getDatabase()
+  db.run(
+    `UPDATE businesses
+     SET name = COALESCE(?, name),
+         address_street = COALESCE(?, address_street),
+         address_city = COALESCE(?, address_city),
+         address_state = COALESCE(?, address_state),
+         phone = COALESCE(?, phone),
+         email = COALESCE(?, email),
+         updated_at = COALESCE(?, updated_at)
+     WHERE id = ?`,
+    [
+      p.name ?? null,
+      p.address_street ?? null,
+      p.address_city ?? null,
+      p.address_state ?? null,
+      p.phone ?? null,
+      p.email ?? null,
+      p.updated_at ?? new Date().toISOString(),
+      p.business_id,
+    ]
+  )
+}
+
+function applyPaymentDetailsUpdated(p: any): void {
+  if (!p?.business_id) return
+  const db = getDatabase()
+  db.run(
+    `INSERT INTO payment_details (id, business_id, bank_name, account_name, account_number, notes, updated_at)
+     VALUES (
+       COALESCE((SELECT id FROM payment_details WHERE business_id = ?), hex(randomblob(16))),
+       ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP)
+     )
+     ON CONFLICT(business_id) DO UPDATE SET
+       bank_name = COALESCE(excluded.bank_name, payment_details.bank_name),
+       account_name = COALESCE(excluded.account_name, payment_details.account_name),
+       account_number = COALESCE(excluded.account_number, payment_details.account_number),
+       notes = COALESCE(excluded.notes, payment_details.notes),
+       updated_at = COALESCE(excluded.updated_at, CURRENT_TIMESTAMP)`,
+    [
+      p.business_id,
+      p.business_id,
+      p.bank_name ?? null,
+      p.account_name ?? null,
+      p.account_number ?? null,
+      p.notes ?? null,
+      p.updated_at ?? null,
+    ]
+  )
+}
+
+function applyUserCreated(p: any): void {
+  if (!p?.user_id || !p?.business_id) return
+  const db = getDatabase()
+  const role = String(p.role || 'employee').toLowerCase() === 'owner' ? 'owner' : 'employee'
+  db.run(
+    `INSERT OR REPLACE INTO users (id, business_id, full_name, email, phone, password_hash, role, is_active, created_at, updated_at)
+     VALUES (
+       ?,
+       ?,
+       COALESCE(?, COALESCE((SELECT full_name FROM users WHERE id = ?), 'Synced User')),
+       COALESCE(?, (SELECT email FROM users WHERE id = ?)),
+       COALESCE(?, (SELECT phone FROM users WHERE id = ?)),
+       COALESCE((SELECT password_hash FROM users WHERE id = ?), 'synced-placeholder'),
+       ?,
+       COALESCE(?, 1),
+       COALESCE(?, (SELECT created_at FROM users WHERE id = ?), CURRENT_TIMESTAMP),
+       CURRENT_TIMESTAMP
+     )`,
+    [
+      p.user_id,
+      p.business_id,
+      p.full_name || null, p.user_id,
+      p.email || null, p.user_id,
+      p.phone || null, p.user_id,
+      p.user_id,
+      role,
+      p.is_active === undefined ? 1 : (p.is_active ? 1 : 0),
+      p.created_at || null, p.user_id,
+    ]
+  )
+}
+
+function ensureUserExists(userId: string | null | undefined, businessId: string, role: string, fallbackName?: string): void {
+  const id = (userId || '').trim()
+  if (!id) return
+  const db = getDatabase()
+  const existing = db.exec('SELECT full_name, role FROM users WHERE id = ?', [id])
+  if (existing.length > 0 && existing[0].values.length > 0) {
+    const currentName = String(existing[0].values[0][0] || '').trim()
+    const currentRole = String(existing[0].values[0][1] || '').trim().toLowerCase()
+    const nextName = String(fallbackName || '').trim()
+    const shouldUpgradeName = !!nextName && (
+      !currentName ||
+      currentName.toLowerCase() === 'synced user' ||
+      currentName.toLowerCase() === 'unknown user'
+    )
+    const nextRole = role === 'owner' ? 'owner' : 'employee'
+    if (shouldUpgradeName || (currentRole !== nextRole && currentRole !== 'owner')) {
+      db.run(
+        `UPDATE users
+         SET full_name = CASE
+               WHEN ? <> '' AND (full_name IS NULL OR TRIM(full_name) = '' OR LOWER(TRIM(full_name)) IN ('synced user','unknown user'))
+               THEN ?
+               ELSE full_name
+             END,
+             role = CASE WHEN role = 'owner' THEN 'owner' ELSE ? END,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [nextName, nextName, nextRole, id]
+      )
+      if (nextName) {
+        db.run(
+          `UPDATE sales
+           SET created_by_name = ?
+           WHERE created_by = ?
+             AND (created_by_name IS NULL OR TRIM(created_by_name) = '' OR LOWER(TRIM(created_by_name)) IN ('unknown user','synced user'))`,
+          [nextName, id]
+        )
+      }
+    }
+    return
+  }
+  db.run(
+    `INSERT INTO users (id, business_id, full_name, email, phone, password_hash, role, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, NULL, NULL, 'synced-placeholder', ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+    [id, businessId, fallbackName || 'Synced User', role === 'owner' ? 'owner' : 'employee']
+  )
+}
+
 function applySaleCreated(p: any): void {
   const db = getDatabase()
+  ensureUserExists(p.sold_by_user_id, p.business_id, p.sold_by_role, p.sold_by_name || p.created_by_name)
 
-  // Insert sale if not exists
-  const exists = db.exec('SELECT 1 FROM sales WHERE id = ?', [p.sale_id])
-  if (exists.length > 0 && exists[0].values.length > 0) return
+  const saleExists = db.exec('SELECT 1 FROM sales WHERE id = ?', [p.sale_id]).length > 0
+    && db.exec('SELECT 1 FROM sales WHERE id = ?', [p.sale_id])[0].values.length > 0
+  const itemCountResult = db.exec('SELECT COUNT(*) as c FROM sale_items WHERE sale_id = ?', [p.sale_id])
+  const existingItemCount = itemCountResult.length > 0 ? Number(itemCountResult[0].values[0][0]) : 0
 
-  db.run(
-    `INSERT INTO sales (id, business_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [p.sale_id, p.business_id, p.customer_name, p.totals.subtotal, p.totals.total,
-     p.payment_method, p.sold_by_user_id, '', p.sold_by_role, p.created_at]
-  )
+  if (!saleExists) {
+    db.run(
+      `INSERT INTO sales (id, business_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        p.sale_id,
+        p.business_id,
+        p.customer_name || null,
+        p.totals?.subtotal ?? p.total ?? 0,
+        p.totals?.total ?? p.total ?? p.totals?.subtotal ?? 0,
+        p.payment_method || null,
+        p.sold_by_user_id,
+        p.sold_by_name || '',
+        p.sold_by_role,
+        p.created_at,
+      ]
+    )
+  }
 
-  for (const item of p.items) {
+  if (existingItemCount > 0) return
+
+  for (const item of (p.items || [])) {
     const itemId = require('crypto').randomUUID()
+    const productExists = item.product_id
+      ? db.exec('SELECT 1 FROM products WHERE id = ?', [item.product_id])
+      : []
+    const setExists = item.set_id
+      ? db.exec('SELECT 1 FROM sets WHERE id = ?', [item.set_id])
+      : []
+    const safeProductId = productExists.length > 0 && productExists[0].values.length > 0 ? item.product_id : null
+    const safeSetId = setExists.length > 0 && setExists[0].values.length > 0 ? item.set_id : null
     let costTotal = typeof item.cost_total === 'number' ? item.cost_total : 0
     if (!(typeof item.cost_total === 'number')) {
-      if (item.product_id) {
-        const costResult = db.exec('SELECT cost_price FROM products WHERE id = ?', [item.product_id])
+      if (safeProductId) {
+        const costResult = db.exec('SELECT cost_price FROM products WHERE id = ?', [safeProductId])
         const unitCost = costResult.length > 0 && costResult[0].values.length > 0
           ? Number(costResult[0].values[0][0]) || 0
           : 0
-        costTotal = unitCost * item.qty
-      } else if (item.set_id) {
+        costTotal = unitCost * (item.qty || 0)
+      } else if (safeSetId) {
         const setCostResult = db.exec(
           `SELECT COALESCE(SUM(si.qty_required * p.cost_price), 0) as cost_total
            FROM set_items si
            JOIN products p ON p.id = si.product_id
            WHERE si.set_id = ?`,
-          [item.set_id]
+          [safeSetId]
         )
         const setUnitCost = setCostResult.length > 0 && setCostResult[0].values.length > 0
           ? Number(setCostResult[0].values[0][0]) || 0
           : 0
-        costTotal = setUnitCost * item.qty
+        costTotal = setUnitCost * (item.qty || 0)
       }
     }
     const profitTotal = typeof item.profit_total === 'number'
       ? item.profit_total
-      : (item.line_total - costTotal)
+      : ((item.line_total ?? 0) - costTotal)
     db.run(
       `INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [itemId, p.sale_id, item.product_id || null, item.set_id || null,
-       item.qty, item.unit_price, item.line_total, costTotal, profitTotal, item.name, p.created_at]
+      [itemId, p.sale_id, safeProductId, safeSetId,
+       item.qty || 0, item.unit_price || 0, item.line_total || 0, costTotal, profitTotal, item.name || 'Item', p.created_at]
+    )
+  }
+
+  const invoiceExists = db.exec('SELECT 1 FROM invoices WHERE sale_id = ?', [p.sale_id])
+  if (!(invoiceExists.length > 0 && invoiceExists[0].values.length > 0)) {
+    db.run(
+      `INSERT OR IGNORE INTO invoices (id, business_id, sale_id, invoice_number, created_at)
+       SELECT hex(randomblob(16)), ?, ?, COALESCE(MAX(invoice_number), 0) + 1, ?
+       FROM invoices WHERE business_id = ?`,
+      [p.business_id, p.sale_id, p.created_at || new Date().toISOString(), p.business_id]
     )
   }
 }
 
 function applyInventoryMovement(p: any): void {
   const db = getDatabase()
+  ensureUserExists(p.performed_by_user_id, p.business_id, 'employee')
 
   // Check for duplicate movement_id in inventory_logs
   const exists = db.exec('SELECT 1 FROM inventory_logs WHERE id = ?', [p.movement_id])
@@ -588,6 +780,33 @@ function applyInventoryMovement(p: any): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
     [p.movement_id, p.product_id, action, Math.abs(p.qty_delta), currentQty, newQty,
      p.performed_by_user_id, p.note, p.created_at]
+  )
+}
+
+function applyEmployeeDeactivated(p: any): void {
+  if (!p?.user_id) return
+  const db = getDatabase()
+  db.run(
+    'UPDATE users SET is_active = 0, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ? AND business_id = ?',
+    [p.updated_at || null, p.user_id, p.business_id]
+  )
+
+  const currentAuth = db.exec('SELECT user_id FROM cached_auth WHERE id = 1')
+  const currentUserId = currentAuth.length > 0 && currentAuth[0].values.length > 0
+    ? String(currentAuth[0].values[0][0] || '')
+    : ''
+  if (currentUserId && currentUserId === String(p.user_id)) {
+    clearTokens()
+    notifySessionInvalidated('Account deactivated')
+  }
+}
+
+function applyEmployeeReactivated(p: any): void {
+  if (!p?.user_id) return
+  const db = getDatabase()
+  db.run(
+    'UPDATE users SET is_active = 1, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ? AND business_id = ?',
+    [p.updated_at || null, p.user_id, p.business_id]
   )
 }
 
@@ -961,6 +1180,14 @@ export function loginOffline(emailOrPhone: string, password: string): any {
 
   const profile = JSON.parse(profileJson as string)
 
+  const userRow = db.exec('SELECT is_active FROM users WHERE id = ?', [profile.id])
+  if (userRow.length > 0 && userRow[0].values.length > 0) {
+    const isActive = Number(userRow[0].values[0][0]) === 1
+    if (!isActive) {
+      throw new Error('Account deactivated. Contact your business owner.')
+    }
+  }
+
   // Restore tokens from cache
   const tokenResult = db.exec('SELECT refresh_token_encrypted, access_token_encrypted FROM cached_auth WHERE id = 1')
   if (tokenResult.length > 0 && tokenResult[0].values.length > 0) {
@@ -996,6 +1223,12 @@ export function restoreSession(): boolean {
   const lastLogin = new Date(cached.last_online_login)
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
   if (lastLogin < thirtyDaysAgo) return false
+
+  const activeResult = getDatabase().exec('SELECT is_active FROM users WHERE id = ?', [cached.user_profile.id])
+  if (activeResult.length > 0 && activeResult[0].values.length > 0) {
+    const isActive = Number(activeResult[0].values[0][0]) === 1
+    if (!isActive) return false
+  }
 
   // Restore tokens into memory
   if (cached.access_token) {

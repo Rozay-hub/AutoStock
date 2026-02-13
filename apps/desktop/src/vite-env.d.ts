@@ -22,6 +22,8 @@ interface Window {
       nextSeq: () => Promise<{ success: boolean; data?: number; error?: string }>
       onStatusChanged: (callback: (data: any) => void) => void
       removeStatusListener: () => void
+      onSessionInvalidated: (callback: (data: any) => void) => void
+      removeSessionInvalidatedListener: () => void
     }
     auth: {
       loginOnline: (emailOrPhone: string, password: string) => Promise<{ success: boolean; data?: any; error?: string }>

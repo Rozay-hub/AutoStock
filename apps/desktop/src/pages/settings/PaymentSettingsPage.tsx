@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react'
 import { Button, Card, Input } from '@/components/ui'
 import { run, getOne } from '@/lib/db'
+import { emitPaymentDetailsUpdated } from '@/lib/sync-events'
 import { useAuthStore } from '@/store/authStore'
 import type { PaymentDetails } from '@/types'
 
 export function PaymentSettingsPage() {
   const { business } = useAuthStore()
+  const [hydratedBusinessId, setHydratedBusinessId] = useState<string | null>(null)
+  const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [formData, setFormData] = useState({
     bank_name: '',
     account_name: '',
@@ -19,10 +22,13 @@ export function PaymentSettingsPage() {
     notes: '',
   })
   const [saving, setSaving] = useState(false)
+  const isDirty = JSON.stringify(formData) !== JSON.stringify(initialData)
 
   useEffect(() => {
+    if (!business) return
+    if (hydratedBusinessId === business.id) return
     loadPaymentDetails()
-  }, [business])
+  }, [business, hydratedBusinessId])
 
   const loadPaymentDetails = async () => {
     if (!business) return
@@ -40,19 +46,19 @@ export function PaymentSettingsPage() {
         }
         setFormData(next)
         setInitialData(next)
+        setHydratedBusinessId(business.id)
       }
     } catch (error) {
       console.error('Failed to load payment details:', error)
     }
   }
 
-  const isDirty = JSON.stringify(formData) !== JSON.stringify(initialData)
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!business) return
 
     setSaving(true)
+    setSaveMessage(null)
     try {
       await run(
         `INSERT INTO payment_details (id, business_id, bank_name, account_name, account_number, notes, updated_at)
@@ -65,10 +71,19 @@ export function PaymentSettingsPage() {
            updated_at = CURRENT_TIMESTAMP`,
         [business.id, formData.bank_name, formData.account_name, formData.account_number, formData.notes]
       )
+      await emitPaymentDetailsUpdated({
+        businessId: business.id,
+        bankName: formData.bank_name,
+        accountName: formData.account_name,
+        accountNumber: formData.account_number,
+        notes: formData.notes,
+      })
       setInitialData(formData)
-      alert('Payment details saved!')
+      setSaveMessage('Payment details saved.')
+      setTimeout(() => setSaveMessage(null), 2500)
     } catch (error) {
       console.error('Failed to save:', error)
+      setSaveMessage('Failed to save payment details.')
     } finally {
       setSaving(false)
     }
@@ -114,6 +129,9 @@ export function PaymentSettingsPage() {
           <Button type="submit" loading={saving} disabled={!isDirty}>
             Save Changes
           </Button>
+          {saveMessage && (
+            <p className="text-sm text-gray-600">{saveMessage}</p>
+          )}
         </form>
       </Card>
     </div>

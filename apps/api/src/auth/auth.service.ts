@@ -4,7 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
-import { BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity } from '../entities';
+import { BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, EventLogEntity } from '../entities';
 import { InviteCodeEntity } from '../entities';
 
 @Injectable()
@@ -15,6 +15,7 @@ export class AuthService {
     @InjectRepository(UserEntity) private readonly userRepo: Repository<UserEntity>,
     @InjectRepository(RefreshTokenEntity) private readonly refreshTokenRepo: Repository<RefreshTokenEntity>,
     @InjectRepository(DeviceRegistryEntity) private readonly deviceRepo: Repository<DeviceRegistryEntity>,
+    @InjectRepository(EventLogEntity) private readonly eventLogRepo: Repository<EventLogEntity>,
   ) {}
 
   async login(emailOrPhone: string, password: string, deviceId: string) {
@@ -125,6 +126,27 @@ export class AuthService {
       is_active: true,
     });
     await this.userRepo.save(user);
+
+    await this.eventLogRepo.save(
+      this.eventLogRepo.create({
+        event_id: uuidv4(),
+        business_id: invite.business_id,
+        device_id: deviceId,
+        seq: 0,
+        event_type: 'USER_CREATED',
+        payload_json: {
+          user_id: user.id,
+          business_id: user.business_id,
+          full_name: user.full_name,
+          email: user.email,
+          phone: user.phone,
+          role: user.role,
+          is_active: user.is_active,
+          created_at: new Date().toISOString(),
+        },
+        created_at: new Date(),
+      }),
+    );
 
     invite.used_by = userId;
     await inviteCodeRepo.save(invite);

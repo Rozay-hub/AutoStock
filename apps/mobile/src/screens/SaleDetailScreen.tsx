@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions, Alert } from 'react-native';
 import { useRoute } from '@react-navigation/native';
 import { query, getOne } from '../lib/db';
 import { formatNaira } from '../lib/currency';
@@ -109,6 +109,7 @@ export function SaleDetailScreen() {
       await shareReceipt(saleId);
     } catch (e) {
       console.error('Share failed', e);
+      Alert.alert('Share failed', e instanceof Error ? e.message : 'Unable to share receipt.');
     } finally {
       setSharing(false);
     }
@@ -121,6 +122,10 @@ export function SaleDetailScreen() {
       await printReceipt(saleId);
     } catch (e) {
       console.error('Print failed', e);
+      Alert.alert(
+        'Print failed',
+        e instanceof Error ? e.message : 'Unable to open print dialog. Ensure print service is available on this device.'
+      );
     } finally {
       setPrinting(false);
     }

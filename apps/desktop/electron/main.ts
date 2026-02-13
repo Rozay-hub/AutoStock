@@ -265,12 +265,23 @@ ipcMain.handle('print:dialog', async (event: any, { options }: { options?: { sil
       return { success: false, error: 'No active window to print.' }
     }
 
-    await win.webContents.print({
-      silent: options?.silent ?? false,
-      printBackground: true,
+    const ok = await new Promise<boolean>((resolve, reject) => {
+      win.webContents.print(
+        {
+          silent: options?.silent ?? false,
+          printBackground: true,
+        },
+        (success: boolean, failureReason: string) => {
+          if (!success) {
+            reject(new Error(failureReason || 'Print failed'))
+            return
+          }
+          resolve(true)
+        }
+      )
     })
 
-    return { success: true }
+    return { success: ok }
   } catch (error: any) {
     console.error('Print error:', error)
     return { success: false, error: error.message }
@@ -336,9 +347,20 @@ ipcMain.handle('print:invoice', async (_event: any, { html }: { html: string }) 
       printWindow?.webContents.once('did-finish-load', () => resolve())
     })
 
-    await printWindow.webContents.print({
-      silent: false,
-      printBackground: true,
+    await new Promise<boolean>((resolve, reject) => {
+      printWindow!.webContents.print(
+        {
+          silent: false,
+          printBackground: true,
+        },
+        (success: boolean, failureReason: string) => {
+          if (!success) {
+            reject(new Error(failureReason || 'Invoice print failed'))
+            return
+          }
+          resolve(true)
+        }
+      )
     })
 
     printWindow.close()

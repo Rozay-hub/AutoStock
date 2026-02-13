@@ -2,10 +2,13 @@ import { useState, useEffect } from 'react'
 import { Button, Card, Input } from '@/components/ui'
 import { run } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
+import { emitBusinessUpdated } from '@/lib/sync-events'
 
 export function BusinessSettingsPage() {
   const { business, refreshUser } = useAuthStore()
   const [serverUrl, setServerUrl] = useState('Loading...')
+  const [hydratedBusinessId, setHydratedBusinessId] = useState<string | null>(null)
+  const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [formData, setFormData] = useState({
     name: '',
     address_street: '',
@@ -23,21 +26,24 @@ export function BusinessSettingsPage() {
     email: '',
   })
   const [saving, setSaving] = useState(false)
+  const isDirty = JSON.stringify(formData) !== JSON.stringify(initialData)
 
   useEffect(() => {
-    if (business) {
-      const next = {
-        name: business.name || '',
-        address_street: business.address_street || '',
-        address_city: business.address_city || '',
-        address_state: business.address_state || '',
-        phone: business.phone || '',
-        email: business.email || '',
-      }
-      setFormData(next)
-      setInitialData(next)
+    if (!business) return
+    if (hydratedBusinessId === business.id) return
+
+    const next = {
+      name: business.name || '',
+      address_street: business.address_street || '',
+      address_city: business.address_city || '',
+      address_state: business.address_state || '',
+      phone: business.phone || '',
+      email: business.email || '',
     }
-  }, [business])
+    setFormData(next)
+    setInitialData(next)
+    setHydratedBusinessId(business.id)
+  }, [business, hydratedBusinessId])
 
   useEffect(() => {
     let active = true
@@ -58,23 +64,34 @@ export function BusinessSettingsPage() {
     }
   }, [])
 
-  const isDirty = JSON.stringify(formData) !== JSON.stringify(initialData)
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!business) return
 
     setSaving(true)
+    setSaveMessage(null)
     try {
       await run(
         `UPDATE businesses SET name = ?, address_street = ?, address_city = ?, address_state = ?, phone = ?, email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [formData.name, formData.address_street, formData.address_city, formData.address_state, formData.phone, formData.email, business.id]
       )
+      await emitBusinessUpdated({
+        businessId: business.id,
+        name: formData.name,
+        addressStreet: formData.address_street,
+        addressCity: formData.address_city,
+        addressState: formData.address_state,
+        phone: formData.phone,
+        email: formData.email,
+        updatedAt: new Date().toISOString(),
+      })
       setInitialData(formData)
-      await refreshUser()
-      alert('Settings saved!')
+      setSaveMessage('Settings saved.')
+      setTimeout(() => setSaveMessage(null), 2500)
+      void refreshUser()
     } catch (error) {
       console.error('Failed to save:', error)
+      setSaveMessage('Failed to save settings.')
     } finally {
       setSaving(false)
     }
@@ -126,6 +143,9 @@ export function BusinessSettingsPage() {
           <Button type="submit" loading={saving} disabled={!isDirty}>
             Save Changes
           </Button>
+          {saveMessage && (
+            <p className="text-sm text-gray-600">{saveMessage}</p>
+          )}
         </form>
       </Card>
 

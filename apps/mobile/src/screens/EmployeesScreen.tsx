@@ -2,11 +2,13 @@ import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, Modal, useWindowDimensions,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID, getOne } from '../lib/db';
 import { apiPost } from '../lib/api';
 import { getAccessToken } from '../lib/sync-engine';
+import { emitEmployeeDeactivated, emitEmployeeReactivated } from '../lib/sync-events';
 
 interface Employee {
   id: string;
@@ -30,7 +32,7 @@ export function EmployeesScreen() {
   const loadEmployees = useCallback(() => {
     if (!businessId || !user) return;
     const data = query<Employee>(
-      'SELECT * FROM users WHERE business_id = ? AND id != ? ORDER BY full_name',
+      "SELECT * FROM users WHERE business_id = ? AND id != ? AND LOWER(role) = 'employee' AND is_active = 1 ORDER BY full_name",
       [businessId, user.id]
     );
     setEmployees(data);
@@ -64,10 +66,27 @@ export function EmployeesScreen() {
     }
   };
 
-  const handleCopyCode = () => {
-    if (inviteCode) {
-      Alert.alert('Invite Code', inviteCode, [{ text: 'OK' }]);
+  const handleCopyCode = async () => {
+    if (!inviteCode) return;
+    try {
+      console.log('[AutoStock Mobile] Invite copy pressed');
+      await Clipboard.setStringAsync(inviteCode);
+      Alert.alert('Copied', 'Invite code copied to clipboard.');
+    } catch (e: any) {
+      Alert.alert('Copy Failed', e?.message || 'Unable to copy invite code.');
     }
+  };
+
+  const handleToggleEmployee = (employee: Employee) => {
+    if (!businessId || user?.role !== 'owner') return;
+    const nextActive = employee.is_active ? 0 : 1;
+    run('UPDATE users SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [nextActive, employee.id]);
+    if (nextActive === 0) {
+      emitEmployeeDeactivated({ businessId, userId: employee.id });
+    } else {
+      emitEmployeeReactivated({ businessId, userId: employee.id });
+    }
+    loadEmployees();
   };
 
   const formatExpiry = (d: string) => {
@@ -136,6 +155,17 @@ export function EmployeesScreen() {
               ) : null}
               {!item.email && !item.phone ? (
                 <Text style={styles.noContact}>No contact info</Text>
+              ) : null}
+              {user?.role === 'owner' ? (
+                <TouchableOpacity
+                  style={[styles.actionBtn, item.is_active ? styles.deactivateBtn : styles.activateBtn]}
+                  onPress={() => handleToggleEmployee(item)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.actionBtnText, item.is_active ? styles.deactivateText : styles.activateText]}>
+                    {item.is_active ? 'Deactivate' : 'Activate'}
+                  </Text>
+                </TouchableOpacity>
               ) : null}
             </View>
           </View>
@@ -257,4 +287,15 @@ const styles = StyleSheet.create({
     marginTop: 12, paddingVertical: 10, width: '100%', alignItems: 'center',
   },
   closeBtnText: { color: '#6b7280', fontWeight: '600', fontSize: 14 },
+  actionBtn: {
+    marginTop: 10,
+    borderRadius: 10,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  deactivateBtn: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca' },
+  activateBtn: { backgroundColor: '#ecfdf5', borderWidth: 1, borderColor: '#bbf7d0' },
+  actionBtnText: { fontSize: 12, fontWeight: '700' },
+  deactivateText: { color: '#b91c1c' },
+  activateText: { color: '#166534' },
 });

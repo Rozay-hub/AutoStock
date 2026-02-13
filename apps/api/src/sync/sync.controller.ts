@@ -16,6 +16,7 @@ export class SyncController {
       dto.cursor,
       dto.events,
       req.user.business_id,
+      req.user.role,
     );
   }
 }

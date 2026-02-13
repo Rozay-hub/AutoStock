@@ -1,10 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { ensureSchema } from '../lib/db';
+import { ensureSchema, getOne } from '../lib/db';
 import {
   loginOnline, registerOwnerOnline, registerEmployeeOnline, loginOffline, getCachedAuth, logout as doLogout,
   type UserProfile, type AuthState,
 } from '../lib/auth';
-import { startAutoSync, getAccessToken } from '../lib/sync-engine';
+import { startAutoSync, getAccessToken, setOnSessionInvalidated, setOnSyncStatusChanged } from '../lib/sync-engine';
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -56,6 +56,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     })();
   }, []);
+
+  useEffect(() => {
+    setOnSessionInvalidated((reason) => {
+      console.warn('[AutoStock Mobile] session invalidated:', reason);
+      void doLogout();
+      setUser(null);
+      setBusinessId(null);
+      setBusinessName(null);
+      setIsOffline(false);
+      setError(reason || 'Session expired. Please log in again.');
+    });
+    return () => setOnSessionInvalidated(null);
+  }, []);
+
+  useEffect(() => {
+    setOnSyncStatusChanged(() => {
+      if (!businessId) return;
+      const row = getOne<{ name: string }>('SELECT name FROM businesses WHERE id = ?', [businessId]);
+      if (row?.name) {
+        setBusinessName(row.name);
+      }
+    });
+    return () => setOnSyncStatusChanged(null);
+  }, [businessId]);
 
   const applyAuth = (state: AuthState) => {
     setUser(state.user);

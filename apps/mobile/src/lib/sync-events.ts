@@ -1,7 +1,7 @@
 import { emitSyncEvent } from './sync-engine';
 
 export function emitSaleCreated(params: {
-  saleId: string; businessId: string; soldByUserId: string; soldByRole: string;
+  saleId: string; businessId: string; soldByUserId: string; soldByRole: string; soldByName: string;
   customerName: string | null; createdAt: string; paymentMethod: string;
   subtotal: number; discount: number; total: number;
   items: Array<{
@@ -19,6 +19,7 @@ export function emitSaleCreated(params: {
   emitSyncEvent('SALE_CREATED', {
     sale_id: params.saleId, business_id: params.businessId,
     sold_by_user_id: params.soldByUserId, sold_by_role: params.soldByRole,
+    sold_by_name: params.soldByName,
     customer_name: params.customerName, created_at: params.createdAt,
     payment_method: params.paymentMethod,
     totals: { subtotal: params.subtotal, discount: params.discount, total: params.total },
@@ -92,5 +93,69 @@ export function emitSetCreated(params: {
     name: params.name, price: params.price,
     items: params.items.map((i) => ({ product_id: i.productId, qty_required: i.qtyRequired })),
     created_at: params.createdAt,
+  });
+}
+
+export function emitBusinessUpdated(params: {
+  businessId: string;
+  name?: string;
+  addressStreet?: string;
+  addressCity?: string;
+  addressState?: string;
+  phone?: string;
+  email?: string;
+  updatedAt: string;
+}): void {
+  emitSyncEvent('BUSINESS_UPDATED', {
+    business_id: params.businessId,
+    name: params.name,
+    address_street: params.addressStreet,
+    address_city: params.addressCity,
+    address_state: params.addressState,
+    phone: params.phone,
+    email: params.email,
+    updated_at: params.updatedAt,
+  });
+}
+
+export function emitEmployeeDeactivated(params: {
+  businessId: string;
+  userId: string;
+  updatedAt?: string;
+}): void {
+  emitSyncEvent('EMPLOYEE_DEACTIVATED', {
+    business_id: params.businessId,
+    user_id: params.userId,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  });
+}
+
+export function emitEmployeeReactivated(params: {
+  businessId: string;
+  userId: string;
+  updatedAt?: string;
+}): void {
+  emitSyncEvent('EMPLOYEE_REACTIVATED', {
+    business_id: params.businessId,
+    user_id: params.userId,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  });
+}
+
+export function emitPaymentDetailsUpdated(params: {
+  businessId: string;
+  bankName?: string;
+  accountName?: string;
+  accountNumber?: string;
+  notes?: string;
+  updatedAt?: string;
+}): void {
+  emitSyncEvent('PAYMENT_DETAILS_UPDATED', {
+    business_id: params.businessId,
+    bank_name: params.bankName,
+    account_name: params.accountName,
+    account_number: params.accountNumber,
+    notes: params.notes,
+    updated_at: params.updatedAt || new Date().toISOString(),
   });
 }
