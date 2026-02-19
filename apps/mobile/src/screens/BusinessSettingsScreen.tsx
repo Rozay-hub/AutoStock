@@ -1,10 +1,10 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, useWindowDimensions,
+  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, Switch, useWindowDimensions,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { query, run, getOne } from '../lib/db';
-import { emitBusinessUpdated, emitPaymentDetailsUpdated } from '../lib/sync-events';
+import { emitBusinessUpdated, emitPaymentDetailsUpdated, emitSettingsUpdated } from '../lib/sync-events';
 
 interface BusinessData {
   name: string;
@@ -27,6 +27,7 @@ export function BusinessSettingsScreen() {
   const [business, setBusiness] = useState<BusinessData>({ name: '', address_street: '', phone: '', email: '' });
   const [payment, setPayment] = useState<PaymentDetailsData>({ bank_name: '', account_number: '', account_name: '' });
   const [saving, setSaving] = useState(false);
+  const [allowOversell, setAllowOversell] = useState(false);
   const [initialBusiness, setInitialBusiness] = useState<BusinessData>({ name: '', address_street: '', phone: '', email: '' });
   const [initialPayment, setInitialPayment] = useState<PaymentDetailsData>({ bank_name: '', account_number: '', account_name: '' });
 
@@ -34,10 +35,13 @@ export function BusinessSettingsScreen() {
     if (!businessId) return;
 
     // Load business
-    const biz = getOne<{ name: string; address_street: string; phone: string; email: string }>(
-      'SELECT name, address_street, phone, email FROM businesses WHERE id = ?',
+    const biz = getOne<{ name: string; address_street: string; phone: string; email: string; allow_oversell: number }>(
+      'SELECT name, address_street, phone, email, allow_oversell FROM businesses WHERE id = ?',
       [businessId]
     );
+    if (biz) {
+      setAllowOversell(biz.allow_oversell === 1);
+    }
     if (biz) {
       const nextBusiness = {
         name: biz.name || '',
@@ -243,6 +247,28 @@ export function BusinessSettingsScreen() {
             onChangeText={(t) => setPayment((prev) => ({ ...prev, account_name: t }))}
             placeholder="Enter account name"
             placeholderTextColor="#9ca3af"
+          />
+        </View>
+      </View>
+
+      {/* Inventory Policy */}
+      <Text style={styles.sectionTitle}>INVENTORY POLICY</Text>
+      <View style={styles.card}>
+        <View style={[styles.fieldGroup, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
+          <View style={{ flex: 1, marginRight: 12 }}>
+            <Text style={[styles.fieldLabel, { marginBottom: 2 }]}>Allow Oversell</Text>
+            <Text style={{ fontSize: 12, color: '#9ca3af' }}>Permit sales when stock is zero or negative</Text>
+          </View>
+          <Switch
+            value={allowOversell}
+            onValueChange={(val) => {
+              if (!businessId) return;
+              run('UPDATE businesses SET allow_oversell = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [val ? 1 : 0, businessId]);
+              emitSettingsUpdated({ businessId, allowOversell: val });
+              setAllowOversell(val);
+            }}
+            trackColor={{ false: '#d1d5db', true: '#93c5fd' }}
+            thumbColor={allowOversell ? '#0b6ef9' : '#f4f3f4'}
           />
         </View>
       </View>

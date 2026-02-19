@@ -5,7 +5,13 @@ import { query, run } from '@/lib/db'
 import { useAuthStore, useIsOwner } from '@/store/authStore'
 import type { Product, EngineType } from '@/types'
 import { v4 as uuid } from 'uuid'
-import { emitProductCreated, emitProductUpdated, emitInventoryMovement } from '@/lib/sync-events'
+import {
+  emitProductCreated,
+  emitProductUpdated,
+  emitInventoryMovement,
+  emitProductVariantCreated,
+  emitProductVariantUpdated,
+} from '@/lib/sync-events'
 
 async function ensureCostPriceColumn() {
   try {
@@ -284,6 +290,64 @@ function AddProductModal({
           initialQty,
         ]
       )
+      await run(
+        `INSERT OR IGNORE INTO business_variant_labels
+          (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+         VALUES (?, ?, 'STD', NULL, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        [uuid(), businessId]
+      )
+      await run(
+        `INSERT OR IGNORE INTO business_variant_labels
+          (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+         VALUES (?, ?, '0.25', 0.25, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        [uuid(), businessId]
+      )
+      await run(
+        `INSERT OR IGNORE INTO business_variant_labels
+          (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+         VALUES (?, ?, '0.50', 0.50, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        [uuid(), businessId]
+      )
+      await run(
+        `INSERT OR IGNORE INTO business_variant_labels
+          (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+         VALUES (?, ?, '0.75', 0.75, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        [uuid(), businessId]
+      )
+      await run(
+        `INSERT OR IGNORE INTO business_variant_labels
+          (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+         VALUES (?, ?, '1.00', 1.00, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        [uuid(), businessId]
+      )
+
+      const labels = await query<{ label: string; numeric_value: number | null }>(
+        `SELECT label, numeric_value
+         FROM business_variant_labels
+         WHERE business_id = ? AND is_active = 1
+         ORDER BY CASE label
+           WHEN 'STD' THEN 0
+           WHEN '0.25' THEN 1
+           WHEN '0.50' THEN 2
+           WHEN '0.75' THEN 3
+           WHEN '1.00' THEN 4
+           ELSE 10
+         END, label`,
+        [businessId]
+      )
+      const variantRows = labels.length ? labels : [{ label: 'STD', numeric_value: null }]
+      const createdVariantEvents: Array<{ variantId: string; label: string; numeric: number | null; qty: number }> = []
+      for (const row of variantRows) {
+        const variantId = uuid()
+        const qty = row.label === 'STD' ? initialQty : 0
+        await run(
+          `INSERT OR IGNORE INTO product_variants
+            (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, 1)`,
+          [variantId, businessId, productId, row.label, row.numeric_value ?? null, qty]
+        )
+        createdVariantEvents.push({ variantId, label: row.label, numeric: row.numeric_value ?? null, qty })
+      }
 
       if (initialQty > 0) {
         await run(
@@ -301,6 +365,18 @@ function AddProductModal({
         price: parseFloat(formData.price) || 0, costPrice: unitCost,
         quantity: initialQty, isActive: true, createdAt: now,
       })
+      for (const variant of createdVariantEvents) {
+        await emitProductVariantCreated({
+          variantId: variant.variantId,
+          businessId,
+          productId,
+          label: variant.label,
+          numericValue: variant.numeric,
+          quantity: variant.qty,
+          isActive: true,
+          createdAt: now,
+        })
+      }
 
       onSuccess()
       onClose()
@@ -420,7 +496,43 @@ function InventoryModal({
   const [quantity, setQuantity] = useState('')
   const [note, setNote] = useState('')
   const [costPrice, setCostPrice] = useState('')
+  const [variantLabel, setVariantLabel] = useState('STD')
+  const [variantOptions, setVariantOptions] = useState<Array<{
+    label: string
+    quantity: number
+    numeric_value: number | null
+  }>>([])
   const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (isOpen) {
+      query<{ label: string; quantity: number; numeric_value: number | null }>(
+        `SELECT bvl.label,
+                COALESCE(pv.quantity, 0) as quantity,
+                bvl.numeric_value
+         FROM business_variant_labels bvl
+         LEFT JOIN product_variants pv
+           ON pv.business_id = bvl.business_id
+          AND pv.product_id = ?
+          AND pv.label = bvl.label
+          AND pv.is_active = 1
+         WHERE bvl.business_id = ? AND bvl.is_active = 1
+         ORDER BY CASE bvl.label
+           WHEN 'STD' THEN 0
+           WHEN '0.25' THEN 1
+           WHEN '0.50' THEN 2
+           WHEN '0.75' THEN 3
+           WHEN '1.00' THEN 4
+           ELSE 10
+         END, bvl.label`,
+        [product.id, product.business_id]
+      ).then((rows) => {
+        const options = rows.length ? rows : [{ label: 'STD', quantity: product.quantity, numeric_value: null }]
+        setVariantOptions(options)
+        setVariantLabel(options[0]?.label || 'STD')
+      })
+    }
+  }, [isOpen, product.id, product.business_id, product.quantity])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -429,27 +541,66 @@ function InventoryModal({
     const qty = parseInt(quantity)
     if (isNaN(qty) || qty <= 0) return
 
-    if (action === 'remove' && qty > product.quantity) {
-      alert('Cannot remove more than available stock')
+    const selectedVariant = variantOptions.find((v) => v.label === variantLabel)
+    const selectedVariantQty = selectedVariant?.quantity ?? product.quantity
+    if (action === 'remove' && qty > selectedVariantQty) {
+      alert(`Cannot remove more than available stock for ${variantLabel}`)
       setLoading(false)
       return
     }
 
     try {
       await ensureCostPriceColumn()
-      const newQuantity = action === 'add'
-        ? product.quantity + qty
-        : product.quantity - qty
       const nextCostPrice =
         action === 'add' && costPrice.trim() !== ''
           ? parseFloat(costPrice) || 0
           : (product.cost_price ?? 0)
 
-      // Update product quantity
-      await run(
-        'UPDATE products SET quantity = ?, cost_price = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-        [newQuantity, nextCostPrice, product.id]
+      let variant = await query<{ variant_id: string; quantity: number; numeric_value: number | null }>(
+        `SELECT variant_id, quantity, numeric_value
+         FROM product_variants
+         WHERE product_id = ? AND label = ?
+         LIMIT 1`,
+        [product.id, variantLabel]
       )
+      let activeVariant = variant[0]
+      if (!activeVariant) {
+        const newVariantId = uuid()
+        const numericValue = selectedVariant?.numeric_value ?? (variantLabel === 'STD' ? null : Number(variantLabel))
+        await run(
+          `INSERT INTO product_variants
+            (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active)
+           VALUES (?, ?, ?, ?, ?, NULL, 0, 1)`,
+          [newVariantId, product.business_id, product.id, variantLabel, Number.isFinite(numericValue) ? numericValue : null]
+        )
+        await emitProductVariantCreated({
+          variantId: newVariantId,
+          businessId: product.business_id,
+          productId: product.id,
+          label: variantLabel,
+          numericValue: Number.isFinite(numericValue) ? numericValue : null,
+          quantity: 0,
+          isActive: true,
+          createdAt: new Date().toISOString(),
+        })
+        activeVariant = { variant_id: newVariantId, quantity: 0, numeric_value: Number.isFinite(numericValue) ? numericValue : null }
+      }
+      const variantQtyDelta = action === 'add' ? qty : -qty
+      await run(
+        'UPDATE product_variants SET quantity = quantity + ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+        [variantQtyDelta, activeVariant.variant_id]
+      )
+
+      // Update product quantity as aggregate of variants
+      await run(
+        `UPDATE products
+         SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+             cost_price = ?,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [product.id, nextCostPrice, product.id]
+      )
+      const updatedQty = (await query<{ quantity: number }>('SELECT quantity FROM products WHERE id = ?', [product.id]))[0]?.quantity ?? product.quantity
 
       if (action === 'add') {
         const unitCost = costPrice.trim() !== '' ? (parseFloat(costPrice) || 0) : (product.cost_price ?? 0)
@@ -463,18 +614,19 @@ function InventoryModal({
       // Log the inventory change
       const movementId = uuid()
       await run(
-        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           movementId,
           product.id,
           action === 'add' ? 'added' : 'removed',
           qty,
           product.quantity,
-          newQuantity,
+          updatedQty,
           userId,
           userName,
           note || null,
+          activeVariant.variant_id,
         ]
       )
 
@@ -483,6 +635,8 @@ function InventoryModal({
         businessId: product.business_id,
         movementId,
         productId: product.id,
+        variantId: activeVariant.variant_id,
+        variantLabel,
         qtyDelta: action === 'add' ? qty : -qty,
         reason: action === 'add' ? 'stock_in' : 'adjustment',
         note: note || null,
@@ -495,6 +649,7 @@ function InventoryModal({
       setQuantity('')
       setNote('')
       setCostPrice('')
+      setVariantOptions([])
     } catch (error) {
       console.error('Failed to update inventory:', error)
     } finally {
@@ -541,6 +696,16 @@ function InventoryModal({
           />
         )}
 
+        <Select
+          label="Variant Size"
+          value={variantLabel}
+          onChange={(e) => setVariantLabel(e.target.value)}
+          options={variantOptions.map((variant) => ({
+            value: variant.label,
+            label: `${variant.label} (${formatQuantity(variant.quantity)} in stock)`,
+          }))}
+        />
+
         <Input
           label="Note (Optional)"
           value={note}
@@ -579,12 +744,39 @@ function EditProductModal({
   const [name, setName] = useState(product.name)
   const [price, setPrice] = useState((product.price ?? 0).toString())
   const [costPrice, setCostPrice] = useState((product.cost_price ?? 0).toString())
+  const [variantPrices, setVariantPrices] = useState<Array<{
+    variant_id: string
+    label: string
+    quantity: number
+    price_override: number | null
+    numeric_value: number | null
+  }>>([])
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
     setName(product.name)
     setPrice((product.price ?? 0).toString())
     setCostPrice((product.cost_price ?? 0).toString())
+    query<{
+      variant_id: string
+      label: string
+      quantity: number
+      price_override: number | null
+      numeric_value: number | null
+    }>(
+      `SELECT variant_id, label, quantity, price_override, numeric_value
+       FROM product_variants
+       WHERE product_id = ? AND is_active = 1
+       ORDER BY CASE label
+         WHEN 'STD' THEN 0
+         WHEN '0.25' THEN 1
+         WHEN '0.50' THEN 2
+         WHEN '0.75' THEN 3
+         WHEN '1.00' THEN 4
+         ELSE 10
+       END, label`,
+      [product.id]
+    ).then((rows) => setVariantPrices(rows))
   }, [product])
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -605,6 +797,27 @@ function EditProductModal({
         price: parseFloat(price) || 0, costPrice: parseFloat(costPrice) || 0,
         isActive: !!product.is_active,
       })
+
+      for (const variant of variantPrices) {
+        const raw = variant.price_override
+        const override = raw === null || Number.isNaN(Number(raw)) ? null : Number(raw)
+        await run(
+          `UPDATE product_variants
+           SET price_override = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE variant_id = ?`,
+          [override, variant.variant_id]
+        )
+        await emitProductVariantUpdated({
+          variantId: variant.variant_id,
+          businessId: product.business_id,
+          productId: product.id,
+          label: variant.label,
+          numericValue: variant.numeric_value,
+          priceOverride: override,
+          isActive: true,
+          updatedAt: new Date().toISOString(),
+        })
+      }
 
       onSuccess()
       onClose()
@@ -642,6 +855,36 @@ function EditProductModal({
           value={costPrice}
           onChange={(e) => setCostPrice(e.target.value)}
         />
+        {variantPrices.length > 0 && (
+          <div className="rounded-lg border border-gray-200 p-3 space-y-2">
+            <p className="text-sm font-semibold text-gray-800">Per-Variant Price Override</p>
+            <p className="text-xs text-gray-500">Leave empty to use base price.</p>
+            {variantPrices.map((variant) => (
+              <div key={variant.variant_id} className="grid grid-cols-[120px_1fr_auto] items-center gap-2">
+                <span className="text-sm font-medium text-gray-700">{variant.label}</span>
+                <input
+                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={variant.price_override ?? ''}
+                  onChange={(e) => {
+                    const value = e.target.value.trim()
+                    setVariantPrices((prev) =>
+                      prev.map((row) =>
+                        row.variant_id === variant.variant_id
+                          ? { ...row, price_override: value === '' ? null : parseFloat(value) }
+                          : row
+                      )
+                    )
+                  }}
+                  placeholder="Use base"
+                />
+                <span className="text-xs text-gray-500">stock {formatQuantity(variant.quantity)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel

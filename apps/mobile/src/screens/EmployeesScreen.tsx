@@ -32,7 +32,7 @@ export function EmployeesScreen() {
   const loadEmployees = useCallback(() => {
     if (!businessId || !user) return;
     const data = query<Employee>(
-      "SELECT * FROM users WHERE business_id = ? AND id != ? AND LOWER(role) = 'employee' AND is_active = 1 ORDER BY full_name",
+      "SELECT * FROM users WHERE business_id = ? AND id != ? AND LOWER(role) = 'employee' ORDER BY is_active DESC, full_name",
       [businessId, user.id]
     );
     setEmployees(data);

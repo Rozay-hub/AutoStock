@@ -24,6 +24,7 @@ import { SaleDetailsPage } from '@/pages/sales/SaleDetailsPage'
 import { BusinessSettingsPage } from '@/pages/settings/BusinessSettingsPage'
 import { PaymentSettingsPage } from '@/pages/settings/PaymentSettingsPage'
 import { EmployeesPage } from '@/pages/settings/EmployeesPage'
+import { VariantLabelsPage } from '@/pages/settings/VariantLabelsPage'
 import { ResetPage } from '@/pages/settings/ResetPage'
 
 // Reports
@@ -123,6 +124,7 @@ export default function App() {
               <Route path="/settings/business" element={<BusinessSettingsPage />} />
               <Route path="/settings/payment" element={<PaymentSettingsPage />} />
               <Route path="/settings/employees" element={<EmployeesPage />} />
+              <Route path="/settings/variant-labels" element={<VariantLabelsPage />} />
               <Route path="/settings/reset" element={<ResetPage />} />
             </Route>
           </Route>

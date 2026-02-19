@@ -330,6 +330,7 @@ export function AppLayout() {
                 <NavGroup icon={<SettingsIcon />} label="Settings">
                   <NavItem to="/settings/business" icon={<span className="w-5" />} label="Business" onClick={closeSidebar} />
                   <NavItem to="/settings/payment" icon={<span className="w-5" />} label="Payment" onClick={closeSidebar} />
+                  <NavItem to="/settings/variant-labels" icon={<span className="w-5" />} label="Variant Labels" onClick={closeSidebar} />
                   <NavItem to="/settings/employees" icon={<span className="w-5" />} label="Employees" onClick={closeSidebar} />
                   <NavItem to="/settings/reset" icon={<span className="w-5" />} label="Reset" onClick={closeSidebar} />
                 </NavGroup>

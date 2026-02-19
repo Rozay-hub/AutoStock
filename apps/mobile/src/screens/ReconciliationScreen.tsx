@@ -10,7 +10,9 @@ import { formatNaira } from '../lib/currency';
 import { emitInventoryMovement } from '../lib/sync-events';
 
 interface NegativeProduct {
-  id: string;
+  product_id: string;
+  variant_id: string;
+  variant_label: string;
   name: string;
   quantity: number;
   price: number;
@@ -33,10 +35,24 @@ export function ReconciliationScreen() {
   const loadProducts = useCallback(() => {
     if (!businessId) return;
     const data = query<NegativeProduct>(
-      `SELECT p.*, e.name as engine_name FROM products p
+      `SELECT
+         pv.product_id,
+         pv.variant_id,
+         pv.label as variant_label,
+         p.name,
+         pv.quantity,
+         COALESCE(pv.price_override, p.price) as price,
+         p.cost_price,
+         p.engine_type_id,
+         e.name as engine_name
+       FROM product_variants pv
+       JOIN products p ON p.id = pv.product_id
        LEFT JOIN engine_types e ON p.engine_type_id = e.id
-       WHERE p.business_id = ? AND p.quantity <= 0 AND p.is_active = 1
-       ORDER BY p.quantity ASC`,
+       WHERE pv.business_id = ?
+         AND p.is_active = 1
+         AND pv.is_active = 1
+         AND pv.quantity < 0
+       ORDER BY pv.quantity ASC, p.name ASC`,
       [businessId],
     );
     setProducts(data);
@@ -93,18 +109,27 @@ export function ReconciliationScreen() {
     const logId = generateUUID();
     const now = new Date().toISOString();
 
-    run('UPDATE products SET quantity = ?, updated_at = ? WHERE id = ?', [newQty, now, selected.id]);
+    run('UPDATE product_variants SET quantity = ?, updated_at = ? WHERE variant_id = ?', [newQty, now, selected.variant_id]);
+    run(
+      `UPDATE products
+       SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+           updated_at = ?
+       WHERE id = ?`,
+      [selected.product_id, now, selected.product_id]
+    );
 
     run(
-      `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [logId, selected.id, action, Math.abs(delta), prevQty, newQty, user.id, user.full_name, note, now],
+      `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [logId, selected.product_id, action, Math.abs(delta), prevQty, newQty, user.id, user.full_name, note, selected.variant_id, now],
     );
 
     emitInventoryMovement({
       businessId,
       movementId: logId,
-      productId: selected.id,
+      productId: selected.product_id,
+      variantId: selected.variant_id,
+      variantLabel: selected.variant_label,
       qtyDelta: delta,
       reason,
       note,
@@ -130,7 +155,7 @@ export function ReconciliationScreen() {
         <Text style={styles.headerIcon}>🔧</Text>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>Stock Reconciliation</Text>
-          <Text style={styles.headerSub}>Fix negative and zero-stock items</Text>
+          <Text style={styles.headerSub}>Fix negative variant stock items</Text>
         </View>
         <View style={styles.countBadge}>
           <Text style={styles.countBadgeText}>{products.length}</Text>
@@ -139,7 +164,7 @@ export function ReconciliationScreen() {
 
       <FlatList
         data={products}
-        keyExtractor={(item) => item.id}
+        keyExtractor={(item) => `${item.product_id}:${item.variant_id}`}
         numColumns={isTablet ? 2 : 1}
         key={isTablet ? 'tablet' : 'phone'}
         columnWrapperStyle={isTablet ? { gap: 12 } : undefined}
@@ -155,7 +180,7 @@ export function ReconciliationScreen() {
                   <Text style={styles.productIcon}>📦</Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.productName} numberOfLines={1}>{item.name}</Text>
+                  <Text style={styles.productName} numberOfLines={1}>{item.name} ({item.variant_label})</Text>
                   {item.engine_name && (
                     <View style={styles.engineBadge}>
                       <Text style={styles.engineText}>{item.engine_name}</Text>
@@ -228,7 +253,7 @@ export function ReconciliationScreen() {
 
             {/* Product info */}
             <View style={styles.stockInfo}>
-              <Text style={styles.stockInfoName}>{selected?.name}</Text>
+              <Text style={styles.stockInfoName}>{selected?.name} ({selected?.variant_label})</Text>
               {selected?.engine_name && (
                 <View style={[styles.engineBadge, { marginBottom: 10 }]}>
                   <Text style={styles.engineText}>{selected.engine_name}</Text>

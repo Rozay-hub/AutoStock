@@ -7,6 +7,33 @@ if (require('electron-squirrel-startup')) {
 const { app, BrowserWindow, ipcMain, dialog } = require('electron')
 const path = require('path')
 const fs = require('fs')
+
+function guardStreamErrors(stream: NodeJS.WriteStream | undefined) {
+  if (!stream || typeof stream.on !== 'function') return
+  stream.on('error', (err: any) => {
+    if (err?.code === 'EPIPE') return
+  })
+}
+
+function installSafeConsole() {
+  const methods: Array<'log' | 'warn' | 'error' | 'info'> = ['log', 'warn', 'error', 'info']
+  for (const method of methods) {
+    const original = console[method]
+    console[method] = ((...args: any[]) => {
+      try {
+        original.apply(console, args)
+      } catch (err: any) {
+        if (err?.code === 'EPIPE') return
+        throw err
+      }
+    }) as any
+  }
+}
+
+guardStreamErrors(process.stdout as NodeJS.WriteStream | undefined)
+guardStreamErrors(process.stderr as NodeJS.WriteStream | undefined)
+installSafeConsole()
+
 import { initDatabase, getDatabase, saveDatabase } from './database'
 import {
   syncNow,

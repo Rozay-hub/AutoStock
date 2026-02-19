@@ -146,6 +146,7 @@ export interface SaleItem {
   sale_id: string
   product_id: string | null
   set_id: string | null
+  variant_id: string | null
   quantity: number
   unit_price: number
   subtotal: number
@@ -187,6 +188,8 @@ export interface CartItem {
   type: 'product' | 'set'
   product_id?: string
   set_id?: string
+  variant_id?: string | null
+  variant_label?: string | null
   name: string
   quantity: number
   unit_price: number

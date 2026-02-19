@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/ui'
 import { formatNaira, formatQuantity } from '@/lib/currency'
-import { getDashboardMetrics } from '@/lib/analytics'
+import { getDashboardMetrics, getEmployeeSalesBreakdown } from '@/lib/analytics'
 import { query } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
 import type { Product } from '@/types'
 
 export function DashboardPage() {
-  const { business } = useAuthStore()
+  const { business, user } = useAuthStore()
   const [showProfit, setShowProfit] = useState(() => {
     try {
       const stored = localStorage.getItem('autostock_show_profit')
@@ -45,6 +45,7 @@ export function DashboardPage() {
   const [negativeStockCount, setNegativeStockCount] = useState(0)
   const [unsyncedCount, setUnsyncedCount] = useState(0)
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
+  const [employeeBreakdown, setEmployeeBreakdown] = useState<{ name: string; salesCount: number; revenue: number }[]>([])
 
   const loadDashboardData = useCallback(async () => {
     if (!business) return
@@ -84,9 +85,17 @@ export function DashboardPage() {
         lowStockCount: lowStockCountRows[0]?.count || 0,
       })
 
+      // Load employee sales breakdown (owner only)
+      if (user?.role === 'owner') {
+        const breakdown = await getEmployeeSalesBreakdown(business.id, 'week')
+        setEmployeeBreakdown(breakdown)
+      }
+
       // Load negative stock count
       const negativeRows = await query<{ count: number }>(
-        'SELECT COUNT(*) as count FROM products WHERE business_id = ? AND quantity < 0',
+        `SELECT COUNT(*) as count
+         FROM product_variants
+         WHERE business_id = ? AND is_active = 1 AND quantity < 0`,
         [business.id]
       )
       setNegativeStockCount(negativeRows[0]?.count || 0)
@@ -156,7 +165,7 @@ export function DashboardPage() {
             <Link to="/reconciliation" className="flex items-center gap-2 px-4 py-2 bg-danger-50 border border-danger-200 rounded-lg hover:bg-danger-100 transition-colors">
               <span className="w-2 h-2 rounded-full bg-danger-500" />
               <span className="text-sm font-medium text-danger-700">
-                Negative stock items: {negativeStockCount}
+                Negative stock variants: {negativeStockCount}
               </span>
             </Link>
           )}
@@ -320,33 +329,59 @@ export function DashboardPage() {
         </Card>
       </div>
 
-      <Card>
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900">Top Revenue Products (Month)</h2>
-            <p className="text-sm text-gray-500">Highest revenue contributors</p>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card>
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-lg font-semibold text-gray-900">Top Revenue Products (Month)</h2>
+              <p className="text-sm text-gray-500">Highest revenue contributors</p>
+            </div>
+            <Link to="/reports?range=month" className="text-sm text-primary-600 font-medium">
+              View report
+            </Link>
           </div>
-          <Link to="/reports?range=month" className="text-sm text-primary-600 font-medium">
-            View report
-          </Link>
-        </div>
 
-        {month.topProducts.length === 0 ? (
-          <p className="text-gray-500 text-sm text-center py-6">No sales yet this month.</p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {month.topProducts.map((item) => (
-              <div key={item.name} className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium text-gray-900">{item.name}</p>
-                  <p className="text-xs text-gray-500">{item.qty} sold</p>
+          {month.topProducts.length === 0 ? (
+            <p className="text-gray-500 text-sm text-center py-6">No sales yet this month.</p>
+          ) : (
+            <div className="space-y-3">
+              {month.topProducts.map((item) => (
+                <div key={item.name} className="flex items-center justify-between">
+                  <div>
+                    <p className="font-medium text-gray-900">{item.name}</p>
+                    <p className="text-xs text-gray-500">{item.qty} sold</p>
+                  </div>
+                  <p className="font-medium text-gray-900">{showProfit ? formatNaira(item.revenue) : '••••'}</p>
                 </div>
-                <p className="font-medium text-gray-900">{showProfit ? formatNaira(item.revenue) : '••••'}</p>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        {user?.role === 'owner' && (
+          <Card>
+            <div className="mb-4">
+              <h2 className="text-lg font-semibold text-gray-900">Employee Sales (Week)</h2>
+              <p className="text-sm text-gray-500">Sales breakdown by team member</p>
+            </div>
+            {employeeBreakdown.length === 0 ? (
+              <p className="text-gray-500 text-sm text-center py-6">No sales this week.</p>
+            ) : (
+              <div className="space-y-3">
+                {employeeBreakdown.map((emp) => (
+                  <div key={emp.name} className="flex items-center justify-between">
+                    <div>
+                      <p className="font-medium text-gray-900">{emp.name}</p>
+                      <p className="text-xs text-gray-500">{emp.salesCount} sales</p>
+                    </div>
+                    <p className="font-medium text-gray-900">{showProfit ? formatNaira(emp.revenue) : '••••'}</p>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </Card>
         )}
-      </Card>
+      </div>
     </div>
   )
 }

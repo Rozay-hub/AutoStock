@@ -107,6 +107,14 @@ function runMigrations(): void {
   applyMigrationIfNeeded('007_backfill_missing_invoices', applyMigration007)
   applyMigrationIfNeeded('008_backfill_users_from_sales', applyMigration008)
   applyMigrationIfNeeded('009_repair_missing_invoices_again', applyMigration007)
+  applyMigrationIfNeeded('010_variant_system_v2', applyMigration010)
+  applyMigrationIfNeeded('011_backfill_missing_variant_labels_on_products', applyMigration011)
+  applyMigrationIfNeeded('012_backfill_missing_variant_labels_on_products_v2', applyMigration011)
+  applyMigrationIfNeeded('013_backfill_missing_business_rows_for_variants', applyMigration011)
+  applyMigrationIfNeeded('014_allow_oversell', applyMigration014)
+
+  // Self-heal legacy products that were created with only STD variants.
+  ensureAllProductsHaveBusinessVariants()
 }
 
 function applyInitialSchema(): void {
@@ -675,6 +683,307 @@ function applyMigration008(): void {
     FROM inventory_logs il
     JOIN products p ON p.id = il.product_id
     WHERE il.performed_by IS NOT NULL AND TRIM(il.performed_by) <> ''
+  `)
+}
+
+function applyMigration010(): void {
+  if (!db) return
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS business_variant_labels (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      label TEXT NOT NULL,
+      numeric_value REAL,
+      is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      UNIQUE (business_id, label)
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS product_variants (
+      variant_id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      label TEXT NOT NULL,
+      numeric_value REAL,
+      price_override REAL,
+      quantity INTEGER DEFAULT 0,
+      is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+      UNIQUE (product_id, label, business_id)
+    )
+  `)
+
+  if (!columnExists('sale_items', 'variant_id')) {
+    db.run('ALTER TABLE sale_items ADD COLUMN variant_id TEXT')
+  }
+  if (!columnExists('inventory_logs', 'variant_id')) {
+    db.run('ALTER TABLE inventory_logs ADD COLUMN variant_id TEXT')
+  }
+
+  // Backfill NULL is_active values for legacy rows
+  db.run('UPDATE business_variant_labels SET is_active = 1 WHERE is_active IS NULL')
+  db.run('UPDATE product_variants SET is_active = 1 WHERE is_active IS NULL')
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_variant_labels_business ON business_variant_labels(business_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants(product_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_product_variants_business ON product_variants(business_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_sale_items_variant ON sale_items(variant_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_inventory_logs_variant ON inventory_logs(variant_id)')
+
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, 'STD', NULL, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, '0.25', 0.25, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, '0.50', 0.50, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, '0.75', 0.75, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, '1.00', 1.00, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+
+  db.run(`
+    INSERT OR IGNORE INTO product_variants (
+      variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at
+    )
+    SELECT
+      hex(randomblob(16)),
+      p.business_id,
+      p.id,
+      'STD',
+      NULL,
+      NULL,
+      COALESCE(p.quantity, 0),
+      1,
+      CURRENT_TIMESTAMP,
+      CURRENT_TIMESTAMP
+    FROM products p
+  `)
+
+  db.run(`
+    UPDATE sale_items
+    SET variant_id = (
+      SELECT pv.variant_id
+      FROM product_variants pv
+      WHERE pv.product_id = sale_items.product_id
+        AND pv.business_id = (SELECT s.business_id FROM sales s WHERE s.id = sale_items.sale_id)
+        AND pv.label = 'STD'
+      LIMIT 1
+    )
+    WHERE product_id IS NOT NULL
+      AND (variant_id IS NULL OR TRIM(variant_id) = '')
+  `)
+
+  db.run(`
+    UPDATE inventory_logs
+    SET variant_id = (
+      SELECT pv.variant_id
+      FROM product_variants pv
+      WHERE pv.product_id = inventory_logs.product_id
+        AND pv.label = 'STD'
+      LIMIT 1
+    )
+    WHERE variant_id IS NULL OR TRIM(variant_id) = ''
+  `)
+
+  db.run(`
+    UPDATE products
+    SET quantity = COALESCE((
+      SELECT SUM(COALESCE(pv.quantity, 0))
+      FROM product_variants pv
+      WHERE pv.product_id = products.id
+        AND pv.is_active = 1
+    ), 0),
+    updated_at = CURRENT_TIMESTAMP
+  `)
+}
+
+function applyMigration011(): void {
+  if (!db) return
+
+  db.run(`
+    INSERT OR IGNORE INTO businesses (id, name, created_at, updated_at)
+    SELECT p.business_id, 'Recovered Business', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM products p
+    WHERE NOT EXISTS (
+      SELECT 1 FROM businesses b WHERE b.id = p.business_id
+    )
+  `)
+
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), b.id, 'STD', NULL, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM businesses b
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), b.id, '0.25', 0.25, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM businesses b
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), b.id, '0.50', 0.50, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM businesses b
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), b.id, '0.75', 0.75, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM businesses b
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), b.id, '1.00', 1.00, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM businesses b
+  `)
+
+  db.run(`
+    INSERT OR IGNORE INTO product_variants (
+      variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at
+    )
+    SELECT
+      hex(randomblob(16)),
+      p.business_id,
+      p.id,
+      v.label,
+      v.numeric_value,
+      NULL,
+      CASE WHEN v.label = 'STD' THEN COALESCE(p.quantity, 0) ELSE 0 END,
+      1,
+      CURRENT_TIMESTAMP,
+      CURRENT_TIMESTAMP
+    FROM products p
+    JOIN business_variant_labels v ON v.business_id = p.business_id
+    WHERE v.is_active = 1
+  `)
+}
+
+function applyMigration014(): void {
+  if (!db) return
+  if (!columnExists('businesses', 'allow_oversell')) {
+    db.run('ALTER TABLE businesses ADD COLUMN allow_oversell INTEGER DEFAULT 0')
+  }
+}
+
+function ensureAllProductsHaveBusinessVariants(): void {
+  if (!db) return
+
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, 'STD', NULL, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, '0.25', 0.25, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, '0.50', 0.50, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, '0.75', 0.75, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+  db.run(`
+    INSERT OR IGNORE INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+    SELECT hex(randomblob(16)), src.business_id, '1.00', 1.00, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM (
+      SELECT id AS business_id FROM businesses
+      UNION
+      SELECT business_id FROM products
+    ) src
+  `)
+
+  db.run(`
+    INSERT OR IGNORE INTO product_variants (
+      variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at
+    )
+    SELECT
+      hex(randomblob(16)),
+      p.business_id,
+      p.id,
+      v.label,
+      v.numeric_value,
+      NULL,
+      CASE
+        WHEN v.label = 'STD' THEN COALESCE((
+          SELECT pv.quantity
+          FROM product_variants pv
+          WHERE pv.product_id = p.id
+            AND pv.business_id = p.business_id
+            AND pv.label = 'STD'
+          LIMIT 1
+        ), COALESCE(p.quantity, 0))
+        ELSE 0
+      END,
+      1,
+      CURRENT_TIMESTAMP,
+      CURRENT_TIMESTAMP
+    FROM products p
+    JOIN business_variant_labels v ON v.business_id = p.business_id
+    WHERE v.is_active = 1
+      AND p.is_active = 1
   `)
 }
 

@@ -60,6 +60,8 @@ export async function emitSaleCreated(params: {
   items: Array<{
     productId?: string
     setId?: string
+    variantId?: string | null
+    variantLabel?: string | null
     name: string
     qty: number
     unitPrice: number
@@ -86,6 +88,8 @@ export async function emitSaleCreated(params: {
     items: params.items.map((i) => ({
       product_id: i.productId,
       set_id: i.setId,
+      variant_id: i.variantId ?? null,
+      variant_label: i.variantLabel ?? null,
       name: i.name,
       qty: i.qty,
       unit_price: i.unitPrice,
@@ -105,6 +109,8 @@ export async function emitInventoryMovement(params: {
   businessId: string
   movementId: string
   productId: string
+  variantId?: string | null
+  variantLabel?: string | null
   qtyDelta: number
   reason: 'stock_in' | 'stock_out_sale' | 'adjustment' | 'stock_count'
   note: string | null
@@ -115,6 +121,8 @@ export async function emitInventoryMovement(params: {
     business_id: params.businessId,
     movement_id: params.movementId,
     product_id: params.productId,
+    variant_id: params.variantId ?? null,
+    variant_label: params.variantLabel ?? null,
     qty_delta: params.qtyDelta,
     reason: params.reason,
     note: params.note,
@@ -329,6 +337,134 @@ export async function emitPaymentDetailsUpdated(params: {
     account_name: params.accountName,
     account_number: params.accountNumber,
     notes: params.notes,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  })
+}
+
+export async function emitSettingsUpdated(params: {
+  businessId: string
+  allowOversell?: boolean
+  updatedAt?: string
+}): Promise<void> {
+  await emitEvent('SETTINGS_UPDATED', {
+    business_id: params.businessId,
+    allow_oversell: params.allowOversell,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  })
+}
+
+export async function emitInventoryResetAll(params: {
+  businessId: string
+  performedByUserId: string
+  resetAt: string
+}): Promise<void> {
+  await emitEvent('INVENTORY_RESET_ALL', {
+    business_id: params.businessId,
+    performed_by_user_id: params.performedByUserId,
+    reset_at: params.resetAt,
+  })
+}
+
+export async function emitInventoryResetApplied(params: {
+  businessId: string
+  performedByUserId: string
+  resetAt: string
+  movements: Array<{
+    movementId: string
+    productId: string
+    variantId: string
+    variantLabel: string
+    qtyDelta: number
+  }>
+}): Promise<void> {
+  await emitEvent('INVENTORY_RESET_APPLIED', {
+    business_id: params.businessId,
+    performed_by_user_id: params.performedByUserId,
+    reset_at: params.resetAt,
+    movements: params.movements.map((m) => ({
+      movement_id: m.movementId,
+      product_id: m.productId,
+      variant_id: m.variantId,
+      variant_label: m.variantLabel,
+      qty_delta: m.qtyDelta,
+    })),
+  })
+}
+
+export async function emitVariantLabelCreated(params: {
+  id: string
+  businessId: string
+  label: string
+  numericValue?: number | null
+  isActive?: boolean
+  createdAt?: string
+}): Promise<void> {
+  await emitEvent('VARIANT_LABEL_CREATED', {
+    id: params.id,
+    business_id: params.businessId,
+    label: params.label,
+    numeric_value: params.numericValue ?? null,
+    is_active: params.isActive ?? true,
+    created_at: params.createdAt || new Date().toISOString(),
+  })
+}
+
+export async function emitVariantLabelDeactivated(params: {
+  businessId: string
+  label: string
+  updatedAt?: string
+}): Promise<void> {
+  await emitEvent('VARIANT_LABEL_DEACTIVATED', {
+    business_id: params.businessId,
+    label: params.label,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  })
+}
+
+export async function emitProductVariantCreated(params: {
+  variantId: string
+  businessId: string
+  productId: string
+  label: string
+  numericValue?: number | null
+  priceOverride?: number | null
+  quantity: number
+  isActive?: boolean
+  createdAt?: string
+}): Promise<void> {
+  await emitEvent('PRODUCT_VARIANT_CREATED', {
+    variant_id: params.variantId,
+    business_id: params.businessId,
+    product_id: params.productId,
+    label: params.label,
+    numeric_value: params.numericValue ?? null,
+    price_override: params.priceOverride ?? null,
+    quantity: params.quantity,
+    is_active: params.isActive ?? true,
+    created_at: params.createdAt || new Date().toISOString(),
+  })
+}
+
+export async function emitProductVariantUpdated(params: {
+  variantId: string
+  businessId: string
+  productId: string
+  label: string
+  numericValue?: number | null
+  priceOverride?: number | null
+  quantity?: number | null
+  isActive?: boolean
+  updatedAt?: string
+}): Promise<void> {
+  await emitEvent('PRODUCT_VARIANT_UPDATED', {
+    variant_id: params.variantId,
+    business_id: params.businessId,
+    product_id: params.productId,
+    label: params.label,
+    numeric_value: params.numericValue ?? null,
+    price_override: params.priceOverride ?? null,
+    quantity: params.quantity ?? null,
+    is_active: params.isActive ?? true,
     updated_at: params.updatedAt || new Date().toISOString(),
   })
 }

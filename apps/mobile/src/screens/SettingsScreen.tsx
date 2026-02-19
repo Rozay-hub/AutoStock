@@ -6,13 +6,15 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { getSyncStatus, syncNow } from '../lib/sync-engine';
 import { getApiUrl } from '../lib/api';
-import { getOne } from '../lib/db';
+import { getOne, query, run, generateUUID } from '../lib/db';
+import { emitInventoryResetApplied } from '../lib/sync-events';
 
 export function SettingsScreen({ navigation }: any) {
   const { user, businessId, businessName, isOffline, logout } = useAuth();
   const isOwner = user?.role === 'owner';
   const syncStatus = getSyncStatus();
   const [syncing, setSyncing] = useState(false);
+  const [resettingInventory, setResettingInventory] = useState(false);
   const [localBusinessName, setLocalBusinessName] = useState(businessName || '-');
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
@@ -47,6 +49,69 @@ export function SettingsScreen({ navigation }: any) {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Logout', style: 'destructive', onPress: logout },
     ]);
+  };
+
+  const handleResetInventory = () => {
+    Alert.alert(
+      'Reset Inventory',
+      'Are you sure you want to reset all inventory quantities to zero? Product definitions and prices will be preserved.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset',
+          style: 'destructive',
+          onPress: async () => {
+            if (!businessId || !user) return;
+            setResettingInventory(true);
+            try {
+              const now = new Date().toISOString();
+              const variants = query<{
+                variant_id: string; product_id: string; label: string; quantity: number;
+              }>(
+                'SELECT variant_id, product_id, label, quantity FROM product_variants WHERE business_id = ? AND quantity != 0',
+                [businessId]
+              );
+
+              const movements: Array<{
+                movementId: string; productId: string; variantId: string; variantLabel: string; qtyDelta: number;
+              }> = [];
+
+              for (const v of variants) {
+                const movementId = generateUUID();
+                movements.push({
+                  movementId,
+                  productId: v.product_id,
+                  variantId: v.variant_id,
+                  variantLabel: v.label,
+                  qtyDelta: -v.quantity,
+                });
+                run(
+                  `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+                   VALUES (?, ?, 'reset', ?, ?, 0, ?, '', 'Inventory reset', ?, ?)`,
+                  [movementId, v.product_id, Math.abs(v.quantity), v.quantity, user.id, v.variant_id, now]
+                );
+              }
+
+              run('UPDATE product_variants SET quantity = 0, updated_at = ? WHERE business_id = ?', [now, businessId]);
+              run('UPDATE products SET quantity = 0, updated_at = ? WHERE business_id = ?', [now, businessId]);
+
+              emitInventoryResetApplied({
+                businessId,
+                performedByUserId: user.id,
+                resetAt: now,
+                movements,
+              });
+
+              Alert.alert('Success', 'Inventory has been reset to zero.');
+            } catch (e: any) {
+              Alert.alert('Error', e?.message || 'Failed to reset inventory.');
+            } finally {
+              setResettingInventory(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -122,7 +187,19 @@ export function SettingsScreen({ navigation }: any) {
             <NavRow label="Reports" onPress={() => navigation.navigate('Reports')} />
             <NavRow label="Reconciliation" onPress={() => navigation.navigate('Reconciliation')} />
             <NavRow label="Business Settings" onPress={() => navigation.navigate('BusinessSettings')} />
-            <NavRow label="Employees" onPress={() => navigation.navigate('Employees')} isLast />
+            <NavRow label="Variant Labels" onPress={() => navigation.navigate('VariantLabels')} />
+            <NavRow label="Employees" onPress={() => navigation.navigate('Employees')} />
+            <TouchableOpacity
+              style={[styles.row]}
+              onPress={handleResetInventory}
+              disabled={resettingInventory}
+              activeOpacity={0.6}
+            >
+              <Text style={[styles.rowLabel, { color: '#ef4444', fontWeight: '500' }]}>
+                {resettingInventory ? 'Resetting...' : 'Reset Inventory'}
+              </Text>
+              <Text style={{ fontSize: 14, color: '#9ca3af' }}>{'>'}</Text>
+            </TouchableOpacity>
           </View>
         </View>
       )}

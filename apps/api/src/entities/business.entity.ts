@@ -23,6 +23,9 @@ export class BusinessEntity {
   @Column('varchar', { length: 255, nullable: true })
   email!: string | null;
 
+  @Column('boolean', { default: false })
+  allow_oversell!: boolean;
+
   @CreateDateColumn({ type: 'timestamptz' })
   created_at!: Date;
 

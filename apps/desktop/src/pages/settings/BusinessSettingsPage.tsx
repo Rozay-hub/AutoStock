@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
 import { Button, Card, Input } from '@/components/ui'
-import { run } from '@/lib/db'
+import { run, query } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
-import { emitBusinessUpdated } from '@/lib/sync-events'
+import { emitBusinessUpdated, emitSettingsUpdated } from '@/lib/sync-events'
 
 export function BusinessSettingsPage() {
   const { business, refreshUser } = useAuthStore()
@@ -26,6 +26,8 @@ export function BusinessSettingsPage() {
     email: '',
   })
   const [saving, setSaving] = useState(false)
+  const [allowOversell, setAllowOversell] = useState(false)
+  const [oversellLoading, setOversellLoading] = useState(false)
   const isDirty = JSON.stringify(formData) !== JSON.stringify(initialData)
 
   useEffect(() => {
@@ -43,6 +45,13 @@ export function BusinessSettingsPage() {
     setFormData(next)
     setInitialData(next)
     setHydratedBusinessId(business.id)
+
+    // Load allow_oversell
+    query<{ allow_oversell: number }>('SELECT allow_oversell FROM businesses WHERE id = ?', [business.id])
+      .then((rows) => {
+        setAllowOversell(rows[0]?.allow_oversell === 1)
+      })
+      .catch(() => {})
   }, [business, hydratedBusinessId])
 
   useEffect(() => {
@@ -147,6 +156,38 @@ export function BusinessSettingsPage() {
             <p className="text-sm text-gray-600">{saveMessage}</p>
           )}
         </form>
+      </Card>
+
+      <Card>
+        <div className="max-w-lg">
+          <h2 className="text-lg font-semibold text-gray-900">Inventory Policy</h2>
+          <p className="text-sm text-gray-500 mt-1">Control whether sales can go below zero stock.</p>
+          <label className="flex items-center gap-3 mt-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allowOversell}
+              disabled={oversellLoading}
+              onChange={async (e) => {
+                if (!business) return
+                const nextVal = e.target.checked
+                setOversellLoading(true)
+                try {
+                  await run('UPDATE businesses SET allow_oversell = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [nextVal ? 1 : 0, business.id])
+                  await emitSettingsUpdated({ businessId: business.id, allowOversell: nextVal })
+                  setAllowOversell(nextVal)
+                } catch (err) {
+                  console.error('Failed to update oversell setting:', err)
+                } finally {
+                  setOversellLoading(false)
+                }
+              }}
+              className="w-5 h-5 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            <span className="text-sm text-gray-700">
+              Allow oversell (permit sales when stock is zero or negative)
+            </span>
+          </label>
+        </div>
       </Card>
 
       <Card>

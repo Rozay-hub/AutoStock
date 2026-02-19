@@ -7,6 +7,8 @@ export function emitSaleCreated(params: {
   items: Array<{
     productId?: string;
     setId?: string;
+    variantId?: string | null;
+    variantLabel?: string | null;
     name: string;
     qty: number;
     unitPrice: number;
@@ -25,6 +27,8 @@ export function emitSaleCreated(params: {
     totals: { subtotal: params.subtotal, discount: params.discount, total: params.total },
     items: params.items.map((i) => ({
       product_id: i.productId, set_id: i.setId, name: i.name,
+      variant_id: i.variantId ?? null,
+      variant_label: i.variantLabel ?? null,
       qty: i.qty, unit_price: i.unitPrice, line_total: i.lineTotal,
       cost_total: i.costTotal, profit_total: i.profitTotal, type: i.type,
     })),
@@ -34,11 +38,15 @@ export function emitSaleCreated(params: {
 export function emitInventoryMovement(params: {
   businessId: string;
   movementId: string; productId: string; qtyDelta: number;
+  variantId?: string | null;
+  variantLabel?: string | null;
   reason: string; note: string | null; performedByUserId: string; createdAt: string;
 }): void {
   emitSyncEvent('INVENTORY_MOVEMENT_CREATED', {
     business_id: params.businessId,
     movement_id: params.movementId, product_id: params.productId,
+    variant_id: params.variantId ?? null,
+    variant_label: params.variantLabel ?? null,
     qty_delta: params.qtyDelta, reason: params.reason, note: params.note,
     performed_by_user_id: params.performedByUserId, created_at: params.createdAt,
   });
@@ -75,11 +83,33 @@ export function emitEngineTypeCreated(params: {
   });
 }
 
+export function emitEngineTypeUpdated(params: {
+  engineTypeId: string; businessId: string; name: string;
+}): void {
+  emitSyncEvent('ENGINE_TYPE_UPDATED', {
+    engine_type_id: params.engineTypeId, business_id: params.businessId,
+    name: params.name, updated_at: new Date().toISOString(),
+  });
+}
+
 export function emitEngineTypeDeactivated(params: {
   engineTypeId: string; businessId: string;
 }): void {
   emitSyncEvent('ENGINE_TYPE_DEACTIVATED', {
     engine_type_id: params.engineTypeId, business_id: params.businessId,
+    updated_at: new Date().toISOString(),
+  });
+}
+
+export function emitSetUpdated(params: {
+  setId: string; businessId: string; engineTypeId: string | null;
+  name: string; price: number; isActive: boolean;
+  items: Array<{ productId: string; qtyRequired: number }>;
+}): void {
+  emitSyncEvent('SET_UPDATED', {
+    set_id: params.setId, business_id: params.businessId, engine_type_id: params.engineTypeId,
+    name: params.name, price: params.price, is_active: params.isActive,
+    items: params.items.map((i) => ({ product_id: i.productId, qty_required: i.qtyRequired })),
     updated_at: new Date().toISOString(),
   });
 }
@@ -156,6 +186,134 @@ export function emitPaymentDetailsUpdated(params: {
     account_name: params.accountName,
     account_number: params.accountNumber,
     notes: params.notes,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  });
+}
+
+export function emitSettingsUpdated(params: {
+  businessId: string;
+  allowOversell?: boolean;
+  updatedAt?: string;
+}): void {
+  emitSyncEvent('SETTINGS_UPDATED', {
+    business_id: params.businessId,
+    allow_oversell: params.allowOversell,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  });
+}
+
+export function emitInventoryResetAll(params: {
+  businessId: string;
+  performedByUserId: string;
+  resetAt: string;
+}): void {
+  emitSyncEvent('INVENTORY_RESET_ALL', {
+    business_id: params.businessId,
+    performed_by_user_id: params.performedByUserId,
+    reset_at: params.resetAt,
+  });
+}
+
+export function emitInventoryResetApplied(params: {
+  businessId: string;
+  performedByUserId: string;
+  resetAt: string;
+  movements: Array<{
+    movementId: string;
+    productId: string;
+    variantId: string;
+    variantLabel: string;
+    qtyDelta: number;
+  }>;
+}): void {
+  emitSyncEvent('INVENTORY_RESET_APPLIED', {
+    business_id: params.businessId,
+    performed_by_user_id: params.performedByUserId,
+    reset_at: params.resetAt,
+    movements: params.movements.map((m) => ({
+      movement_id: m.movementId,
+      product_id: m.productId,
+      variant_id: m.variantId,
+      variant_label: m.variantLabel,
+      qty_delta: m.qtyDelta,
+    })),
+  });
+}
+
+export function emitVariantLabelCreated(params: {
+  id: string;
+  businessId: string;
+  label: string;
+  numericValue?: number | null;
+  isActive?: boolean;
+  createdAt?: string;
+}): void {
+  emitSyncEvent('VARIANT_LABEL_CREATED', {
+    id: params.id,
+    business_id: params.businessId,
+    label: params.label,
+    numeric_value: params.numericValue ?? null,
+    is_active: params.isActive ?? true,
+    created_at: params.createdAt || new Date().toISOString(),
+  });
+}
+
+export function emitVariantLabelDeactivated(params: {
+  businessId: string;
+  label: string;
+  updatedAt?: string;
+}): void {
+  emitSyncEvent('VARIANT_LABEL_DEACTIVATED', {
+    business_id: params.businessId,
+    label: params.label,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  });
+}
+
+export function emitProductVariantCreated(params: {
+  variantId: string;
+  businessId: string;
+  productId: string;
+  label: string;
+  numericValue?: number | null;
+  priceOverride?: number | null;
+  quantity: number;
+  isActive?: boolean;
+  createdAt?: string;
+}): void {
+  emitSyncEvent('PRODUCT_VARIANT_CREATED', {
+    variant_id: params.variantId,
+    business_id: params.businessId,
+    product_id: params.productId,
+    label: params.label,
+    numeric_value: params.numericValue ?? null,
+    price_override: params.priceOverride ?? null,
+    quantity: params.quantity,
+    is_active: params.isActive ?? true,
+    created_at: params.createdAt || new Date().toISOString(),
+  });
+}
+
+export function emitProductVariantUpdated(params: {
+  variantId: string;
+  businessId: string;
+  productId: string;
+  label: string;
+  numericValue?: number | null;
+  priceOverride?: number | null;
+  quantity?: number | null;
+  isActive?: boolean;
+  updatedAt?: string;
+}): void {
+  emitSyncEvent('PRODUCT_VARIANT_UPDATED', {
+    variant_id: params.variantId,
+    business_id: params.businessId,
+    product_id: params.productId,
+    label: params.label,
+    numeric_value: params.numericValue ?? null,
+    price_override: params.priceOverride ?? null,
+    quantity: params.quantity ?? null,
+    is_active: params.isActive ?? true,
     updated_at: params.updatedAt || new Date().toISOString(),
   });
 }

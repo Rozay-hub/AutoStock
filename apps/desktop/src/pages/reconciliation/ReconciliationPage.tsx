@@ -7,8 +7,10 @@ import { v4 as uuid } from 'uuid'
 import { emitInventoryMovement } from '@/lib/sync-events'
 
 interface NegativeStockProduct {
-  id: string
-  name: string
+  product_id: string
+  variant_id: string
+  product_name: string
+  variant_label: string
   quantity: number
   engine_name: string | null
 }
@@ -45,11 +47,21 @@ export function ReconciliationPage() {
     if (!business) return
     try {
       const data = await query<NegativeStockProduct>(
-        `SELECT p.id, p.name, p.quantity, e.name as engine_name
-         FROM products p
+        `SELECT
+            p.id as product_id,
+            pv.variant_id,
+            p.name as product_name,
+            pv.label as variant_label,
+            pv.quantity,
+            e.name as engine_name
+         FROM product_variants pv
+         JOIN products p ON p.id = pv.product_id
          LEFT JOIN engine_types e ON e.id = p.engine_type_id
-         WHERE p.business_id = ? AND p.quantity < 0
-         ORDER BY p.quantity ASC`,
+         WHERE pv.business_id = ?
+           AND p.is_active = 1
+           AND pv.is_active = 1
+           AND pv.quantity < 0
+         ORDER BY pv.quantity ASC, p.name ASC`,
         [business.id]
       )
       setProducts(data)
@@ -60,13 +72,13 @@ export function ReconciliationPage() {
     }
   }
 
-  const loadMovements = async (productId: string) => {
+  const loadMovements = async (productId: string, variantId: string) => {
     try {
       const data = await query<RecentMovement>(
         `SELECT * FROM inventory_logs
-         WHERE product_id = ?
+         WHERE product_id = ? AND COALESCE(variant_id, '') = COALESCE(?, '')
          ORDER BY created_at DESC LIMIT 20`,
-        [productId]
+        [productId, variantId]
       )
       setMovements(data)
     } catch (error) {
@@ -76,7 +88,7 @@ export function ReconciliationPage() {
 
   const selectProduct = async (product: NegativeStockProduct) => {
     setSelectedProduct(product)
-    await loadMovements(product.id)
+    await loadMovements(product.product_id, product.variant_id)
   }
 
   const handleStockCount = async (e: React.FormEvent) => {
@@ -91,25 +103,35 @@ export function ReconciliationPage() {
       const delta = actual - selectedProduct.quantity
       const movementId = uuid()
       const now = new Date().toISOString()
+      const action = delta >= 0 ? 'added' : 'removed'
 
       await run(
-        'UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-        [actual, selectedProduct.id]
+        'UPDATE product_variants SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+        [actual, selectedProduct.variant_id]
+      )
+      await run(
+        `UPDATE products
+         SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [selectedProduct.product_id, selectedProduct.product_id]
       )
 
       await run(
-        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note)
-         VALUES (?, ?, 'added', ?, ?, ?, ?, ?, ?)`,
-        [movementId, selectedProduct.id, Math.abs(delta), selectedProduct.quantity, actual, user.id, user.full_name, `Stock count: set actual to ${actual}`]
+        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [movementId, selectedProduct.product_id, action, Math.abs(delta), selectedProduct.quantity, actual, user.id, user.full_name, `Stock count (${selectedProduct.variant_label}): set actual to ${actual}`, selectedProduct.variant_id]
       )
 
       await emitInventoryMovement({
         businessId: business.id,
         movementId,
-        productId: selectedProduct.id,
+        productId: selectedProduct.product_id,
+        variantId: selectedProduct.variant_id,
+        variantLabel: selectedProduct.variant_label,
         qtyDelta: delta,
         reason: 'stock_count',
-        note: `Stock count: set actual to ${actual}`,
+        note: `Stock count (${selectedProduct.variant_label}): set actual to ${actual}`,
         performedByUserId: user.id,
         createdAt: now,
       })
@@ -139,24 +161,33 @@ export function ReconciliationPage() {
       const now = new Date().toISOString()
 
       await run(
-        'UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-        [newQty, selectedProduct.id]
+        'UPDATE product_variants SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+        [newQty, selectedProduct.variant_id]
+      )
+      await run(
+        `UPDATE products
+         SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [selectedProduct.product_id, selectedProduct.product_id]
       )
 
       const action = delta > 0 ? 'added' : 'removed'
       await run(
-        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [movementId, selectedProduct.id, action, Math.abs(delta), selectedProduct.quantity, newQty, user.id, user.full_name, adjustNote || 'Manual adjustment']
+        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [movementId, selectedProduct.product_id, action, Math.abs(delta), selectedProduct.quantity, newQty, user.id, user.full_name, adjustNote || `Manual adjustment (${selectedProduct.variant_label})`, selectedProduct.variant_id]
       )
 
       await emitInventoryMovement({
         businessId: business.id,
         movementId,
-        productId: selectedProduct.id,
+        productId: selectedProduct.product_id,
+        variantId: selectedProduct.variant_id,
+        variantLabel: selectedProduct.variant_label,
         qtyDelta: delta,
         reason: 'adjustment',
-        note: adjustNote || 'Manual adjustment',
+        note: adjustNote || `Manual adjustment (${selectedProduct.variant_label})`,
         performedByUserId: user.id,
         createdAt: now,
       })
@@ -207,17 +238,17 @@ export function ReconciliationPage() {
             <div className="space-y-2">
               {products.map((product) => (
                 <button
-                  key={product.id}
+                  key={`${product.product_id}:${product.variant_id}`}
                   onClick={() => selectProduct(product)}
                   className={`w-full text-left p-4 rounded-lg border transition-colors ${
-                    selectedProduct?.id === product.id
+                    selectedProduct?.variant_id === product.variant_id
                       ? 'border-primary-300 bg-primary-50'
                       : 'border-gray-200 hover:bg-gray-50'
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="font-medium text-gray-900">{product.name}</p>
+                      <p className="font-medium text-gray-900">{product.product_name} ({product.variant_label})</p>
                       {product.engine_name && (
                         <p className="text-xs text-gray-500">{product.engine_name}</p>
                       )}
@@ -235,7 +266,7 @@ export function ReconciliationPage() {
           {selectedProduct && (
             <Card>
               <h2 className="text-lg font-semibold text-gray-900 mb-2">
-                {selectedProduct.name}
+                {selectedProduct.product_name} ({selectedProduct.variant_label})
               </h2>
               <p className="text-sm text-gray-500 mb-4">
                 Current stock: <span className="text-danger-600 font-bold">{formatQuantity(selectedProduct.quantity)}</span>

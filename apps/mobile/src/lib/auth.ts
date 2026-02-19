@@ -1,4 +1,4 @@
-import { query, getOne, run, generateUUID } from './db';
+import { query, getOne, run, generateUUID, ensureDefaultVariantLabelsForBusiness } from './db';
 import { getApiUrl } from './api';
 import { setTokens, clearTokens, getDeviceId, startAutoSync, stopAutoSync } from './sync-engine';
 
@@ -50,6 +50,7 @@ export async function loginOnline(emailOrPhone: string, password: string): Promi
     run('INSERT INTO businesses (id, name) VALUES (?, ?)',
       [data.user_profile.business_id, data.business_name || 'My Business']);
   }
+  ensureDefaultVariantLabelsForBusiness(data.user_profile.business_id);
 
   // Ensure user exists locally
   const existingUser = getOne('SELECT 1 FROM users WHERE id = ?', [data.user_profile.id]);
@@ -97,6 +98,7 @@ export async function registerOwnerOnline(params: {
   // Create business + user locally
   run('INSERT OR REPLACE INTO businesses (id, name) VALUES (?, ?)',
     [data.user_profile.business_id, params.businessName]);
+  ensureDefaultVariantLabelsForBusiness(data.user_profile.business_id);
   run('INSERT OR REPLACE INTO users (id, business_id, full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?, ?, ?)',
     [data.user_profile.id, data.user_profile.business_id, data.user_profile.full_name,
      data.user_profile.email, data.user_profile.phone, simpleHash, 'owner']);
@@ -149,6 +151,7 @@ export async function registerEmployeeOnline(params: {
 
   run('INSERT OR REPLACE INTO businesses (id, name) VALUES (?, ?)',
     [data.user_profile.business_id, data.business_name || 'My Business']);
+  ensureDefaultVariantLabelsForBusiness(data.user_profile.business_id);
   run('INSERT OR REPLACE INTO users (id, business_id, full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?, ?, ?)',
     [data.user_profile.id, data.user_profile.business_id, data.user_profile.full_name,
      data.user_profile.email, data.user_profile.phone, simpleHash, 'employee']);

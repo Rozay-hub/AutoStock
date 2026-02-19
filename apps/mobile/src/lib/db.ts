@@ -1,6 +1,13 @@
 import * as SQLite from 'expo-sqlite';
 
 const db = SQLite.openDatabaseSync('autostock-mobile.db');
+const DEFAULT_VARIANT_LABELS: Array<{ label: string; numeric: number | null }> = [
+  { label: 'STD', numeric: null },
+  { label: '0.25', numeric: 0.25 },
+  { label: '0.50', numeric: 0.5 },
+  { label: '0.75', numeric: 0.75 },
+  { label: '1.00', numeric: 1.0 },
+];
 
 const SCHEMA_STATEMENTS = [
   'PRAGMA journal_mode = WAL',
@@ -29,6 +36,18 @@ const SCHEMA_STATEMENTS = [
     created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (business_id) REFERENCES businesses(id), FOREIGN KEY (engine_type_id) REFERENCES engine_types(id)
   )`,
+  `CREATE TABLE IF NOT EXISTS business_variant_labels (
+    id TEXT PRIMARY KEY, business_id TEXT NOT NULL, label TEXT NOT NULL, numeric_value REAL,
+    is_active INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (business_id) REFERENCES businesses(id), UNIQUE (business_id, label)
+  )`,
+  `CREATE TABLE IF NOT EXISTS product_variants (
+    variant_id TEXT PRIMARY KEY, business_id TEXT NOT NULL, product_id TEXT NOT NULL, label TEXT NOT NULL,
+    numeric_value REAL, price_override REAL, quantity INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (business_id) REFERENCES businesses(id), FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    UNIQUE (product_id, label, business_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS sets (
     id TEXT PRIMARY KEY, business_id TEXT NOT NULL, engine_type_id TEXT, name TEXT NOT NULL,
     price REAL DEFAULT 0, is_active INTEGER DEFAULT 1,
@@ -44,7 +63,7 @@ const SCHEMA_STATEMENTS = [
     id TEXT PRIMARY KEY, product_id TEXT NOT NULL,
     action TEXT CHECK (action IN ('added','removed','sold','reset')) NOT NULL,
     quantity INTEGER NOT NULL, previous_quantity INTEGER NOT NULL, new_quantity INTEGER NOT NULL,
-    performed_by TEXT NOT NULL, performed_by_name TEXT NOT NULL, note TEXT,
+    performed_by TEXT NOT NULL, performed_by_name TEXT NOT NULL, note TEXT, variant_id TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (product_id) REFERENCES products(id)
   )`,
@@ -62,6 +81,7 @@ const SCHEMA_STATEMENTS = [
   )`,
   `CREATE TABLE IF NOT EXISTS sale_items (
     id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, product_id TEXT, set_id TEXT,
+    variant_id TEXT,
     quantity INTEGER NOT NULL, unit_price REAL NOT NULL, subtotal REAL NOT NULL,
     cost_total REAL DEFAULT 0, profit_total REAL DEFAULT 0, item_name TEXT NOT NULL,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -109,6 +129,9 @@ const SCHEMA_STATEMENTS = [
   // Indexes
   'CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id)',
   'CREATE INDEX IF NOT EXISTS idx_products_engine ON products(engine_type_id)',
+  'CREATE INDEX IF NOT EXISTS idx_variant_labels_business ON business_variant_labels(business_id)',
+  'CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants(product_id)',
+  'CREATE INDEX IF NOT EXISTS idx_product_variants_business ON product_variants(business_id)',
   'CREATE INDEX IF NOT EXISTS idx_sales_business ON sales(business_id)',
   'CREATE INDEX IF NOT EXISTS idx_sales_created_at ON sales(created_at)',
   'CREATE INDEX IF NOT EXISTS idx_inventory_logs_product ON inventory_logs(product_id)',
@@ -123,6 +146,10 @@ export function ensureSchema(): void {
   // Backward-compatible migration for older installs where payment_details
   // was created without notes/timestamps.
   ensurePaymentDetailsColumns();
+  ensureVariantSchema();
+  if (!columnExists('businesses', 'allow_oversell')) {
+    db.runSync('ALTER TABLE businesses ADD COLUMN allow_oversell INTEGER DEFAULT 0');
+  }
 
   const rows = db.getAllSync<{ device_id: string }>('SELECT device_id FROM sync_state WHERE id = 1');
   if (rows.length === 0) {
@@ -224,6 +251,169 @@ function ensurePaymentDetailsColumns(): void {
   if (!names.has('updated_at')) {
     db.runSync('ALTER TABLE payment_details ADD COLUMN updated_at TEXT DEFAULT CURRENT_TIMESTAMP');
   }
+}
+
+function columnExists(table: string, column: string): boolean {
+  const columns = db.getAllSync<{ name: string }>(`PRAGMA table_info(${table})`);
+  return columns.some((c) => c.name === column);
+}
+
+function ensureVariantSchema(): void {
+  if (!columnExists('business_variant_labels', 'numeric_value')) {
+    db.runSync('ALTER TABLE business_variant_labels ADD COLUMN numeric_value REAL');
+  }
+  if (!columnExists('business_variant_labels', 'is_active')) {
+    db.runSync('ALTER TABLE business_variant_labels ADD COLUMN is_active INTEGER DEFAULT 1');
+  }
+  // Backfill NULL is_active values for legacy rows
+  db.runSync('UPDATE business_variant_labels SET is_active = 1 WHERE is_active IS NULL');
+  if (!columnExists('product_variants', 'numeric_value')) {
+    db.runSync('ALTER TABLE product_variants ADD COLUMN numeric_value REAL');
+  }
+  if (!columnExists('product_variants', 'price_override')) {
+    db.runSync('ALTER TABLE product_variants ADD COLUMN price_override REAL');
+  }
+  if (!columnExists('product_variants', 'quantity')) {
+    db.runSync('ALTER TABLE product_variants ADD COLUMN quantity INTEGER DEFAULT 0');
+  }
+  if (!columnExists('product_variants', 'is_active')) {
+    db.runSync('ALTER TABLE product_variants ADD COLUMN is_active INTEGER DEFAULT 1');
+  }
+  // Backfill NULL is_active values for legacy rows
+  db.runSync('UPDATE product_variants SET is_active = 1 WHERE is_active IS NULL');
+
+  if (!columnExists('sale_items', 'variant_id')) {
+    db.runSync('ALTER TABLE sale_items ADD COLUMN variant_id TEXT');
+  }
+  if (!columnExists('inventory_logs', 'variant_id')) {
+    db.runSync('ALTER TABLE inventory_logs ADD COLUMN variant_id TEXT');
+  }
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_sale_items_variant ON sale_items(variant_id)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_inventory_logs_variant ON inventory_logs(variant_id)');
+
+  const businesses = db.getAllSync<{ id: string }>('SELECT id FROM businesses');
+  for (const business of businesses) {
+    ensureDefaultVariantLabelsForBusiness(business.id);
+  }
+  const productBusinesses = db.getAllSync<{ business_id: string }>('SELECT DISTINCT business_id FROM products');
+  for (const row of productBusinesses) {
+    ensureDefaultVariantLabelsForBusiness(row.business_id);
+  }
+
+  db.runSync(
+    `INSERT OR IGNORE INTO product_variants (
+      variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at
+    )
+    SELECT lower(hex(randomblob(16))), p.business_id, p.id, 'STD', NULL, NULL, COALESCE(p.quantity, 0), 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM products p`
+  );
+
+  db.runSync(
+    `INSERT OR IGNORE INTO product_variants (
+      variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at
+    )
+    SELECT lower(hex(randomblob(16))), p.business_id, p.id, v.label, v.numeric_value, NULL,
+      CASE WHEN v.label = 'STD' THEN COALESCE(p.quantity, 0) ELSE 0 END,
+      1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM products p
+    JOIN business_variant_labels v ON v.business_id = p.business_id
+    WHERE v.is_active = 1`
+  );
+
+  db.runSync(
+    `UPDATE sale_items
+     SET variant_id = (
+       SELECT pv.variant_id
+       FROM product_variants pv
+       WHERE pv.product_id = sale_items.product_id
+         AND pv.business_id = (SELECT s.business_id FROM sales s WHERE s.id = sale_items.sale_id)
+         AND pv.label = 'STD'
+       LIMIT 1
+     )
+     WHERE product_id IS NOT NULL
+       AND (variant_id IS NULL OR TRIM(variant_id) = '')`
+  );
+
+  db.runSync(
+    `UPDATE inventory_logs
+     SET variant_id = (
+       SELECT pv.variant_id
+       FROM product_variants pv
+       WHERE pv.product_id = inventory_logs.product_id
+         AND pv.label = 'STD'
+       LIMIT 1
+     )
+     WHERE variant_id IS NULL OR TRIM(variant_id) = ''`
+  );
+
+  db.runSync(
+    `UPDATE products
+     SET quantity = COALESCE((
+       SELECT SUM(COALESCE(pv.quantity, 0))
+       FROM product_variants pv
+       WHERE pv.product_id = products.id
+         AND pv.is_active = 1
+     ), 0),
+     updated_at = CURRENT_TIMESTAMP`
+  );
+}
+
+export function ensureDefaultVariantLabelsForBusiness(businessId: string): void {
+  if (!businessId) return;
+  for (const entry of DEFAULT_VARIANT_LABELS) {
+    db.runSync(
+      `INSERT OR IGNORE INTO business_variant_labels
+        (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [generateUUID(), businessId, entry.label, entry.numeric]
+    );
+  }
+}
+
+export function ensureProductVariantsForProduct(
+  businessId: string,
+  productId: string,
+  productQuantitySeed: number = 0
+): Array<{ variant_id: string; label: string; quantity: number; price_override: number | null; numeric_value: number | null; created: boolean }> {
+  ensureDefaultVariantLabelsForBusiness(businessId);
+  const labels = db.getAllSync<{ label: string; numeric_value: number | null; is_active: number }>(
+    'SELECT label, numeric_value, is_active FROM business_variant_labels WHERE business_id = ? AND is_active = 1',
+    [businessId]
+  );
+  const existing = db.getAllSync<{ label: string; variant_id: string }>(
+    'SELECT label, variant_id FROM product_variants WHERE business_id = ? AND product_id = ?',
+    [businessId, productId]
+  );
+  const existingLabels = new Set(existing.map((row) => row.label));
+  const createdLabels = new Set<string>();
+  for (const row of labels) {
+    const beforeChanges = db.getAllSync<{ changes: number }>('SELECT changes() AS changes')[0]?.changes ?? 0;
+    db.runSync(
+      `INSERT OR IGNORE INTO product_variants
+        (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [
+        generateUUID(),
+        businessId,
+        productId,
+        row.label,
+        row.numeric_value ?? null,
+        row.label === 'STD' ? productQuantitySeed : 0,
+        row.is_active ? 1 : 0,
+      ]
+    );
+    const afterChanges = db.getAllSync<{ changes: number }>('SELECT changes() AS changes')[0]?.changes ?? beforeChanges;
+    if (!existingLabels.has(row.label) && afterChanges > 0) {
+      createdLabels.add(row.label);
+    }
+  }
+  return db.getAllSync<{ variant_id: string; label: string; quantity: number; price_override: number | null; numeric_value: number | null }>(
+    `SELECT variant_id, label, quantity, price_override, numeric_value
+     FROM product_variants
+     WHERE business_id = ? AND product_id = ?
+     ORDER BY CASE label WHEN 'STD' THEN 0 WHEN '0.25' THEN 1 WHEN '0.50' THEN 2 WHEN '0.75' THEN 3 WHEN '1.00' THEN 4 ELSE 10 END, label`,
+    [businessId, productId]
+  ).map((row) => ({ ...row, created: createdLabels.has(row.label) }));
 }
 
 export function generateUUID(): string {

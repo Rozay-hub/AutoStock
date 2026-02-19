@@ -65,3 +65,22 @@ export async function getDashboardMetrics(businessId: string, range: RangeKey) {
     topProducts,
   }
 }
+
+export async function getEmployeeSalesBreakdown(businessId: string, range: RangeKey) {
+  const { start, end } = getRangeBounds(range)
+
+  return query<{ name: string; salesCount: number; revenue: number }>(
+    `SELECT
+      COALESCE(s.created_by_name, 'Unknown') as name,
+      COUNT(DISTINCT s.id) as salesCount,
+      COALESCE(SUM(si.subtotal), 0) as revenue
+     FROM sales s
+     JOIN sale_items si ON si.sale_id = s.id
+     WHERE s.business_id = ?
+       AND datetime(s.created_at) >= datetime(?)
+       AND datetime(s.created_at) <= datetime(?)
+     GROUP BY s.created_by
+     ORDER BY revenue DESC`,
+    [businessId, start, end]
+  )
+}

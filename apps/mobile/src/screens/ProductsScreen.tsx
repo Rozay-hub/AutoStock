@@ -1,19 +1,41 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, Modal,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, Modal, ScrollView, Pressable,
   RefreshControl, useWindowDimensions,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID } from '../lib/db';
 import { formatNaira } from '../lib/currency';
-import { emitProductCreated, emitProductUpdated, emitInventoryMovement } from '../lib/sync-events';
+import { emitProductCreated, emitProductUpdated, emitInventoryMovement, emitProductVariantCreated, emitProductVariantUpdated } from '../lib/sync-events';
 import { syncNow } from '../lib/sync-engine';
 
 interface Product {
   id: string; name: string; type: string; price: number; cost_price: number;
   quantity: number; engine_type_id: string | null; engine_name: string | null;
 }
+interface VariantRow {
+  variant_id: string;
+  label: string;
+  quantity: number;
+  numeric_value: number | null;
+  price_override: number | null;
+}
+
+const DEFAULT_VARIANT_LABELS: Array<{ label: string; numeric: number | null }> = [
+  { label: 'STD', numeric: null },
+  { label: '0.25', numeric: 0.25 },
+  { label: '0.50', numeric: 0.5 },
+  { label: '0.75', numeric: 0.75 },
+  { label: '1.00', numeric: 1.0 },
+];
+
+const VARIANT_ORDER = ['STD', '0.25', '0.50', '0.75', '1.00'];
+const sortVariantLabels = (a: string, b: string) => {
+  const ai = VARIANT_ORDER.indexOf(a);
+  const bi = VARIANT_ORDER.indexOf(b);
+  return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi) || a.localeCompare(b);
+};
 
 export function ProductsScreen() {
   const { businessId, user } = useAuth();
@@ -24,8 +46,10 @@ export function ProductsScreen() {
   const [showStock, setShowStock] = useState<Product | null>(null);
   const [stockQty, setStockQty] = useState('');
   const [stockCost, setStockCost] = useState('');
+  const [stockVariantLabel, setStockVariantLabel] = useState('STD');
   const [editPrice, setEditPrice] = useState('');
   const [editCostPrice, setEditCostPrice] = useState('');
+  const [variantPrices, setVariantPrices] = useState<VariantRow[]>([]);
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('');
   const [newCost, setNewCost] = useState('');
@@ -57,11 +81,60 @@ export function ProductsScreen() {
 
     run(`INSERT INTO products (id, business_id, name, type, price, cost_price, quantity, is_active, created_at)
          VALUES (?, ?, ?, 'other', ?, ?, 0, 1, ?)`, [id, businessId, newName.trim(), price, cost, now]);
+    for (const entry of DEFAULT_VARIANT_LABELS) {
+      run(
+        `INSERT OR IGNORE INTO business_variant_labels
+          (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 1, ?, ?)`,
+        [generateUUID(), businessId, entry.label, entry.numeric, now, now]
+      );
+    }
+    const labels = query<{ label: string; numeric_value: number | null }>(
+      `SELECT label, numeric_value
+       FROM business_variant_labels
+       WHERE business_id = ? AND is_active = 1
+       ORDER BY CASE label
+         WHEN 'STD' THEN 0
+         WHEN '0.25' THEN 1
+         WHEN '0.50' THEN 2
+         WHEN '0.75' THEN 3
+         WHEN '1.00' THEN 4
+         ELSE 10
+       END, label`,
+      [businessId]
+    );
+    const activeLabels = labels.length
+      ? labels
+      : DEFAULT_VARIANT_LABELS.map((entry) => ({ label: entry.label, numeric_value: entry.numeric }));
+    const createdVariants: Array<{ variantId: string; label: string; numericValue: number | null; quantity: number }> = [];
+    for (const row of activeLabels) {
+      const variantId = generateUUID();
+      const qty = row.label === 'STD' ? 0 : 0;
+      run(
+        `INSERT INTO product_variants
+          (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?, ?)`,
+        [variantId, businessId, id, row.label, row.numeric_value ?? null, qty, now, now]
+      );
+      createdVariants.push({ variantId, label: row.label, numericValue: row.numeric_value ?? null, quantity: qty });
+    }
 
     emitProductCreated({
       productId: id, businessId, engineTypeId: null, name: newName.trim(),
       type: 'other', price, costPrice: cost, quantity: 0, isActive: true, createdAt: now,
     });
+    for (const variant of createdVariants) {
+      emitProductVariantCreated({
+        variantId: variant.variantId,
+        businessId,
+        productId: id,
+        label: variant.label,
+        numericValue: variant.numericValue,
+        quantity: variant.quantity,
+        isActive: true,
+        createdAt: now,
+      });
+    }
 
     setNewName(''); setNewPrice(''); setNewCost('');
     setShowAdd(false);
@@ -88,34 +161,86 @@ export function ProductsScreen() {
       });
     }
 
+    for (const variant of variantPrices) {
+      run('UPDATE product_variants SET price_override = ?, updated_at = ? WHERE variant_id = ?', [
+        variant.price_override ?? null,
+        now,
+        variant.variant_id,
+      ]);
+      emitProductVariantUpdated({
+        variantId: variant.variant_id,
+        businessId,
+        productId: showStock.id,
+        label: variant.label,
+        numericValue: variant.numeric_value,
+        priceOverride: variant.price_override ?? null,
+        isActive: true,
+        updatedAt: now,
+      });
+    }
+
     // Add stock if quantity entered
     if (qty > 0) {
       const prevQty = showStock.quantity;
-      const newQty = prevQty + qty;
       const logId = generateUUID();
       const batchId = generateUUID();
+      let variant = query<{ variant_id: string; quantity: number; numeric_value: number | null }>(
+        'SELECT variant_id, quantity, numeric_value FROM product_variants WHERE product_id = ? AND label = ? LIMIT 1',
+        [showStock.id, stockVariantLabel]
+      )[0];
+      if (!variant) {
+        const newVariantId = generateUUID();
+        const numericValue = stockVariantLabel === 'STD' ? null : Number(stockVariantLabel);
+        run(
+          `INSERT INTO product_variants
+             (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, NULL, 0, 1, ?, ?)`,
+          [newVariantId, businessId, showStock.id, stockVariantLabel, Number.isFinite(numericValue) ? numericValue : null, now, now]
+        );
+        emitProductVariantCreated({
+          variantId: newVariantId,
+          businessId,
+          productId: showStock.id,
+          label: stockVariantLabel,
+          numericValue: Number.isFinite(numericValue) ? numericValue : null,
+          quantity: 0,
+          isActive: true,
+          createdAt: now,
+        });
+        variant = { variant_id: newVariantId, quantity: 0, numeric_value: Number.isFinite(numericValue) ? numericValue : null };
+      }
 
-      run('UPDATE products SET quantity = ?, cost_price = ? WHERE id = ?', [newQty, cost, showStock.id]);
-      run(`INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, created_at)
-           VALUES (?, ?, 'added', ?, ?, ?, ?, ?, 'Stock added', ?)`,
-        [logId, showStock.id, qty, prevQty, newQty, user.id, user.full_name, now]);
+      run('UPDATE product_variants SET quantity = quantity + ?, updated_at = ? WHERE variant_id = ?', [qty, now, variant.variant_id]);
+      run(
+        `UPDATE products
+         SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+             cost_price = ?,
+             updated_at = ?
+         WHERE id = ?`,
+        [showStock.id, cost, now, showStock.id]
+      );
+      const newQty = query<{ quantity: number }>('SELECT quantity FROM products WHERE id = ?', [showStock.id])[0]?.quantity ?? prevQty;
+      run(`INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+           VALUES (?, ?, 'added', ?, ?, ?, ?, ?, 'Stock added', ?, ?)`,
+        [logId, showStock.id, qty, prevQty, newQty, user.id, user.full_name, variant.variant_id, now]);
       run(`INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`, [batchId, businessId, showStock.id, qty, qty, cost, now]);
 
       emitInventoryMovement({
         businessId,
-        movementId: logId, productId: showStock.id, qtyDelta: qty,
+        movementId: logId, productId: showStock.id, variantId: variant.variant_id, qtyDelta: qty,
+        variantLabel: stockVariantLabel,
         reason: 'stock_in', note: 'Stock added', performedByUserId: user.id, createdAt: now,
       });
     }
 
-    setStockQty(''); setStockCost(''); setEditPrice(''); setEditCostPrice('');
+    setStockQty(''); setStockCost(''); setStockVariantLabel('STD'); setEditPrice(''); setEditCostPrice('');
     setShowStock(null);
     loadProducts();
 
     const msgs: string[] = [];
     if (priceChanged) msgs.push('Prices updated');
-    if (qty > 0) msgs.push(`${qty} units added`);
+      if (qty > 0) msgs.push(`${qty} units added (${stockVariantLabel})`);
     if (msgs.length > 0) Alert.alert('Product Updated', msgs.join('. ') + '.');
   };
 
@@ -132,6 +257,10 @@ export function ProductsScreen() {
     if (qty <= 5) return '#f59e0b';
     return '#22c55e';
   };
+
+  const stockVariantOptions = Array.from(
+    new Set([...DEFAULT_VARIANT_LABELS.map((v) => v.label), ...variantPrices.map((v) => v.label)])
+  ).sort(sortVariantLabels);
 
   return (
     <View style={styles.container}>
@@ -175,8 +304,24 @@ export function ProductsScreen() {
             onPress={() => {
               if (!isOwner) return;
               setShowStock(item);
+              setStockVariantLabel('STD');
               setEditPrice(String(item.price));
               setEditCostPrice(String(item.cost_price));
+              const variants = query<VariantRow>(
+                `SELECT variant_id, label, quantity, numeric_value, price_override
+                 FROM product_variants
+                 WHERE product_id = ? AND is_active = 1
+                 ORDER BY CASE label
+                   WHEN 'STD' THEN 0
+                   WHEN '0.25' THEN 1
+                   WHEN '0.50' THEN 2
+                   WHEN '0.75' THEN 3
+                   WHEN '1.00' THEN 4
+                   ELSE 10
+                 END, label`,
+                [item.id]
+              );
+              setVariantPrices(variants);
             }}
             activeOpacity={0.7}
           >
@@ -226,9 +371,23 @@ export function ProductsScreen() {
       />
 
       {/* Add Product Modal */}
-      <Modal visible={showAdd} transparent animationType="fade">
+      <Modal
+        visible={showAdd}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setShowAdd(false)}
+      >
         <View style={styles.modalOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowAdd(false)} />
           <View style={[styles.modalContent, isTablet && styles.modalTablet]}>
+            <ScrollView
+              style={styles.modalScroll}
+              contentContainerStyle={styles.modalScrollContent}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              showsVerticalScrollIndicator={false}
+            >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>New Product</Text>
               <TouchableOpacity onPress={() => setShowAdd(false)}>
@@ -259,14 +418,29 @@ export function ProductsScreen() {
                 <Text style={styles.confirmBtnText}>Add Product</Text>
               </TouchableOpacity>
             </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
 
       {/* Add Stock Modal */}
-      <Modal visible={!!showStock} transparent animationType="fade">
+      <Modal
+        visible={!!showStock}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setShowStock(null)}
+      >
         <View style={styles.modalOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowStock(null)} />
           <View style={[styles.modalContent, isTablet && styles.modalTablet]}>
+            <ScrollView
+              style={styles.modalScroll}
+              contentContainerStyle={styles.modalScrollContent}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              showsVerticalScrollIndicator={false}
+            >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Edit Product</Text>
               <TouchableOpacity onPress={() => setShowStock(null)}>
@@ -291,6 +465,35 @@ export function ProductsScreen() {
                 <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={editCostPrice} onChangeText={setEditCostPrice} keyboardType="numeric" />
               </View>
             </View>
+            {variantPrices.length > 0 && (
+              <View style={styles.variantCard}>
+                <Text style={styles.variantTitle}>Per-Variant Price Override</Text>
+                <Text style={styles.variantHint}>Leave blank to use base selling price.</Text>
+                {variantPrices.map((variant) => (
+                  <View key={variant.variant_id} style={styles.variantRow}>
+                    <Text style={styles.variantLabel}>{variant.label}</Text>
+                    <TextInput
+                      style={styles.variantInput}
+                      placeholder={`Base ${formatNaira(showStock?.price || 0)}`}
+                      placeholderTextColor="#9ca3af"
+                      keyboardType="numeric"
+                      value={variant.price_override === null ? '' : String(variant.price_override)}
+                      onChangeText={(text) => {
+                        const clean = text.trim();
+                        setVariantPrices((prev) =>
+                          prev.map((row) =>
+                            row.variant_id === variant.variant_id
+                              ? { ...row, price_override: clean === '' ? null : (parseFloat(clean) || 0) }
+                              : row
+                          )
+                        );
+                      }}
+                    />
+                    <Text style={styles.variantStock}>stock {variant.quantity}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
 
             <View style={{ height: 1, backgroundColor: '#e5e7eb', marginVertical: 8 }} />
             <Text style={{ fontSize: 14, fontWeight: '700', color: '#0c1220', marginBottom: 10 }}>Add Stock (optional)</Text>
@@ -305,6 +508,27 @@ export function ProductsScreen() {
                 <TextInput style={styles.modalInput} placeholder={String(showStock?.cost_price ?? '0')} placeholderTextColor="#9ca3af" value={stockCost} onChangeText={setStockCost} keyboardType="numeric" />
               </View>
             </View>
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Variant Size</Text>
+              <View style={styles.variantPickerWrap}>
+                {stockVariantOptions.map((label) => {
+                  const qty = variantPrices.find((v) => v.label === label)?.quantity ?? 0;
+                  const active = stockVariantLabel === label;
+                  return (
+                    <TouchableOpacity
+                      key={label}
+                      style={[styles.variantPill, active && styles.variantPillActive]}
+                      onPress={() => setStockVariantLabel(label)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.variantPillText, active && styles.variantPillTextActive]}>
+                        {label} ({qty})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
 
             <View style={styles.modalActions}>
               <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowStock(null)}>
@@ -314,6 +538,7 @@ export function ProductsScreen() {
                 <Text style={styles.confirmBtnText}>Save Changes</Text>
               </TouchableOpacity>
             </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -368,8 +593,10 @@ const styles = StyleSheet.create({
   emptyIcon: { fontSize: 48, marginBottom: 12 },
   emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220' },
   emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4, textAlign: 'center' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
-  modalContent: { backgroundColor: '#fff', borderRadius: 20, padding: 24 },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 16 },
+  modalContent: { width: '100%', backgroundColor: '#fff', borderRadius: 20, padding: 20, maxHeight: '86%' },
+  modalScroll: { maxHeight: '100%' },
+  modalScrollContent: { paddingBottom: 12 },
   modalTablet: { alignSelf: 'center', width: 500 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
@@ -384,6 +611,26 @@ const styles = StyleSheet.create({
   stockInfo: {
     backgroundColor: '#f0f4fa', borderRadius: 14, padding: 16, marginBottom: 16,
   },
+  variantCard: {
+    borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb',
+  },
+  variantTitle: { fontSize: 13, fontWeight: '700', color: '#0c1220' },
+  variantHint: { fontSize: 11, color: '#6b7280', marginTop: 2, marginBottom: 8 },
+  variantRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 },
+  variantLabel: { width: 46, fontSize: 13, fontWeight: '700', color: '#374151' },
+  variantInput: {
+    flex: 1, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff',
+    borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, color: '#0c1220',
+  },
+  variantStock: { fontSize: 11, color: '#6b7280', width: 56, textAlign: 'right' },
+  variantPickerWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  variantPill: {
+    borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff',
+    borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6,
+  },
+  variantPillActive: { borderColor: '#0b6ef9', backgroundColor: '#eaf2ff' },
+  variantPillText: { fontSize: 12, color: '#374151', fontWeight: '600' },
+  variantPillTextActive: { color: '#0b6ef9' },
   stockInfoName: { fontSize: 16, fontWeight: '700', color: '#0c1220', marginBottom: 12 },
   stockInfoRow: { flexDirection: 'row', gap: 12 },
   stockInfoItem: { flex: 1, alignItems: 'center' },

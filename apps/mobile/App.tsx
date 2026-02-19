@@ -23,6 +23,7 @@ import { ReportsScreen } from './src/screens/ReportsScreen';
 import { ReconciliationScreen } from './src/screens/ReconciliationScreen';
 import { BusinessSettingsScreen } from './src/screens/BusinessSettingsScreen';
 import { EmployeesScreen } from './src/screens/EmployeesScreen';
+import { VariantLabelsScreen } from './src/screens/VariantLabelsScreen';
 import { getApiUrl } from './src/lib/api';
 
 const Stack = createNativeStackNavigator();
@@ -164,6 +165,7 @@ function RootNavigator() {
           <Stack.Screen name="Reconciliation" component={ReconciliationScreen} options={{ title: 'Reconciliation' }} />
           <Stack.Screen name="BusinessSettings" component={BusinessSettingsScreen} options={{ title: 'Business Settings' }} />
           <Stack.Screen name="Employees" component={EmployeesScreen} options={{ title: 'Employees' }} />
+          <Stack.Screen name="VariantLabels" component={VariantLabelsScreen} options={{ title: 'Variant Labels' }} />
         </>
       ) : (
         <>

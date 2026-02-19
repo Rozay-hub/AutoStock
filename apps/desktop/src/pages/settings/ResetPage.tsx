@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Button, Card, Input, Modal } from '@/components/ui'
-import { run } from '@/lib/db'
+import { query, run } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
+import { emitInventoryResetApplied } from '@/lib/sync-events'
+import { v4 as uuid } from 'uuid'
 
 export function ResetPage() {
   const { business, user } = useAuthStore()
@@ -14,16 +16,50 @@ export function ResetPage() {
     if (!business || !user) return
     setResetting(true)
     try {
-      // Set all product quantities to 0
-      await run('UPDATE products SET quantity = 0 WHERE business_id = ?', [business.id])
+      const now = new Date().toISOString()
 
-      // Log the reset
-      await run(
-        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note)
-         SELECT hex(randomblob(16)), id, 'reset', quantity, quantity, 0, ?, ?, 'Inventory reset'
-         FROM products WHERE business_id = ?`,
-        [user.id, user.full_name, business.id]
+      // Query all variants with non-zero stock
+      const variants = await query<{
+        variant_id: string; product_id: string; label: string; quantity: number
+      }>(
+        'SELECT variant_id, product_id, label, quantity FROM product_variants WHERE business_id = ? AND quantity != 0',
+        [business.id]
       )
+
+      // Create a reset movement per variant
+      const movements: Array<{
+        movementId: string; productId: string; variantId: string; variantLabel: string; qtyDelta: number
+      }> = []
+
+      for (const v of variants) {
+        const movementId = uuid()
+        const prevQty = v.quantity
+        movements.push({
+          movementId,
+          productId: v.product_id,
+          variantId: v.variant_id,
+          variantLabel: v.label,
+          qtyDelta: -prevQty,
+        })
+        // Insert inventory_log for audit trail
+        await run(
+          `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+           VALUES (?, ?, 'reset', ?, ?, 0, ?, '', 'Inventory reset', ?, ?)`,
+          [movementId, v.product_id, Math.abs(prevQty), prevQty, user.id, v.variant_id, now]
+        )
+      }
+
+      // Zero all variant and product quantities
+      await run('UPDATE product_variants SET quantity = 0, updated_at = ? WHERE business_id = ?', [now, business.id])
+      await run('UPDATE products SET quantity = 0, updated_at = ? WHERE business_id = ?', [now, business.id])
+
+      // Emit single INVENTORY_RESET_APPLIED with all movements
+      await emitInventoryResetApplied({
+        businessId: business.id,
+        performedByUserId: user.id,
+        resetAt: now,
+        movements,
+      })
 
       alert('Inventory has been reset to zero.')
       setShowResetInventory(false)

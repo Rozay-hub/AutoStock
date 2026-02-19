@@ -5,17 +5,61 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
-import { query, transact, generateUUID } from '../lib/db';
+import { query, transact, generateUUID, ensureProductVariantsForProduct } from '../lib/db';
 import { formatNaira } from '../lib/currency';
 import { emitSaleCreated, emitInventoryMovement } from '../lib/sync-events';
 
-interface Product { id: string; name: string; price: number; cost_price: number; quantity: number }
-interface CartItem {
-  id: string; type: 'product' | 'set'; productId?: string; setId?: string;
-  name: string; quantity: number; unitPrice: number; subtotal: number; availableStock: number;
-  setItems?: { product_id: string; qty_required: number }[];
+interface Product {
+  id: string;
+  name: string;
+  price: number;
+  cost_price: number;
+  quantity: number;
 }
-interface SetRow { id: string; name: string; price: number; available_stock: number; items: { product_id: string; qty_required: number }[] }
+
+interface ProductVariant {
+  variant_id: string;
+  product_id: string;
+  label: string;
+  price_override: number | null;
+  quantity: number;
+}
+
+interface SetComponent {
+  product_id: string;
+  qty_required: number;
+  product_name: string;
+}
+
+interface SetRow {
+  id: string;
+  name: string;
+  price: number;
+  items: SetComponent[];
+}
+
+interface SetVariantOption {
+  label: string;
+  available: number;
+  variantsByProduct: Record<string, ProductVariant>;
+}
+
+interface CartItem {
+  id: string;
+  type: 'product' | 'set';
+  productId?: string;
+  setId?: string;
+  name: string;
+  variantLabel: string;
+  variantId?: string | null;
+  quantity: number;
+  unitPrice: number;
+  subtotal: number;
+  setItems?: SetComponent[];
+  setVariantMap?: Record<string, ProductVariant>;
+}
+
+type PickerMode = 'product' | 'set';
 
 export function NewSaleScreen({ navigation }: any) {
   const { businessId, user } = useAuth();
@@ -24,86 +68,225 @@ export function NewSaleScreen({ navigation }: any) {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerName, setCustomerName] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
-  const [showPaymentPicker, setShowPaymentPicker] = useState(false);
   const [completing, setCompleting] = useState(false);
-  const [tab, setTab] = useState<'products' | 'sets'>('products');
   const [search, setSearch] = useState('');
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
 
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerMode, setPickerMode] = useState<PickerMode>('product');
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [selectedSet, setSelectedSet] = useState<SetRow | null>(null);
+  const [productVariantOptions, setProductVariantOptions] = useState<ProductVariant[]>([]);
+  const [setVariantOptions, setSetVariantOptions] = useState<SetVariantOption[]>([]);
+  const [selectedVariantLabel, setSelectedVariantLabel] = useState<string>('');
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+  const [pickerQty, setPickerQty] = useState(1);
+
   const loadData = useCallback(() => {
     if (!businessId) return;
     const prods = query<Product>(
-      'SELECT id, name, price, cost_price, quantity FROM products WHERE business_id = ? AND is_active = 1 AND quantity > 0 ORDER BY name',
+      `SELECT id, name, price, cost_price, quantity
+       FROM products
+       WHERE business_id = ? AND is_active = 1
+       ORDER BY name`,
       [businessId]
     );
     setProducts(prods);
 
     const setsRaw = query<{ id: string; name: string; price: number }>(
-      'SELECT id, name, price FROM sets WHERE business_id = ? AND is_active = 1 ORDER BY name',
+      `SELECT id, name, price
+       FROM sets
+       WHERE business_id = ? AND is_active = 1
+       ORDER BY name`,
       [businessId]
     );
-    const enriched: SetRow[] = setsRaw.map((s) => {
-      const items = query<{ product_id: string; qty_required: number; product_quantity: number }>(
-        `SELECT si.product_id, si.qty_required, p.quantity as product_quantity
-         FROM set_items si JOIN products p ON si.product_id = p.id WHERE si.set_id = ?`, [s.id]
+
+    const hydratedSets: SetRow[] = setsRaw.map((s) => {
+      const items = query<SetComponent>(
+        `SELECT si.product_id, si.qty_required, p.name as product_name
+         FROM set_items si
+         JOIN products p ON p.id = si.product_id
+         WHERE si.set_id = ?`,
+        [s.id]
       );
-      const avail = items.length > 0
-        ? Math.min(...items.map((i) => Math.floor(i.product_quantity / (i.qty_required || 1))))
-        : 0;
-      return { ...s, available_stock: Math.max(0, avail), items: items.map((i) => ({ product_id: i.product_id, qty_required: i.qty_required })) };
+      return { ...s, items };
     });
-    setSets(enriched);
+    setSets(hydratedSets);
   }, [businessId]);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
-  const addProduct = (p: Product) => {
-    const existing = cart.find((c) => c.productId === p.id);
-    if (existing) {
-      if (existing.quantity >= p.quantity) { Alert.alert('Not enough stock'); return; }
-      setCart(cart.map((c) => c.productId === p.id
-        ? { ...c, quantity: c.quantity + 1, subtotal: (c.quantity + 1) * c.unitPrice } : c));
-    } else {
-      setCart([...cart, {
-        id: generateUUID(), type: 'product', productId: p.id, name: p.name,
-        quantity: 1, unitPrice: p.price, subtotal: p.price, availableStock: p.quantity,
-      }]);
-    }
+  const filteredProducts = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
+  const filteredSets = sets.filter((s) => s.name.toLowerCase().includes(search.toLowerCase()));
+
+  const openProductPicker = (product: Product) => {
+    if (!businessId) return;
+    const options = ensureProductVariantsForProduct(businessId, product.id, product.quantity)
+      .map((row) => ({
+        variant_id: row.variant_id,
+        product_id: product.id,
+        label: row.label,
+        price_override: row.price_override,
+        quantity: row.quantity,
+      }));
+
+    setPickerMode('product');
+    setSelectedProduct(product);
+    setSelectedSet(null);
+    setProductVariantOptions(options);
+    setSetVariantOptions([]);
+    setSelectedVariantLabel(options[0].label);
+    setSelectedVariantId(options[0].variant_id);
+    setPickerQty(1);
+    setPickerOpen(true);
   };
 
-  const addSet = (s: SetRow) => {
-    if (s.available_stock === 0) { Alert.alert('Not enough stock for this set'); return; }
-    const existing = cart.find((c) => c.setId === s.id);
-    if (existing) {
-      if (existing.quantity >= s.available_stock) { Alert.alert('Not enough stock'); return; }
-      setCart(cart.map((c) => c.setId === s.id
-        ? { ...c, quantity: c.quantity + 1, subtotal: (c.quantity + 1) * c.unitPrice } : c));
-    } else {
-      setCart([...cart, {
-        id: generateUUID(), type: 'set', setId: s.id, name: s.name,
-        quantity: 1, unitPrice: s.price, subtotal: s.price, availableStock: s.available_stock,
-        setItems: s.items,
-      }]);
+  const openSetPicker = (setRow: SetRow) => {
+    if (!businessId) return;
+    if (!setRow.items.length) {
+      Alert.alert('Set Incomplete', 'This set has no components.');
+      return;
+    }
+
+    const variantMaps = setRow.items.map((component) =>
+      ensureProductVariantsForProduct(businessId, component.product_id, 0).map((row) => ({
+        variant_id: row.variant_id,
+        product_id: component.product_id,
+        label: row.label,
+        price_override: row.price_override,
+        quantity: row.quantity,
+      } as ProductVariant))
+    );
+
+    // Set sale requires one shared size across all components.
+    const labelIntersection = variantMaps.reduce<string[]>((acc, rows, idx) => {
+      const labels = rows.map((row) => row.label);
+      if (idx === 0) return labels;
+      return acc.filter((label) => labels.includes(label));
+    }, []);
+
+    const options: SetVariantOption[] = [];
+    labelIntersection.forEach((label) => {
+      let minAvailable = Number.MAX_SAFE_INTEGER;
+      const variantsByProduct: Record<string, ProductVariant> = {};
+      for (let idx = 0; idx < setRow.items.length; idx += 1) {
+        const component = setRow.items[idx];
+        const rows = variantMaps[idx];
+        const variant = rows.find((r) => r.label === label);
+        if (!variant) {
+          minAvailable = 0;
+          break;
+        }
+        variantsByProduct[component.product_id] = variant;
+        const available = Math.floor((variant.quantity || 0) / Math.max(1, component.qty_required || 1));
+        minAvailable = Math.min(minAvailable, available);
+      }
+      options.push({
+        label,
+        available: minAvailable === Number.MAX_SAFE_INTEGER ? 0 : minAvailable,
+        variantsByProduct,
+      });
+    });
+
+    if (!options.length) {
+      Alert.alert('No Variants', 'No active variants found for this set.');
+      return;
+    }
+
+    options.sort((a, b) => variantOrder(a.label) - variantOrder(b.label));
+    setPickerMode('set');
+    setSelectedSet(setRow);
+    setSelectedProduct(null);
+    setProductVariantOptions([]);
+    setSetVariantOptions(options);
+    setSelectedVariantLabel(options[0].label);
+    setSelectedVariantId(null);
+    setPickerQty(1);
+    setPickerOpen(true);
+  };
+
+  const addPickedItem = () => {
+    if (pickerMode === 'product' && selectedProduct) {
+      const variant = productVariantOptions.find((v) => v.label === selectedVariantLabel);
+      if (!variant) return;
+      const unitPrice = variant.price_override ?? selectedProduct.price;
+      const existing = cart.find(
+        (c) => c.type === 'product' && c.productId === selectedProduct.id && c.variantId === variant.variant_id
+      );
+      if (existing) {
+        setCart((prev) =>
+          prev.map((c) =>
+            c.id === existing.id
+              ? { ...c, quantity: c.quantity + pickerQty, subtotal: (c.quantity + pickerQty) * c.unitPrice }
+              : c
+          )
+        );
+      } else {
+        setCart((prev) => [
+          ...prev,
+          {
+            id: generateUUID(),
+            type: 'product',
+            productId: selectedProduct.id,
+            name: selectedProduct.name,
+            variantLabel: variant.label,
+            variantId: variant.variant_id,
+            quantity: pickerQty,
+            unitPrice: unitPrice,
+            subtotal: unitPrice * pickerQty,
+          },
+        ]);
+      }
+      setPickerOpen(false);
+      return;
+    }
+
+    if (pickerMode === 'set' && selectedSet) {
+      const selected = setVariantOptions.find((v) => v.label === selectedVariantLabel);
+      if (!selected) return;
+      const lineName = `${selectedSet.name} (${selected.label})`;
+      const existing = cart.find(
+        (c) => c.type === 'set' && c.setId === selectedSet.id && c.variantLabel === selected.label
+      );
+      if (existing) {
+        setCart((prev) =>
+          prev.map((c) =>
+            c.id === existing.id
+              ? { ...c, quantity: c.quantity + pickerQty, subtotal: (c.quantity + pickerQty) * c.unitPrice }
+              : c
+          )
+        );
+      } else {
+        setCart((prev) => [
+          ...prev,
+          {
+            id: generateUUID(),
+            type: 'set',
+            setId: selectedSet.id,
+            name: lineName,
+            variantLabel: selected.label,
+            variantId: Object.values(selected.variantsByProduct)[0]?.variant_id ?? null,
+            quantity: pickerQty,
+            unitPrice: selectedSet.price,
+            subtotal: selectedSet.price * pickerQty,
+            setItems: selectedSet.items,
+            setVariantMap: selected.variantsByProduct,
+          },
+        ]);
+      }
+      setPickerOpen(false);
     }
   };
 
   const updateQty = (cartId: string, delta: number) => {
-    setCart(cart.map((c) => {
-      if (c.id !== cartId) return c;
-      const newQty = c.quantity + delta;
-      if (newQty < 1) return c;
-      if (newQty > c.availableStock) { Alert.alert('Not enough stock'); return c; }
-      return { ...c, quantity: newQty, subtotal: newQty * c.unitPrice };
-    }).filter((c) => c.quantity > 0));
+    setCart((prev) =>
+      prev
+        .map((item) => (item.id === cartId ? { ...item, quantity: item.quantity + delta } : item))
+        .filter((item) => item.quantity > 0)
+        .map((item) => ({ ...item, subtotal: item.quantity * item.unitPrice }))
+    );
   };
-
-  const removeItem = (cartId: string) => setCart(cart.filter((c) => c.id !== cartId));
-
-  const total = cart.reduce((s, c) => s + c.subtotal, 0);
-
-  const filteredProducts = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
-  const filteredSets = sets.filter((s) => s.name.toLowerCase().includes(search.toLowerCase()));
 
   const completeSale = async () => {
     if (!cart.length || !businessId || !user) return;
@@ -111,75 +294,206 @@ export function NewSaleScreen({ navigation }: any) {
     try {
       const saleId = generateUUID();
       const now = new Date().toISOString();
+      const total = cart.reduce((sum, item) => sum + item.subtotal, 0);
       const queries: { sql: string; params?: any[] }[] = [];
-      const costByCartItem = new Map<string, number>();
-
-      const required = new Map<string, number>();
-      for (const item of cart) {
-        if (item.type === 'product' && item.productId) {
-          required.set(item.productId, (required.get(item.productId) || 0) + item.quantity);
-        }
-        if (item.type === 'set' && item.setItems) {
-          for (const si of item.setItems) {
-            required.set(si.product_id, (required.get(si.product_id) || 0) + item.quantity * si.qty_required);
-          }
-        }
-      }
 
       queries.push({
-        sql: `INSERT INTO sales (id, business_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO sales
+          (id, business_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         params: [saleId, businessId, customerName.trim() || null, total, total, paymentMethod, user.id, user.full_name, user.role, now],
       });
+
+      const inventoryDeductions: Array<{
+        productId: string;
+        variantId: string | null;
+        variantLabel: string | null;
+        qty: number;
+      }> = [];
+
+      const emittedItems: Array<{
+        productId?: string;
+        setId?: string;
+        variantId?: string | null;
+        variantLabel?: string | null;
+        name: string;
+        qty: number;
+        unitPrice: number;
+        lineTotal: number;
+        costTotal?: number;
+        profitTotal?: number;
+        type: string;
+      }> = [];
 
       for (const item of cart) {
         if (item.type === 'product' && item.productId) {
           const product = products.find((p) => p.id === item.productId);
           const cost = (product?.cost_price ?? 0) * item.quantity;
-          costByCartItem.set(item.id, cost);
+          const profit = item.subtotal - cost;
+          queries.push({
+            sql: `INSERT INTO sale_items
+              (id, sale_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
+              VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            params: [
+              generateUUID(),
+              saleId,
+              item.productId,
+              item.variantId ?? null,
+              item.quantity,
+              item.unitPrice,
+              item.subtotal,
+              cost,
+              profit,
+              `${item.name} (${item.variantLabel})`,
+              now,
+            ],
+          });
+          inventoryDeductions.push({
+            productId: item.productId,
+            variantId: item.variantId ?? null,
+            variantLabel: item.variantLabel ?? 'STD',
+            qty: item.quantity
+          });
+          emittedItems.push({
+            productId: item.productId,
+            variantId: item.variantId ?? null,
+            variantLabel: item.variantLabel,
+            name: `${item.name} (${item.variantLabel})`,
+            qty: item.quantity,
+            unitPrice: item.unitPrice,
+            lineTotal: item.subtotal,
+            costTotal: cost,
+            profitTotal: profit,
+            type: 'product',
+          });
           continue;
         }
 
-        if (item.type === 'set' && item.setItems?.length) {
-          let cost = 0;
-          for (const setItem of item.setItems) {
-            const product = products.find((p) => p.id === setItem.product_id);
-            cost += (product?.cost_price ?? 0) * item.quantity * (setItem.qty_required || 1);
+        if (item.type === 'set' && item.setId && item.setItems?.length) {
+          const totalUnits = item.setItems.reduce((sum, si) => sum + (si.qty_required || 1), 0) || 1;
+          for (const component of item.setItems) {
+            const variant = item.setVariantMap?.[component.product_id];
+            const qty = item.quantity * (component.qty_required || 1);
+            const share = (component.qty_required || 1) / totalUnits;
+            const lineTotal = Number((item.subtotal * share).toFixed(2));
+            const product = products.find((p) => p.id === component.product_id);
+            const cost = (product?.cost_price ?? 0) * qty;
+            const profit = lineTotal - cost;
+
+            queries.push({
+              sql: `INSERT INTO sale_items
+                (id, sale_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              params: [
+                generateUUID(),
+                saleId,
+                component.product_id,
+                item.setId,
+                variant?.variant_id ?? null,
+                qty,
+                Number((item.unitPrice * share).toFixed(2)),
+                lineTotal,
+                cost,
+                profit,
+                `${item.name}`,
+                now,
+              ],
+            });
+
+            inventoryDeductions.push({
+              productId: component.product_id,
+              variantId: variant?.variant_id ?? null,
+              variantLabel: item.variantLabel ?? variant?.label ?? 'STD',
+              qty,
+            });
+            emittedItems.push({
+              productId: component.product_id,
+              setId: item.setId,
+              variantId: variant?.variant_id ?? null,
+              variantLabel: item.variantLabel,
+              name: `${item.name}`,
+              qty,
+              unitPrice: Number((item.unitPrice * share).toFixed(2)),
+              lineTotal,
+              costTotal: cost,
+              profitTotal: profit,
+              type: 'set',
+            });
           }
-          costByCartItem.set(item.id, cost);
         }
       }
 
-      for (const item of cart) {
-        const itemCost = costByCartItem.get(item.id) ?? 0;
-        const itemProfit = item.subtotal - itemCost;
-        queries.push({
-          sql: `INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          params: [
-            generateUUID(),
-            saleId,
-            item.productId || null,
-            item.setId || null,
-            item.quantity,
-            item.unitPrice,
-            item.subtotal,
-            itemCost,
-            itemProfit,
-            item.name,
-            now,
-          ],
-        });
+      const groupedDeductions = new Map<string, { productId: string; variantId: string | null; variantLabel: string | null; qty: number }>();
+      for (const deduction of inventoryDeductions) {
+        const key = `${deduction.productId}::${deduction.variantId || ''}`;
+        const existing = groupedDeductions.get(key);
+        if (existing) {
+          existing.qty += deduction.qty;
+        } else {
+          groupedDeductions.set(key, { ...deduction });
+        }
       }
 
-      for (const [productId, qty] of required) {
-        const p = query<{ quantity: number }>('SELECT quantity FROM products WHERE id = ?', [productId]);
-        const prevQty = p[0]?.quantity ?? 0;
-        queries.push({ sql: 'UPDATE products SET quantity = quantity - ? WHERE id = ?', params: [qty, productId] });
+      // Check oversell policy
+      const bizRow = query<{ allow_oversell: number }>('SELECT allow_oversell FROM businesses WHERE id = ?', [businessId]);
+      const allowOversell = bizRow[0]?.allow_oversell === 1;
+
+      if (!allowOversell) {
+        for (const [, deduction] of groupedDeductions) {
+          if (deduction.variantId) {
+            const variantRow = query<{ quantity: number }>('SELECT quantity FROM product_variants WHERE variant_id = ?', [deduction.variantId]);
+            const available = variantRow[0]?.quantity ?? 0;
+            if (available < deduction.qty) {
+              const pName = products.find((p) => p.id === deduction.productId)?.name ?? 'Unknown';
+              Alert.alert('Insufficient Stock', `"${pName}" (${deduction.variantLabel ?? 'STD'}): need ${deduction.qty}, have ${available}. Enable oversell in Settings to allow negative stock.`);
+              setCompleting(false);
+              return;
+            }
+          } else {
+            const productRow = query<{ quantity: number }>('SELECT quantity FROM products WHERE id = ?', [deduction.productId]);
+            const available = productRow[0]?.quantity ?? 0;
+            if (available < deduction.qty) {
+              const pName = products.find((p) => p.id === deduction.productId)?.name ?? 'Unknown';
+              Alert.alert('Insufficient Stock', `"${pName}": need ${deduction.qty}, have ${available}. Enable oversell in Settings to allow negative stock.`);
+              setCompleting(false);
+              return;
+            }
+          }
+        }
+      }
+
+      for (const [, deduction] of groupedDeductions) {
+        if (deduction.variantId) {
+          queries.push({
+            sql: 'UPDATE product_variants SET quantity = quantity - ?, updated_at = ? WHERE variant_id = ?',
+            params: [deduction.qty, now, deduction.variantId],
+          });
+        }
+        const prevQty = query<{ quantity: number }>('SELECT quantity FROM products WHERE id = ?', [deduction.productId])[0]?.quantity ?? 0;
         queries.push({
-          sql: `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, created_at)
-                VALUES (?, ?, 'sold', ?, ?, ?, ?, ?, ?, ?)`,
-          params: [generateUUID(), productId, qty, prevQty, prevQty - qty, user.id, user.full_name, `Sale #${saleId.slice(0, 8)}`, now],
+          sql: `UPDATE products
+                SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity)
+                WHERE id = ?`,
+          params: [deduction.productId, deduction.productId],
+        });
+        queries.push({
+          sql: `INSERT INTO inventory_logs
+            (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+            VALUES (?, ?, 'sold', ?, ?, COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), ? - ?), ?, ?, ?, ?, ?)`,
+          params: [
+            generateUUID(),
+            deduction.productId,
+            deduction.qty,
+            prevQty,
+            deduction.productId,
+            prevQty,
+            deduction.qty,
+            user.id,
+            user.full_name,
+            `Sale #${saleId.slice(0, 8)}`,
+            deduction.variantId,
+            now,
+          ],
         });
       }
 
@@ -191,43 +505,33 @@ export function NewSaleScreen({ navigation }: any) {
 
       transact(queries);
 
-      const sellerName =
-        (user as any).full_name ||
-        (user as any).fullName ||
-        (() => {
-          try {
-            const cached = query<{ user_profile_json: string }>('SELECT user_profile_json FROM cached_auth WHERE id = 1')[0];
-            if (!cached?.user_profile_json) return '';
-            const parsed = JSON.parse(cached.user_profile_json);
-            return parsed?.full_name || parsed?.fullName || '';
-          } catch {
-            return '';
-          }
-        })() ||
-        query<{ full_name: string }>('SELECT full_name FROM users WHERE id = ?', [user.id])[0]?.full_name ||
-        'Unknown user';
-
       emitSaleCreated({
-        saleId, businessId, soldByUserId: user.id, soldByRole: user.role,
-        soldByName: sellerName,
-        customerName: customerName.trim() || null, createdAt: now, paymentMethod,
-        subtotal: total, discount: 0, total,
-        items: cart.map((i) => ({
-          productId: i.productId, setId: i.setId, name: i.name,
-          qty: i.quantity,
-          unitPrice: i.unitPrice,
-          lineTotal: i.subtotal,
-          costTotal: costByCartItem.get(i.id) ?? 0,
-          profitTotal: i.subtotal - (costByCartItem.get(i.id) ?? 0),
-          type: i.type,
-        })),
+        saleId,
+        businessId,
+        soldByUserId: user.id,
+        soldByRole: user.role,
+        soldByName: user.full_name || 'Unknown user',
+        customerName: customerName.trim() || null,
+        createdAt: now,
+        paymentMethod,
+        subtotal: total,
+        discount: 0,
+        total,
+        items: emittedItems,
       });
-      for (const [productId, qty] of required) {
+
+      for (const [, deduction] of groupedDeductions) {
         emitInventoryMovement({
           businessId,
-          movementId: generateUUID(), productId, qtyDelta: -qty,
-          reason: 'stock_out_sale', note: `Sale #${saleId.slice(0, 8)}`,
-          performedByUserId: user.id, createdAt: now,
+          movementId: generateUUID(),
+          productId: deduction.productId,
+          variantId: deduction.variantId,
+          variantLabel: deduction.variantLabel,
+          qtyDelta: -deduction.qty,
+          reason: 'stock_out_sale',
+          note: `Sale #${saleId.slice(0, 8)}`,
+          performedByUserId: user.id,
+          createdAt: now,
         });
       }
 
@@ -235,269 +539,240 @@ export function NewSaleScreen({ navigation }: any) {
       setCustomerName('');
       setSearch('');
       loadData();
-      Alert.alert('Sale Complete!', `Total: ${formatNaira(total)}`, [
-        { text: 'View Receipt', onPress: () => navigation.navigate('SaleDetail', { saleId }) },
+
+      Alert.alert('Sale Complete', `Total: ${formatNaira(total)}`, [
+        { text: 'Receipt', onPress: () => navigation.navigate('SaleDetail', { saleId }) },
         { text: 'OK' },
       ]);
-    } catch (e: any) {
-      Alert.alert('Error', e.message);
+    } catch (error: any) {
+      Alert.alert('Error', error?.message || 'Failed to complete sale');
     } finally {
       setCompleting(false);
     }
   };
 
-  const paymentOptions = ['Cash', 'Transfer', 'POS', 'Other'];
+  const total = cart.reduce((sum, item) => sum + item.subtotal, 0);
+
+  const selectedSetVariant = setVariantOptions.find((v) => v.label === selectedVariantLabel);
 
   return (
     <View style={styles.container}>
-      {/* Search + Tabs */}
       <View style={styles.topBar}>
         <View style={styles.searchRow}>
-          <Text style={styles.searchIcon}>🔍</Text>
+          <Text style={styles.searchIcon}>Search</Text>
           <TextInput
             style={styles.searchInput}
-            placeholder="Search products..."
+            placeholder="Find product or set"
             placeholderTextColor="#9ca3af"
             value={search}
             onChangeText={setSearch}
           />
-          {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')}>
-              <Text style={styles.clearSearch}>✕</Text>
-            </TouchableOpacity>
-          )}
         </View>
-        <View style={styles.tabs}>
-          <TouchableOpacity
-            style={[styles.tab, tab === 'products' && styles.tabActive]}
-            onPress={() => setTab('products')}
-          >
-            <Text style={[styles.tabText, tab === 'products' && styles.tabTextActive]}>
-              📦 Products ({filteredProducts.length})
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tab, tab === 'sets' && styles.tabActive]}
-            onPress={() => setTab('sets')}
-          >
-            <Text style={[styles.tabText, tab === 'sets' && styles.tabTextActive]}>
-              📋 Sets ({filteredSets.length})
-            </Text>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.sectionTitle}>STEP 1: TAP PRODUCT</Text>
+        <View style={styles.grid}>
+          {filteredProducts.map((product) => (
+            <TouchableOpacity key={product.id} style={styles.card} onPress={() => openProductPicker(product)}>
+              <Text style={styles.cardName}>{product.name}</Text>
+              <Text style={styles.cardPrice}>{formatNaira(product.price)}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        <Text style={[styles.sectionTitle, { marginTop: 16 }]}>SETS</Text>
+        <View style={styles.grid}>
+          {filteredSets.map((setItem) => (
+            <TouchableOpacity key={setItem.id} style={styles.card} onPress={() => openSetPicker(setItem)}>
+              <Text style={styles.cardName}>{setItem.name}</Text>
+              <Text style={styles.cardPrice}>{formatNaira(setItem.price)}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </ScrollView>
+
+      <View style={styles.cart}>
+        <Text style={styles.cartTitle}>Current Sale ({cart.length})</Text>
+        <ScrollView style={{ maxHeight: 160 }}>
+          {cart.map((item) => (
+            <View key={item.id} style={styles.cartRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cartItemName}>{item.name}</Text>
+                <Text style={styles.cartItemMeta}>{formatNaira(item.unitPrice)} x {item.quantity}</Text>
+              </View>
+              <View style={styles.qtyRow}>
+                <TouchableOpacity style={styles.qtyBtn} onPress={() => updateQty(item.id, -1)}><Text>-</Text></TouchableOpacity>
+                <Text>{item.quantity}</Text>
+                <TouchableOpacity style={styles.qtyBtn} onPress={() => updateQty(item.id, 1)}><Text>+</Text></TouchableOpacity>
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+
+        <TextInput
+          style={styles.customerInput}
+          placeholder="Customer name (optional)"
+          placeholderTextColor="#9ca3af"
+          value={customerName}
+          onChangeText={setCustomerName}
+        />
+        <View style={styles.footer}>
+          <View>
+            <Text style={styles.totalLabel}>Total</Text>
+            <Text style={styles.totalValue}>{formatNaira(total)}</Text>
+          </View>
+          <TouchableOpacity style={styles.completeBtn} onPress={completeSale} disabled={completing || cart.length === 0}>
+            <Text style={styles.completeBtnText}>{completing ? 'Processing...' : 'Complete Sale'}</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Product/Set Grid */}
-      <FlatList
-        data={(tab === 'products' ? filteredProducts : filteredSets) as any[]}
-        keyExtractor={(item: any) => item.id}
-        numColumns={isTablet ? 4 : 2}
-        key={isTablet ? 'tablet' : 'phone'}
-        columnWrapperStyle={{ gap: 10 }}
-        contentContainerStyle={{ padding: 12, gap: 10 }}
-        renderItem={({ item }: { item: any }) => (
-          <TouchableOpacity
-            style={[styles.productCard, isTablet && styles.productCardTablet]}
-            onPress={() => tab === 'products' ? addProduct(item as Product) : addSet(item as SetRow)}
-            activeOpacity={0.7}
-          >
-            <View style={styles.productIconBg}>
-              <Text style={styles.productIcon}>{tab === 'products' ? '🔧' : '📋'}</Text>
-            </View>
-            <Text style={styles.productName} numberOfLines={2}>{item.name}</Text>
-            <Text style={styles.productStock}>
-              {tab === 'products' ? `${item.quantity} in stock` : `${item.available_stock} available`}
+      <Modal visible={pickerOpen} transparent animationType="slide" onRequestClose={() => setPickerOpen(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBody, isTablet && { width: 560 }]}>
+            <Text style={styles.modalTitle}>
+              {pickerMode === 'product' ? selectedProduct?.name : selectedSet?.name}
             </Text>
-            <Text style={styles.productPrice}>{formatNaira(item.price)}</Text>
-          </TouchableOpacity>
-        )}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Text style={styles.emptyIcon}>{tab === 'products' ? '📦' : '📋'}</Text>
-            <Text style={styles.emptyText}>{tab === 'products' ? 'No products in stock' : 'No sets available'}</Text>
-          </View>
-        }
-        style={{ flex: 1 }}
-      />
+            <Text style={styles.modalSubtitle}>STEP 2: QUICK SIZE SELECT</Text>
 
-      {/* Cart Panel */}
-      {cart.length > 0 && (
-        <View style={styles.cart}>
-          <View style={styles.cartHeader}>
-            <Text style={styles.cartTitle}>🛒 Cart ({cart.length} items)</Text>
-            <TouchableOpacity onPress={() => setCart([])}>
-              <Text style={styles.clearCart}>Clear</Text>
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView style={{ maxHeight: 140 }} showsVerticalScrollIndicator={false}>
-            {cart.map((item) => (
-              <View key={item.id} style={styles.cartItem}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.cartName} numberOfLines={1}>{item.name}</Text>
-                  <Text style={styles.cartPrice}>{formatNaira(item.unitPrice)} x {item.quantity} = {formatNaira(item.subtotal)}</Text>
-                </View>
-                <View style={styles.cartQty}>
-                  <TouchableOpacity onPress={() => updateQty(item.id, -1)} style={styles.qtyBtn}>
-                    <Text style={styles.qtyBtnText}>−</Text>
+            <View style={styles.pillsWrap}>
+              {(pickerMode === 'product' ? productVariantOptions : setVariantOptions).map((option: any) => {
+                const label = option.label;
+                const stock = pickerMode === 'product' ? option.quantity : option.available;
+                const active = selectedVariantLabel === label;
+                return (
+                  <TouchableOpacity
+                    key={label}
+                    onPress={() => {
+                      setSelectedVariantLabel(label);
+                      if (pickerMode === 'product') setSelectedVariantId(option.variant_id);
+                    }}
+                    style={[styles.pill, active && styles.pillActive, stock <= 0 && styles.pillMuted]}
+                  >
+                    <Text style={[styles.pillText, active && styles.pillTextActive]}>{label} ({stock})</Text>
                   </TouchableOpacity>
-                  <Text style={styles.qtyText}>{item.quantity}</Text>
-                  <TouchableOpacity onPress={() => updateQty(item.id, 1)} style={styles.qtyBtn}>
-                    <Text style={styles.qtyBtnText}>+</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => removeItem(item.id)} style={styles.removeBtn}>
-                    <Text style={styles.removeBtnText}>✕</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-
-          <View style={styles.cartOptions}>
-            <TextInput
-              style={styles.customerInput}
-              placeholder="Customer name (optional)"
-              placeholderTextColor="#9ca3af"
-              value={customerName}
-              onChangeText={setCustomerName}
-            />
-            <TouchableOpacity style={styles.paymentSelect} onPress={() => setShowPaymentPicker(true)}>
-              <Text style={styles.paymentLabel}>💳 {paymentMethod}</Text>
-              <Text style={styles.paymentArrow}>▼</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.cartFooter}>
-            <View>
-              <Text style={styles.totalLabel}>Total</Text>
-              <Text style={styles.totalText}>{formatNaira(total)}</Text>
+                );
+              })}
             </View>
-            <TouchableOpacity
-              style={[styles.completeBtn, completing && { opacity: 0.7 }]}
-              onPress={completeSale}
-              disabled={completing}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.completeBtnText}>{completing ? 'Processing...' : 'Complete Sale ✓'}</Text>
-            </TouchableOpacity>
+
+            {pickerMode === 'set' && selectedSetVariant && selectedSet?.items?.length ? (
+              <View style={styles.setSummary}>
+                {selectedSet.items.map((component) => {
+                  const variant = selectedSetVariant.variantsByProduct[component.product_id];
+                  return (
+                    <Text key={component.product_id} style={styles.setSummaryRow}>
+                      {component.product_name} ({selectedSetVariant.label}): {variant?.quantity ?? 0}
+                    </Text>
+                  );
+                })}
+                {selectedSetVariant.available <= 0 && (
+                  <Text style={styles.warningText}>Warning: insufficient stock (oversell allowed).</Text>
+                )}
+              </View>
+            ) : null}
+
+            <Text style={styles.modalSubtitle}>STEP 3: QUANTITY</Text>
+            <View style={styles.qtyPicker}>
+              <TouchableOpacity style={styles.qtyPill} onPress={() => setPickerQty((q) => Math.max(1, q - 1))}>
+                <Text style={styles.qtyPillText}>-</Text>
+              </TouchableOpacity>
+              <Text style={styles.qtyValue}>{pickerQty}</Text>
+              <TouchableOpacity style={styles.qtyPill} onPress={() => setPickerQty((q) => q + 1)}>
+                <Text style={styles.qtyPillText}>+</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={styles.modalCancel} onPress={() => setPickerOpen(false)}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.modalAdd} onPress={addPickedItem}>
+                <Text style={styles.modalAddText}>Add To Sale</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
-      )}
-
-      {/* Payment picker modal */}
-      <Modal visible={showPaymentPicker} transparent animationType="fade">
-        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowPaymentPicker(false)}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Payment Method</Text>
-            {paymentOptions.map((opt) => (
-              <TouchableOpacity
-                key={opt}
-                style={[styles.modalOption, paymentMethod === opt && styles.modalOptionActive]}
-                onPress={() => { setPaymentMethod(opt); setShowPaymentPicker(false); }}
-              >
-                <Text style={[styles.modalOptionText, paymentMethod === opt && styles.modalOptionTextActive]}>{opt}</Text>
-                {paymentMethod === opt && <Text>✓</Text>}
-              </TouchableOpacity>
-            ))}
-          </View>
-        </TouchableOpacity>
       </Modal>
     </View>
   );
 }
 
+function variantOrder(label: string): number {
+  if (label === 'STD') return 0;
+  const numeric = Number(label);
+  return Number.isFinite(numeric) ? numeric : 999;
+}
+
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f0f4fa' },
-  topBar: { backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },
-  searchRow: {
-    flexDirection: 'row', alignItems: 'center', margin: 12, marginBottom: 8,
-    backgroundColor: '#f5f7fb', borderRadius: 12, paddingHorizontal: 12,
+  container: { flex: 1, backgroundColor: '#eef3fb' },
+  topBar: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },
+  searchRow: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 12, paddingHorizontal: 12, backgroundColor: '#f9fbff' },
+  searchIcon: { fontSize: 12, color: '#6b7280', marginTop: 8 },
+  searchInput: { paddingVertical: 8, fontSize: 15, color: '#0f172a' },
+  content: { padding: 12, paddingBottom: 180 },
+  sectionTitle: { fontSize: 12, fontWeight: '800', color: '#0b6ef9', letterSpacing: 0.8, marginBottom: 8 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  card: {
+    width: '48%',
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
   },
-  searchIcon: { fontSize: 16, marginRight: 8 },
-  searchInput: { flex: 1, paddingVertical: 10, fontSize: 15, color: '#0c1220' },
-  clearSearch: { fontSize: 16, color: '#9ca3af', padding: 4 },
-  tabs: { flexDirection: 'row' },
-  tab: { flex: 1, paddingVertical: 12, alignItems: 'center' },
-  tabActive: { borderBottomWidth: 3, borderBottomColor: '#0b6ef9' },
-  tabText: { fontSize: 13, color: '#6b7280', fontWeight: '500' },
-  tabTextActive: { color: '#0b6ef9', fontWeight: '700' },
-  productCard: {
-    flex: 1, backgroundColor: '#fff', borderRadius: 14, padding: 14,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
-  },
-  productCardTablet: { maxWidth: '23%' },
-  productIconBg: {
-    width: 36, height: 36, borderRadius: 10, backgroundColor: '#f0f4fa',
-    justifyContent: 'center', alignItems: 'center', marginBottom: 8,
-  },
-  productIcon: { fontSize: 18 },
-  productName: { fontSize: 14, fontWeight: '600', color: '#0c1220', marginBottom: 4 },
-  productStock: { fontSize: 12, color: '#6b7280' },
-  productPrice: { fontSize: 15, fontWeight: '700', color: '#0b6ef9', marginTop: 6 },
-  emptyContainer: { alignItems: 'center', padding: 40 },
-  emptyIcon: { fontSize: 40, marginBottom: 8 },
-  emptyText: { color: '#9ca3af', fontSize: 15 },
+  cardName: { fontSize: 14, fontWeight: '700', color: '#0f172a' },
+  cardPrice: { marginTop: 6, fontSize: 13, color: '#0b6ef9', fontWeight: '700' },
   cart: {
-    backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e5e7eb',
-    padding: 14, paddingBottom: 8,
-    shadowColor: '#000', shadowOffset: { width: 0, height: -3 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 8,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#fff',
+    borderTopWidth: 1,
+    borderTopColor: '#dbe3ef',
+    padding: 12,
   },
-  cartHeader: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10,
+  cartTitle: { fontSize: 14, fontWeight: '800', color: '#0f172a', marginBottom: 8 },
+  cartRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingVertical: 8 },
+  cartItemName: { fontSize: 13, fontWeight: '700', color: '#0f172a' },
+  cartItemMeta: { fontSize: 12, color: '#64748b' },
+  qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  qtyBtn: { width: 26, height: 26, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', alignItems: 'center', justifyContent: 'center' },
+  customerInput: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginTop: 8 },
+  footer: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  totalLabel: { fontSize: 11, color: '#64748b' },
+  totalValue: { fontSize: 22, fontWeight: '800', color: '#0f172a' },
+  completeBtn: { backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 18 },
+  completeBtnText: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,6,23,0.45)' },
+  modalBody: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 16,
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 640,
   },
-  cartTitle: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
-  clearCart: { fontSize: 13, color: '#ef4444', fontWeight: '600' },
-  cartItem: {
-    flexDirection: 'row', alignItems: 'center', paddingVertical: 8,
-    borderBottomWidth: 1, borderBottomColor: '#f3f4f6',
-  },
-  cartName: { fontSize: 14, fontWeight: '600', color: '#0c1220' },
-  cartPrice: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-  cartQty: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  qtyBtn: {
-    width: 30, height: 30, backgroundColor: '#f0f4fa', borderRadius: 8,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  qtyBtnText: { fontSize: 16, fontWeight: '700', color: '#0b6ef9' },
-  qtyText: { fontSize: 15, fontWeight: '700', width: 28, textAlign: 'center', color: '#0c1220' },
-  removeBtn: {
-    width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center',
-    marginLeft: 4,
-  },
-  removeBtnText: { fontSize: 14, color: '#ef4444', fontWeight: '600' },
-  cartOptions: { flexDirection: 'row', gap: 8, marginTop: 10 },
-  customerInput: {
-    flex: 1, borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 10,
-    paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, color: '#0c1220',
-    backgroundColor: '#f9fafb',
-  },
-  paymentSelect: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    borderWidth: 1.5, borderColor: '#0b6ef9', borderRadius: 10,
-    paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#eef4ff',
-  },
-  paymentLabel: { fontSize: 13, color: '#0b6ef9', fontWeight: '600' },
-  paymentArrow: { fontSize: 10, color: '#0b6ef9' },
-  cartFooter: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#e5e7eb',
-  },
-  totalLabel: { fontSize: 12, color: '#6b7280' },
-  totalText: { fontSize: 22, fontWeight: '800', color: '#0c1220', letterSpacing: -0.5 },
-  completeBtn: {
-    backgroundColor: '#059669', borderRadius: 12, paddingVertical: 14, paddingHorizontal: 24,
-    shadowColor: '#059669', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 6, elevation: 3,
-  },
-  completeBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center' },
-  modalContent: { backgroundColor: '#fff', borderRadius: 20, padding: 20, width: '75%', maxWidth: 340 },
-  modalTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220', textAlign: 'center', marginBottom: 12 },
-  modalOption: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingVertical: 14, paddingHorizontal: 16,
-    borderRadius: 12, marginBottom: 4,
-  },
-  modalOptionActive: { backgroundColor: '#eef4ff' },
-  modalOptionText: { fontSize: 16, color: '#374151' },
-  modalOptionTextActive: { color: '#0b6ef9', fontWeight: '700' },
+  modalTitle: { fontSize: 20, fontWeight: '800', color: '#0f172a' },
+  modalSubtitle: { marginTop: 10, fontSize: 11, color: '#475569', fontWeight: '700', letterSpacing: 0.8 },
+  pillsWrap: { marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  pill: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#f8fafc' },
+  pillActive: { borderColor: '#0b6ef9', backgroundColor: '#eaf2ff' },
+  pillMuted: { opacity: 0.55 },
+  pillText: { fontSize: 14, color: '#334155', fontWeight: '700' },
+  pillTextActive: { color: '#0b6ef9' },
+  setSummary: { marginTop: 10, borderRadius: 12, backgroundColor: '#f8fafc', padding: 10 },
+  setSummaryRow: { fontSize: 13, color: '#334155', marginBottom: 4 },
+  warningText: { marginTop: 4, color: '#b45309', fontSize: 12, fontWeight: '700' },
+  qtyPicker: { marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  qtyPill: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
+  qtyPillText: { fontSize: 22, fontWeight: '700', color: '#0b6ef9' },
+  qtyValue: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
+  modalActions: { marginTop: 16, flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
+  modalCancel: { flex: 1, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 12, alignItems: 'center', paddingVertical: 12 },
+  modalCancelText: { color: '#475569', fontWeight: '700' },
+  modalAdd: { flex: 1, backgroundColor: '#0b6ef9', borderRadius: 12, alignItems: 'center', paddingVertical: 12 },
+  modalAddText: { color: '#fff', fontWeight: '800' },
 });

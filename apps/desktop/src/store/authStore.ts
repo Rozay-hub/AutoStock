@@ -71,6 +71,22 @@ async function upsertLocalUserAndBusiness(profile: any, businessNameHint?: strin
       profile.business_id,
     ]
   )
+
+  const defaultLabels: Array<{ label: string; numeric: number | null }> = [
+    { label: 'STD', numeric: null },
+    { label: '0.25', numeric: 0.25 },
+    { label: '0.50', numeric: 0.5 },
+    { label: '0.75', numeric: 0.75 },
+    { label: '1.00', numeric: 1.0 },
+  ]
+  for (const entry of defaultLabels) {
+    await run(
+      `INSERT OR IGNORE INTO business_variant_labels
+        (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [uuid(), profile.business_id, entry.label, entry.numeric]
+    )
+  }
 }
 
 async function createRememberSession(userId: string, rememberMe: boolean): Promise<Session | null> {

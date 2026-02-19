@@ -18,6 +18,7 @@ export function DashboardScreen({ navigation }: any) {
   const [negativeStock, setNegativeStock] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [employeeBreakdown, setEmployeeBreakdown] = useState<{ name: string; salesCount: number; revenue: number }[]>([]);
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
 
@@ -43,14 +44,39 @@ export function DashboardScreen({ navigation }: any) {
     const pcRow = getOne<{ c: number }>('SELECT COUNT(*) as c FROM products WHERE business_id = ? AND is_active = 1', [businessId]);
     setProductCount(pcRow?.c ?? 0);
 
-    const lsRow = getOne<{ c: number }>('SELECT COUNT(*) as c FROM products WHERE business_id = ? AND is_active = 1 AND quantity <= 5 AND quantity >= 0', [businessId]);
+    const lsRow = getOne<{ c: number }>('SELECT COUNT(*) as c FROM products WHERE business_id = ? AND is_active = 1 AND quantity < 50 AND quantity >= 0', [businessId]);
     setLowStock(lsRow?.c ?? 0);
 
-    const nsRow = getOne<{ c: number }>('SELECT COUNT(*) as c FROM products WHERE business_id = ? AND quantity < 0', [businessId]);
+    const nsRow = getOne<{ c: number }>(
+      'SELECT COUNT(*) as c FROM product_variants WHERE business_id = ? AND is_active = 1 AND quantity < 0',
+      [businessId]
+    );
     setNegativeStock(nsRow?.c ?? 0);
 
+    // Employee sales breakdown (owner only)
+    if (user?.role === 'owner') {
+      const weekStart = new Date();
+      weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+      weekStart.setHours(0, 0, 0, 0);
+      const weekEnd = new Date();
+      weekEnd.setHours(23, 59, 59, 999);
+      const empRows = query<{ name: string; salesCount: number; revenue: number }>(
+        `SELECT COALESCE(s.created_by_name, 'Unknown') as name,
+          COUNT(DISTINCT s.id) as salesCount,
+          COALESCE(SUM(si.subtotal), 0) as revenue
+         FROM sales s JOIN sale_items si ON si.sale_id = s.id
+         WHERE s.business_id = ?
+           AND datetime(s.created_at) >= datetime(?)
+           AND datetime(s.created_at) <= datetime(?)
+         GROUP BY s.created_by
+         ORDER BY revenue DESC`,
+        [businessId, weekStart.toISOString(), weekEnd.toISOString()]
+      );
+      setEmployeeBreakdown(empRows);
+    }
+
     setSyncStatus(getSyncStatus());
-  }, [businessId]);
+  }, [businessId, user]);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
@@ -114,7 +140,7 @@ export function DashboardScreen({ navigation }: any) {
           <View style={styles.alertLeft}>
             <Text style={styles.alertIcon}>🔴</Text>
             <View>
-              <Text style={styles.alertTitle}>{negativeStock} product(s) with negative stock</Text>
+              <Text style={styles.alertTitle}>{negativeStock} variant(s) with negative stock</Text>
               <Text style={styles.alertSub}>Tap to review and fix stock counts</Text>
             </View>
           </View>
@@ -138,6 +164,23 @@ export function DashboardScreen({ navigation }: any) {
           <Text style={styles.actionLabel}>View Sales</Text>
         </TouchableOpacity>
       </View>
+
+      {/* Employee Sales Breakdown (owner only) */}
+      {user?.role === 'owner' && employeeBreakdown.length > 0 && (
+        <View style={styles.empCard}>
+          <Text style={styles.empTitle}>Employee Sales (Week)</Text>
+          <Text style={styles.empSubtitle}>Sales breakdown by team member</Text>
+          {employeeBreakdown.map((emp) => (
+            <View key={emp.name} style={styles.empRow}>
+              <View>
+                <Text style={styles.empName}>{emp.name}</Text>
+                <Text style={styles.empSales}>{emp.salesCount} sales</Text>
+              </View>
+              <Text style={styles.empRevenue}>{formatNaira(emp.revenue)}</Text>
+            </View>
+          ))}
+        </View>
+      )}
 
       {/* Sync Status */}
       {syncStatus && (
@@ -258,4 +301,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   syncButtonText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  empCard: {
+    backgroundColor: '#fff', borderRadius: 16, padding: 18, marginTop: 20,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
+  },
+  empTitle: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
+  empSubtitle: { fontSize: 12, color: '#6b7280', marginBottom: 14 },
+  empRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#f3f4f6',
+  },
+  empName: { fontSize: 14, fontWeight: '600', color: '#0c1220' },
+  empSales: { fontSize: 12, color: '#6b7280', marginTop: 2 },
+  empRevenue: { fontSize: 14, fontWeight: '700', color: '#0c1220' },
 });

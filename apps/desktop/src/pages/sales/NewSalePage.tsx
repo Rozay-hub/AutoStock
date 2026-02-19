@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Button, Card, Input, Modal, Select } from '@/components/ui'
 import { formatNaira } from '@/lib/currency'
-import { query, transaction } from '@/lib/db'
+import { query, transaction, run } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
 import type { Product, CartItem, Customer, ProductSet, SetItem } from '@/types'
 import { v4 as uuid } from 'uuid'
@@ -10,6 +10,14 @@ import { emitSaleCreated, emitInventoryMovement } from '@/lib/sync-events'
 
 type SetWithStock = ProductSet & { available_stock: number }
 type BatchRow = { id: string; qty_remaining: number; unit_cost: number }
+type VariantRow = {
+  variant_id: string
+  product_id: string
+  label: string
+  numeric_value: number | null
+  price_override: number | null
+  quantity: number
+}
 
 export function NewSalePage() {
   const { business, user } = useAuthStore()
@@ -24,6 +32,8 @@ export function NewSalePage() {
   const [completing, setCompleting] = useState(false)
   const [showSuccessModal, setShowSuccessModal] = useState(false)
   const [completedSaleId, setCompletedSaleId] = useState<string | null>(null)
+  const [productVariantMap, setProductVariantMap] = useState<Record<string, VariantRow[]>>({})
+  const [setVariantLabelsMap, setSetVariantLabelsMap] = useState<Record<string, string[]>>({})
 
   useEffect(() => {
     loadData()
@@ -34,7 +44,7 @@ export function NewSalePage() {
     try {
       const [productsData, customersData, setsData] = await Promise.all([
         query<Product>(
-          `SELECT * FROM products WHERE business_id = ? AND is_active = 1 AND quantity > 0 ORDER BY name`,
+          `SELECT * FROM products WHERE business_id = ? AND is_active = 1 ORDER BY name`,
           [business.id]
         ),
         query<Customer>(
@@ -52,7 +62,8 @@ export function NewSalePage() {
       ])
       setProducts(productsData)
       setCustomers(customersData)
-      await hydrateSetItems(setsData)
+      await hydrateSetItems(setsData, productsData)
+      await hydrateVariants(productsData, setsData)
     } catch (error) {
       console.error('Failed to load data:', error)
     } finally {
@@ -60,7 +71,7 @@ export function NewSalePage() {
     }
   }
 
-  const hydrateSetItems = async (setsData: ProductSet[]) => {
+  const hydrateSetItems = async (setsData: ProductSet[], productsData: Product[]) => {
     if (!setsData.length) {
       setSets([])
       return
@@ -103,16 +114,202 @@ export function NewSalePage() {
     setSets(enrichedSets)
   }
 
-  const addToCart = (product: Product) => {
-    const existing = cart.find((item) => item.product_id === product.id)
-    if (existing) {
-      if (existing.quantity >= product.quantity) {
-        alert('Not enough stock')
-        return
+  const hydrateVariants = async (productsData: Product[], setsData: ProductSet[]) => {
+    if (!business) return
+    // Ensure default variant labels exist for this business.
+    await run(
+      `INSERT OR IGNORE INTO business_variant_labels
+        (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+       VALUES (hex(randomblob(16)), ?, 'STD', NULL, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [business.id]
+    )
+    await run(
+      `INSERT OR IGNORE INTO business_variant_labels
+        (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+       VALUES (hex(randomblob(16)), ?, '0.25', 0.25, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [business.id]
+    )
+    await run(
+      `INSERT OR IGNORE INTO business_variant_labels
+        (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+       VALUES (hex(randomblob(16)), ?, '0.50', 0.50, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [business.id]
+    )
+    await run(
+      `INSERT OR IGNORE INTO business_variant_labels
+        (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+       VALUES (hex(randomblob(16)), ?, '0.75', 0.75, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [business.id]
+    )
+    await run(
+      `INSERT OR IGNORE INTO business_variant_labels
+        (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+       VALUES (hex(randomblob(16)), ?, '1.00', 1.00, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [business.id]
+    )
+
+    // Backfill missing product variants so each product has rows for active labels.
+    await run(
+      `INSERT OR IGNORE INTO product_variants
+        (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+       SELECT
+         hex(randomblob(16)),
+         p.business_id,
+         p.id,
+         v.label,
+         v.numeric_value,
+         NULL,
+         CASE
+           WHEN v.label = 'STD' THEN COALESCE((
+             SELECT pv.quantity
+             FROM product_variants pv
+             WHERE pv.product_id = p.id
+               AND pv.business_id = p.business_id
+               AND pv.label = 'STD'
+             LIMIT 1
+           ), COALESCE(p.quantity, 0))
+           ELSE 0
+         END,
+         1,
+         CURRENT_TIMESTAMP,
+         CURRENT_TIMESTAMP
+       FROM products p
+       JOIN business_variant_labels v
+         ON v.business_id = p.business_id
+        AND v.is_active = 1
+       WHERE p.business_id = ?
+         AND p.is_active = 1`,
+      [business.id]
+    )
+
+    const variants = await query<VariantRow>(
+      `SELECT variant_id, product_id, label, numeric_value, price_override, quantity
+       FROM product_variants
+       WHERE business_id = ? AND is_active = 1
+       ORDER BY CASE label
+         WHEN 'STD' THEN 0
+         WHEN '0.25' THEN 1
+         WHEN '0.50' THEN 2
+         WHEN '0.75' THEN 3
+         WHEN '1.00' THEN 4
+         ELSE 10
+       END, label`,
+      [business.id]
+    )
+
+    const byProduct: Record<string, VariantRow[]> = {}
+    for (const product of productsData) {
+      byProduct[product.id] = variants.filter((v) => v.product_id === product.id)
+      if (!byProduct[product.id].length) {
+        byProduct[product.id] = [{
+          variant_id: `legacy-${product.id}`,
+          product_id: product.id,
+          label: 'STD',
+          numeric_value: null,
+          price_override: null,
+          quantity: product.quantity,
+        }]
       }
+    }
+    setProductVariantMap(byProduct)
+
+    const setLabels: Record<string, string[]> = {}
+    for (const setRow of setsData) {
+      const setItems = await query<SetItem>(
+        `SELECT si.product_id, si.qty_required
+         FROM set_items si
+         WHERE si.set_id = ?`,
+        [setRow.id]
+      )
+      if (!setItems.length) {
+        setLabels[setRow.id] = ['STD']
+        continue
+      }
+      const labelsByProduct = setItems.map((item) => new Set((byProduct[item.product_id] || []).map((v) => v.label)))
+      const intersection = [...labelsByProduct[0]].filter((label) => labelsByProduct.every((s) => s.has(label)))
+      setLabels[setRow.id] = intersection.length ? intersection : ['STD']
+    }
+    setSetVariantLabelsMap(setLabels)
+  }
+
+  const ensureVariantsForProduct = async (product: Product): Promise<VariantRow[]> => {
+    if (!business) return []
+    await run(
+      `INSERT OR IGNORE INTO product_variants
+        (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+       SELECT
+         hex(randomblob(16)),
+         p.business_id,
+         p.id,
+         v.label,
+         v.numeric_value,
+         NULL,
+         CASE
+           WHEN v.label = 'STD' THEN COALESCE((
+             SELECT pv.quantity
+             FROM product_variants pv
+             WHERE pv.product_id = p.id
+               AND pv.business_id = p.business_id
+               AND pv.label = 'STD'
+             LIMIT 1
+           ), COALESCE(p.quantity, 0))
+           ELSE 0
+         END,
+         1,
+         CURRENT_TIMESTAMP,
+         CURRENT_TIMESTAMP
+       FROM products p
+       JOIN business_variant_labels v
+         ON v.business_id = p.business_id
+        AND v.is_active = 1
+       WHERE p.id = ?
+         AND p.business_id = ?`,
+      [product.id, business.id]
+    )
+
+    const rows = await query<VariantRow>(
+      `SELECT variant_id, product_id, label, numeric_value, price_override, quantity
+       FROM product_variants
+       WHERE business_id = ? AND product_id = ? AND is_active = 1
+       ORDER BY CASE label
+         WHEN 'STD' THEN 0
+         WHEN '0.25' THEN 1
+         WHEN '0.50' THEN 2
+         WHEN '0.75' THEN 3
+         WHEN '1.00' THEN 4
+         ELSE 10
+       END, label`,
+      [business.id, product.id]
+    )
+
+    if (rows.length > 0) {
+      setProductVariantMap((prev) => ({ ...prev, [product.id]: rows }))
+      return rows
+    }
+
+    const fallback: VariantRow[] = [{
+      variant_id: `legacy-${product.id}`,
+      product_id: product.id,
+      label: 'STD',
+      numeric_value: null,
+      price_override: null,
+      quantity: product.quantity,
+    }]
+    setProductVariantMap((prev) => ({ ...prev, [product.id]: fallback }))
+    return fallback
+  }
+
+  const addToCart = async (product: Product) => {
+    const variants = await ensureVariantsForProduct(product)
+    const defaultVariant = variants[0]
+    const variantId = defaultVariant?.variant_id || null
+    const variantLabel = defaultVariant?.label || 'STD'
+    const unitPrice = defaultVariant?.price_override ?? product.price
+    const existing = cart.find((item) => item.product_id === product.id && item.variant_id === variantId)
+    if (existing) {
       setCart(
         cart.map((item) =>
-          item.product_id === product.id
+          item.product_id === product.id && item.variant_id === variantId
             ? { ...item, quantity: item.quantity + 1, subtotal: (item.quantity + 1) * item.unit_price }
             : item
         )
@@ -124,28 +321,26 @@ export function NewSalePage() {
           id: uuid(),
           type: 'product',
           product_id: product.id,
-          name: product.name,
+          variant_id: variantId,
+          variant_label: variantLabel,
+          name: `${product.name} (${variantLabel})`,
           quantity: 1,
-          unit_price: product.price,
-          subtotal: product.price,
-          available_stock: product.quantity,
+          unit_price: unitPrice,
+          subtotal: unitPrice,
+          available_stock: defaultVariant?.quantity ?? product.quantity,
         },
       ])
     }
   }
 
   const addSetToCart = (set: SetWithStock) => {
-    const existing = cart.find((item) => item.set_id === set.id)
-    const available = set.available_stock ?? 0
+    const variantLabel = setVariantLabelsMap[set.id]?.[0] || 'STD'
+    const existing = cart.find((item) => item.set_id === set.id && item.variant_label === variantLabel)
 
     if (existing) {
-      if (existing.quantity >= available) {
-        alert('Not enough stock for this set')
-        return
-      }
       setCart(
         cart.map((item) =>
-          item.set_id === set.id
+          item.set_id === set.id && item.variant_label === variantLabel
             ? { ...item, quantity: item.quantity + 1, subtotal: (item.quantity + 1) * item.unit_price }
             : item
         )
@@ -159,11 +354,13 @@ export function NewSalePage() {
         id: uuid(),
         type: 'set',
         set_id: set.id,
-        name: set.name,
+        variant_id: null,
+        variant_label: variantLabel,
+        name: `${set.name} (${variantLabel})`,
         quantity: 1,
         unit_price: set.price,
         subtotal: set.price,
-        available_stock: available,
+        available_stock: set.available_stock ?? 0,
         set_items: (set.items || []).map((item) => ({
           product_id: item.product_id,
           qty_required: item.qty_required || 1,
@@ -180,10 +377,6 @@ export function NewSalePage() {
     setCart(
       cart.map((item) => {
         if (item.id !== cartId) return item
-        if (item.available_stock !== undefined && quantity > item.available_stock) {
-          alert('Not enough stock')
-          return item
-        }
         return { ...item, quantity, subtotal: quantity * item.unit_price }
       })
     )
@@ -197,6 +390,38 @@ export function NewSalePage() {
           ? { ...item, unit_price: unitPrice, subtotal: unitPrice * item.quantity }
           : item
       )
+    )
+  }
+
+  const updateVariantForCartItem = (cartId: string, label: string) => {
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.id !== cartId) return item
+        if (item.type === 'product' && item.product_id) {
+          const variant = (productVariantMap[item.product_id] || []).find((v) => v.label === label)
+          const product = products.find((p) => p.id === item.product_id)
+          const price = variant?.price_override ?? product?.price ?? item.unit_price
+          const baseName = product?.name || item.name.split(' (')[0]
+          return {
+            ...item,
+            variant_id: variant?.variant_id || null,
+            variant_label: label,
+            name: `${baseName} (${label})`,
+            unit_price: price,
+            subtotal: price * item.quantity,
+            available_stock: variant?.quantity ?? item.available_stock,
+          }
+        }
+        if (item.type === 'set') {
+          const baseName = item.name.split(' (')[0]
+          return {
+            ...item,
+            variant_label: label,
+            name: `${baseName} (${label})`,
+          }
+        }
+        return item
+      })
     )
   }
 
@@ -229,27 +454,38 @@ export function NewSalePage() {
         }
       }
 
-      // Build required product quantities (including set components)
-      const requiredProducts = new Map<string, number>()
+      // Build required product quantities by variant (including set components)
+      const requiredProducts = new Map<string, { productId: string; variantId: string | null; variantLabel: string | null; qty: number }>()
       for (const item of cart) {
         if (item.type === 'product' && item.product_id) {
-          requiredProducts.set(
-            item.product_id,
-            (requiredProducts.get(item.product_id) || 0) + item.quantity
-          )
+          const key = `${item.product_id}::${item.variant_id || ''}`
+          const current = requiredProducts.get(key)
+          requiredProducts.set(key, {
+            productId: item.product_id,
+            variantId: item.variant_id || null,
+            variantLabel: item.variant_label || 'STD',
+            qty: (current?.qty || 0) + item.quantity,
+          })
         }
         if (item.type === 'set' && item.set_items?.length) {
           for (const setItem of item.set_items) {
             const requiredQty = item.quantity * (setItem.qty_required || 1)
-            requiredProducts.set(
-              setItem.product_id,
-              (requiredProducts.get(setItem.product_id) || 0) + requiredQty
+            const matchingVariant = (productVariantMap[setItem.product_id] || []).find(
+              (v) => v.label === (item.variant_label || 'STD')
             )
+            const key = `${setItem.product_id}::${matchingVariant?.variant_id || ''}`
+            const current = requiredProducts.get(key)
+            requiredProducts.set(key, {
+              productId: setItem.product_id,
+              variantId: matchingVariant?.variant_id || null,
+              variantLabel: item.variant_label || matchingVariant?.label || 'STD',
+              qty: (current?.qty || 0) + requiredQty,
+            })
           }
         }
       }
 
-      const productIds = Array.from(requiredProducts.keys())
+      const productIds = Array.from(new Set(Array.from(requiredProducts.values()).map((entry) => entry.productId)))
       const productsById: Record<string, Product> = {}
       if (productIds.length) {
         const placeholders = productIds.map(() => '?').join(',')
@@ -262,18 +498,37 @@ export function NewSalePage() {
         }
       }
 
-      const insufficient = productIds.filter((id) => {
-        const product = productsById[id]
-        if (!product) return true
-        return (requiredProducts.get(id) || 0) > product.quantity
-      })
+      // Check oversell policy
+      const bizRow = await query<{ allow_oversell: number }>(
+        'SELECT allow_oversell FROM businesses WHERE id = ?',
+        [business.id]
+      )
+      const allowOversell = bizRow[0]?.allow_oversell === 1
 
-      if (insufficient.length) {
-        const names = insufficient
-          .map((id) => productsById[id]?.name || 'Unknown product')
-          .join(', ')
-        alert(`Insufficient stock for: ${names}`)
-        return
+      if (!allowOversell) {
+        // Check variant-level stock for each required product
+        for (const [, required] of requiredProducts.entries()) {
+          if (required.variantId) {
+            const variantRows = await query<{ quantity: number }>(
+              'SELECT quantity FROM product_variants WHERE variant_id = ?',
+              [required.variantId]
+            )
+            const available = variantRows[0]?.quantity ?? 0
+            if (available < required.qty) {
+              const pName = productsById[required.productId]?.name ?? 'Unknown'
+              alert(`Insufficient stock for "${pName}" (${required.variantLabel ?? 'STD'}): need ${required.qty}, have ${available}. Enable oversell in settings to allow negative stock.`)
+              setCompleting(false)
+              return
+            }
+          } else {
+            const product = productsById[required.productId]
+            if (product && product.quantity < required.qty) {
+              alert(`Insufficient stock for "${product.name}": need ${required.qty}, have ${product.quantity}. Enable oversell in settings to allow negative stock.`)
+              setCompleting(false)
+              return
+            }
+          }
+        }
       }
 
       const queries: { sql: string; params?: any[] }[] = []
@@ -370,13 +625,14 @@ export function NewSalePage() {
         const itemCost = costByCartItem.get(item.id) || 0
         const itemProfit = item.subtotal - itemCost
         queries.push({
-          sql: `INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          sql: `INSERT INTO sale_items (id, sale_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           params: [
             uuid(),
             saleId,
             item.type === 'product' ? item.product_id : null,
             item.type === 'set' ? item.set_id : null,
+            item.variant_id || null,
             item.quantity,
             item.unit_price,
             item.subtotal,
@@ -387,24 +643,37 @@ export function NewSalePage() {
         })
       }
 
-      for (const [productId, qty] of requiredProducts.entries()) {
-        const product = productsById[productId]
+      for (const [, required] of requiredProducts.entries()) {
+        const product = productsById[required.productId]
+        if (!product) continue
+        if (required.variantId) {
+          queries.push({
+            sql: 'UPDATE product_variants SET quantity = quantity - ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+            params: [required.qty, required.variantId],
+          })
+        }
         queries.push({
-          sql: 'UPDATE products SET quantity = quantity - ? WHERE id = ?',
-          params: [qty, productId],
+          sql: `UPDATE products
+                SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?`,
+          params: [required.productId, required.productId],
         })
         queries.push({
-          sql: `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note)
-                VALUES (?, ?, 'sold', ?, ?, ?, ?, ?, ?)`,
+          sql: `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id)
+                VALUES (?, ?, 'sold', ?, ?, COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), ? - ?), ?, ?, ?, ?)`,
           params: [
             uuid(),
-            productId,
-            qty,
+            required.productId,
+            required.qty,
             product.quantity,
-            product.quantity - qty,
+            required.productId,
+            product.quantity,
+            required.qty,
             user.id,
             user.full_name,
             `Sale #${saleId.slice(0, 8)}`,
+            required.variantId,
           ],
         })
       }
@@ -442,6 +711,8 @@ export function NewSalePage() {
         items: cart.map((item) => ({
           productId: item.type === 'product' ? item.product_id : undefined,
           setId: item.type === 'set' ? item.set_id : undefined,
+          variantId: item.variant_id || null,
+          variantLabel: item.variant_label || null,
           name: item.name,
           qty: item.quantity,
           unitPrice: item.unit_price,
@@ -453,12 +724,14 @@ export function NewSalePage() {
       })
 
       // Emit inventory movements for each product consumed
-      for (const [productId, qty] of requiredProducts.entries()) {
+      for (const [, required] of requiredProducts.entries()) {
         await emitInventoryMovement({
           businessId: business.id,
           movementId: uuid(),
-          productId,
-          qtyDelta: -qty,
+          productId: required.productId,
+          variantId: required.variantId,
+          variantLabel: required.variantLabel,
+          qtyDelta: -required.qty,
           reason: 'stock_out_sale',
           note: `Sale #${saleId.slice(0, 8)}`,
           performedByUserId: user.id,
@@ -608,6 +881,25 @@ export function NewSalePage() {
                       {item.type === 'set' && (
                         <p className="text-xs text-gray-500">Set item</p>
                       )}
+                      <div className="mt-1">
+                        <select
+                          value={item.variant_label || 'STD'}
+                          onChange={(e) => updateVariantForCartItem(item.id, e.target.value)}
+                          className="w-32 rounded-lg border border-gray-200 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        >
+                          {item.type === 'product' && item.product_id
+                            ? (productVariantMap[item.product_id] || []).map((variant) => (
+                                <option key={variant.variant_id} value={variant.label}>
+                                  {variant.label} ({variant.quantity})
+                                </option>
+                              ))
+                            : (setVariantLabelsMap[item.set_id || ''] || ['STD']).map((label) => (
+                                <option key={label} value={label}>
+                                  {label}
+                                </option>
+                              ))}
+                        </select>
+                      </div>
                       <div className="mt-1 flex items-center gap-2">
                         <input
                           type="number"
@@ -631,7 +923,6 @@ export function NewSalePage() {
                       <button
                         onClick={() => updateQuantity(item.id, item.quantity + 1)}
                         className="w-8 h-8 flex items-center justify-center bg-gray-200 rounded"
-                        disabled={item.quantity >= (item.available_stock || 0)}
                       >
                         +
                       </button>

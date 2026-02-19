@@ -7,11 +7,23 @@ export type SyncEventType =
   | 'INVENTORY_MOVEMENT_CREATED'
   | 'PRODUCT_CREATED'
   | 'PRODUCT_UPDATED'
+  | 'PRODUCT_VARIANT_CREATED'
+  | 'PRODUCT_VARIANT_UPDATED'
   | 'ENGINE_TYPE_CREATED'
   | 'ENGINE_TYPE_UPDATED'
   | 'ENGINE_TYPE_DEACTIVATED'
   | 'SET_CREATED'
-  | 'SET_UPDATED';
+  | 'SET_UPDATED'
+  | 'BUSINESS_UPDATED'
+  | 'PAYMENT_DETAILS_UPDATED'
+  | 'USER_CREATED'
+  | 'EMPLOYEE_DEACTIVATED'
+  | 'EMPLOYEE_REACTIVATED'
+  | 'VARIANT_LABEL_CREATED'
+  | 'VARIANT_LABEL_DEACTIVATED'
+  | 'INVENTORY_RESET_ALL'
+  | 'INVENTORY_RESET_APPLIED'
+  | 'SETTINGS_UPDATED';
 
 // ============================================
 // Event Payloads
@@ -36,6 +48,8 @@ export interface SaleCreatedPayload {
 export interface SaleCreatedItem {
   product_id?: string;
   set_id?: string;
+  variant_id?: string | null;
+  variant_label?: string | null;
   name: string;
   qty: number;
   unit_price: number;
@@ -52,6 +66,8 @@ export type InventoryMovementReason =
 export interface InventoryMovementCreatedPayload {
   movement_id: string;
   product_id: string;
+  variant_id?: string | null;
+  variant_label?: string | null;
   qty_delta: number;
   reason: InventoryMovementReason;
   note: string | null;
@@ -81,6 +97,45 @@ export interface ProductUpdatedPayload {
   price: number;
   cost_price: number;
   is_active: boolean;
+  updated_at: string;
+}
+
+export interface ProductVariantCreatedPayload {
+  variant_id: string;
+  business_id: string;
+  product_id: string;
+  label: string;
+  numeric_value: number | null;
+  price_override: number | null;
+  quantity: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface ProductVariantUpdatedPayload {
+  variant_id: string;
+  business_id: string;
+  product_id: string;
+  label: string;
+  numeric_value: number | null;
+  price_override: number | null;
+  quantity: number | null;
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface VariantLabelCreatedPayload {
+  id: string;
+  business_id: string;
+  label: string;
+  numeric_value: number | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface VariantLabelDeactivatedPayload {
+  business_id: string;
+  label: string;
   updated_at: string;
 }
 
@@ -128,6 +183,33 @@ export interface SetUpdatedPayload {
 export interface SetEventItem {
   product_id: string;
   qty_required: number;
+}
+
+export interface InventoryResetAllPayload {
+  business_id: string;
+  performed_by_user_id: string;
+  reset_at: string;
+}
+
+export interface InventoryResetAppliedMovement {
+  movement_id: string;
+  product_id: string;
+  variant_id: string;
+  variant_label: string;
+  qty_delta: number;
+}
+
+export interface InventoryResetAppliedPayload {
+  business_id: string;
+  performed_by_user_id: string;
+  reset_at: string;
+  movements: InventoryResetAppliedMovement[];
+}
+
+export interface SettingsUpdatedPayload {
+  business_id: string;
+  allow_oversell?: boolean;
+  updated_at: string;
 }
 
 // ============================================

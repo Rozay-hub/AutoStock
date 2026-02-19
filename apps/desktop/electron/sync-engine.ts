@@ -9,6 +9,30 @@ const REMOTE_PAGE_SIZE = 500
 const MAX_REMOTE_PAGES = 20
 const SYNC_INTERVAL_MS = 60 * 1000
 const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500
+const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_15_v4'
+const EVENT_APPLY_ORDER: Record<string, number> = {
+  BUSINESS_UPDATED: 5,
+  PAYMENT_DETAILS_UPDATED: 5,
+  VARIANT_LABEL_CREATED: 6,
+  VARIANT_LABEL_DEACTIVATED: 7,
+  USER_CREATED: 6,
+  ENGINE_TYPE_CREATED: 10,
+  ENGINE_TYPE_UPDATED: 11,
+  ENGINE_TYPE_DEACTIVATED: 12,
+  PRODUCT_CREATED: 20,
+  PRODUCT_UPDATED: 21,
+  PRODUCT_VARIANT_CREATED: 22,
+  PRODUCT_VARIANT_UPDATED: 23,
+  SET_CREATED: 30,
+  SET_UPDATED: 31,
+  EMPLOYEE_DEACTIVATED: 35,
+  EMPLOYEE_REACTIVATED: 36,
+  SALE_CREATED: 40,
+  INVENTORY_MOVEMENT_CREATED: 50,
+  SETTINGS_UPDATED: 6,
+  INVENTORY_RESET_ALL: 99,
+  INVENTORY_RESET_APPLIED: 99,
+}
 
 let syncTimer: any = null
 let immediateSyncTimer: any = null
@@ -17,6 +41,14 @@ let accessToken: string | null = null
 let refreshToken: string | null = null
 let resolvedApiBaseUrl: string | null = null
 let sessionInvalidatedNotified = false
+
+function safeLog(method: 'log' | 'warn' | 'error', message: string): void {
+  try {
+    console[method](message)
+  } catch (err: any) {
+    if (err?.code === 'EPIPE') return
+  }
+}
 
 function normalizeApiBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim()
@@ -222,10 +254,19 @@ function scheduleImmediateSync(reason: string): void {
 
   immediateSyncTimer = setTimeout(async () => {
     immediateSyncTimer = null
-    if (!accessToken) return
+    if (!accessToken) {
+      hydrateTokensFromCache()
+    }
+    if (!accessToken) {
+      safeLog('warn', `[AutoStock Desktop] immediate sync skipped (${reason}): no access token`)
+      return
+    }
+    safeLog('log', `[AutoStock Desktop] immediate sync starting (${reason})`)
     const result = await syncNow()
-    if (!result.success && result.error && result.error !== 'Sync already in progress') {
-      console.warn(`[AutoStock Desktop] immediate sync failed (${reason}): ${result.error}`)
+    if (result.success) {
+      safeLog('log', `[AutoStock Desktop] immediate sync succeeded (${reason})`)
+    } else if (result.error && result.error !== 'Sync already in progress') {
+      safeLog('warn', `[AutoStock Desktop] immediate sync failed (${reason}): ${result.error}`)
     }
   }, IMMEDIATE_SYNC_DEBOUNCE_MS)
 }
@@ -269,12 +310,48 @@ export function getSyncStatus(): {
 // ============================================
 
 async function checkOnline(): Promise<boolean> {
-  try {
-    const response = await fetch(`${getApiBaseUrl()}/health`, { method: 'GET' })
-    return response.ok
-  } catch {
-    return false
+  const baseCandidates = Array.from(new Set([getApiBaseUrl(), DEFAULT_API_BASE_URL]))
+  for (const baseUrl of baseCandidates) {
+    try {
+      const response = await fetchWithTimeout(`${baseUrl}/health`, { method: 'GET' }, 5000)
+      if (response.ok) return true
+    } catch {}
   }
+  return false
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = 15000
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function fetchWithBaseFallback(
+  path: string,
+  init: RequestInit,
+  timeoutMs: number = 15000
+): Promise<Response> {
+  const baseCandidates = Array.from(new Set([getApiBaseUrl(), DEFAULT_API_BASE_URL]))
+  let lastError: any = null
+
+  for (const baseUrl of baseCandidates) {
+    try {
+      return await fetchWithTimeout(`${baseUrl}${path}`, init, timeoutMs)
+    } catch (err: any) {
+      lastError = err
+    }
+  }
+
+  const message = lastError?.message || 'fetch failed'
+  throw new Error(message)
 }
 
 // ============================================
@@ -286,7 +363,7 @@ async function tryRefreshToken(): Promise<boolean> {
 
   try {
     const deviceId = getDeviceId()
-    const response = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
+    const response = await fetchWithBaseFallback('/auth/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -328,22 +405,23 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
   if (isSyncing) {
     return { success: false, error: 'Sync already in progress' }
   }
+  isSyncing = true
+  notifyRenderer('sync:status-changed', { isSyncing: true })
 
   if (!accessToken) {
     hydrateTokensFromCache()
   }
 
   if (!accessToken) {
+    isSyncing = false
+    notifyRenderer('sync:status-changed', { isSyncing: false })
     return { success: false, error: 'Not authenticated' }
   }
 
   const online = await checkOnline()
   if (!online) {
-    console.warn('[AutoStock Desktop] health check failed, attempting /sync anyway')
+    safeLog('warn', '[AutoStock Desktop] health check failed, attempting /sync anyway')
   }
-
-  isSyncing = true
-  notifyRenderer('sync:status-changed', { isSyncing: true })
 
   try {
     const db = getDatabase()
@@ -355,11 +433,12 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
       return { success: false, error: 'Cannot sync: business not loaded. Please login online.' }
     }
     const businessId = authResult[0].values[0][0] as string
+    ensureOneTimeVariantResyncRepair()
 
     // Get pending events
     const pendingResult = db.exec(
       `SELECT event_id, business_id, device_id, seq, event_type, payload_json, created_at
-       FROM sync_outbox WHERE status = 'pending' ORDER BY seq LIMIT ${BATCH_SIZE}`
+       FROM sync_outbox WHERE status IN ('pending', 'failed') ORDER BY seq LIMIT ${BATCH_SIZE}`
     )
 
     const events = pendingResult.length > 0
@@ -373,6 +452,8 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
           created_at: row[6],
         }))
       : []
+
+    safeLog('log', `[AutoStock Desktop] syncNow: ${events.length} pending outbox events, business=${businessId}`)
 
     // Get cursor
     const cursorResult = db.exec('SELECT cursor FROM sync_state WHERE id = 1')
@@ -390,7 +471,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
         events: page === 0 ? events : [],
       })
 
-      let response = await fetch(`${getApiBaseUrl()}/sync`, {
+      let response = await fetchWithBaseFallback('/sync', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -407,7 +488,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
           return { success: false, error: 'Authentication expired' }
         }
         token = accessToken
-        response = await fetch(`${getApiBaseUrl()}/sync`, {
+        response = await fetchWithBaseFallback('/sync', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -423,13 +504,12 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
       }
 
       const syncResponse: any = await response.json()
+      safeLog('log', `[AutoStock Desktop] /sync response status=${response.status} ack=${syncResponse.ack?.last_seq_accepted ?? 0} remote_events=${syncResponse.events?.length ?? 0}`)
       ackLastSeq = Math.max(ackLastSeq, syncResponse.ack?.last_seq_accepted ?? 0)
       nextCursor = syncResponse.cursor ?? nextCursor
 
       if (syncResponse.events && syncResponse.events.length > 0) {
-        for (const event of syncResponse.events) {
-          await applyRemoteEvent(event)
-        }
+        await applyRemoteEventsWithRetry(syncResponse.events)
       }
 
       if (!syncResponse.events || syncResponse.events.length < REMOTE_PAGE_SIZE) {
@@ -439,7 +519,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
 
     if (ackLastSeq > 0) {
       db.run(
-        "UPDATE sync_outbox SET status = 'sent' WHERE seq <= ? AND status = 'pending'",
+        "UPDATE sync_outbox SET status = 'sent' WHERE seq <= ? AND status IN ('pending', 'failed')",
         [ackLastSeq]
       )
       db.run("DELETE FROM sync_outbox WHERE status = 'sent'")
@@ -494,6 +574,12 @@ async function applyRemoteEvent(event: any): Promise<void> {
     case 'PAYMENT_DETAILS_UPDATED':
       applyPaymentDetailsUpdated(payload)
       break
+    case 'VARIANT_LABEL_CREATED':
+      applyVariantLabelCreated(payload)
+      break
+    case 'VARIANT_LABEL_DEACTIVATED':
+      applyVariantLabelDeactivated(payload)
+      break
     case 'USER_CREATED':
       applyUserCreated(payload)
       break
@@ -515,6 +601,12 @@ async function applyRemoteEvent(event: any): Promise<void> {
     case 'PRODUCT_UPDATED':
       applyProductUpdated(payload)
       break
+    case 'PRODUCT_VARIANT_CREATED':
+      applyProductVariantCreated(payload)
+      break
+    case 'PRODUCT_VARIANT_UPDATED':
+      applyProductVariantUpdated(payload)
+      break
     case 'ENGINE_TYPE_CREATED':
       applyEngineTypeCreated(payload)
       break
@@ -530,6 +622,15 @@ async function applyRemoteEvent(event: any): Promise<void> {
     case 'SET_UPDATED':
       applySetUpdated(payload)
       break
+    case 'INVENTORY_RESET_ALL':
+      applyInventoryResetAll(payload)
+      break
+    case 'INVENTORY_RESET_APPLIED':
+      applyInventoryResetApplied(payload)
+      break
+    case 'SETTINGS_UPDATED':
+      applySettingsUpdated(payload)
+      break
   }
 
   // Mark as applied
@@ -537,6 +638,37 @@ async function applyRemoteEvent(event: any): Promise<void> {
     event.event_id,
     new Date().toISOString(),
   ])
+}
+
+async function applyRemoteEventsWithRetry(events: any[]): Promise<void> {
+  const ordered = [...events].sort(
+    (a, b) => (EVENT_APPLY_ORDER[a.event_type] ?? 999) - (EVENT_APPLY_ORDER[b.event_type] ?? 999)
+  )
+  let pending = ordered
+  let lastError: Error | null = null
+
+  for (let pass = 0; pass < 3 && pending.length > 0; pass += 1) {
+    const nextPending: any[] = []
+    let appliedCount = 0
+
+    for (const event of pending) {
+      try {
+        await applyRemoteEvent(event)
+        appliedCount += 1
+      } catch (err: any) {
+        lastError = new Error(`Apply failed for ${event.event_type} (${event.event_id}): ${err?.message || String(err)}`)
+        nextPending.push(event)
+      }
+    }
+
+    pending = nextPending
+    if (pending.length === 0) return
+    if (appliedCount === 0) break
+  }
+
+  if (pending.length > 0) {
+    throw lastError || new Error('Failed to apply remote events due to unresolved dependency order.')
+  }
 }
 
 function applyBusinessUpdated(p: any): void {
@@ -621,6 +753,41 @@ function applyUserCreated(p: any): void {
       p.is_active === undefined ? 1 : (p.is_active ? 1 : 0),
       p.created_at || null, p.user_id,
     ]
+  )
+}
+
+function applyVariantLabelCreated(p: any): void {
+  if (!p?.business_id || !p?.label) return
+  const db = getDatabase()
+  db.run(
+    `INSERT OR REPLACE INTO business_variant_labels
+      (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+     VALUES (
+      COALESCE(?, (SELECT id FROM business_variant_labels WHERE business_id = ? AND label = ?), ?),
+      ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP
+     )`,
+    [
+      p.id || null,
+      p.business_id,
+      p.label,
+      require('crypto').randomUUID(),
+      p.business_id,
+      p.label,
+      p.numeric_value ?? null,
+      p.is_active === undefined ? 1 : (p.is_active ? 1 : 0),
+      p.created_at || null,
+    ]
+  )
+}
+
+function applyVariantLabelDeactivated(p: any): void {
+  if (!p?.business_id || !p?.label) return
+  const db = getDatabase()
+  db.run(
+    `UPDATE business_variant_labels
+     SET is_active = 0, updated_at = COALESCE(?, CURRENT_TIMESTAMP)
+     WHERE business_id = ? AND label = ?`,
+    [p.updated_at || null, p.business_id, p.label]
   )
 }
 
@@ -737,10 +904,22 @@ function applySaleCreated(p: any): void {
       ? item.profit_total
       : ((item.line_total ?? 0) - costTotal)
     db.run(
-      `INSERT INTO sale_items (id, sale_id, product_id, set_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [itemId, p.sale_id, safeProductId, safeSetId,
-       item.qty || 0, item.unit_price || 0, item.line_total || 0, costTotal, profitTotal, item.name || 'Item', p.created_at]
+      `INSERT INTO sale_items (id, sale_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        itemId,
+        p.sale_id,
+        safeProductId,
+        safeSetId,
+        item.variant_id ?? null,
+        item.qty || 0,
+        item.unit_price || 0,
+        item.line_total || 0,
+        costTotal,
+        profitTotal,
+        item.name || 'Item',
+        p.created_at,
+      ]
     )
   }
 
@@ -765,21 +944,71 @@ function applyInventoryMovement(p: any): void {
 
   // Get current quantity
   const qtyResult = db.exec('SELECT quantity FROM products WHERE id = ?', [p.product_id])
-  if (qtyResult.length === 0 || qtyResult[0].values.length === 0) return
+  if (qtyResult.length === 0 || qtyResult[0].values.length === 0) {
+    throw new Error(`dependency_missing:product:${String(p?.product_id || '')}`)
+  }
 
   const currentQty = qtyResult[0].values[0][0] as number
-  const newQty = currentQty + p.qty_delta
+  const incomingVariantId = p.variant_id ? String(p.variant_id) : null
+  const incomingVariantLabel = p.variant_label ? String(p.variant_label) : null
+  let appliedVariantId: string | null = null
+  if (incomingVariantId) {
+    const byId = db.exec(
+      `SELECT variant_id
+       FROM product_variants
+       WHERE variant_id = ? AND business_id = ? AND product_id = ?`,
+      [incomingVariantId, p.business_id, p.product_id]
+    )
+    if (byId.length > 0 && byId[0].values.length > 0) {
+      appliedVariantId = String(byId[0].values[0][0])
+    }
+  }
+  if (!appliedVariantId && incomingVariantLabel) {
+    const byLabel = db.exec(
+      `SELECT variant_id
+       FROM product_variants
+       WHERE business_id = ? AND product_id = ? AND label = ?
+       LIMIT 1`,
+      [p.business_id, p.product_id, incomingVariantLabel]
+    )
+    if (byLabel.length > 0 && byLabel[0].values.length > 0) {
+      appliedVariantId = String(byLabel[0].values[0][0])
+    }
+  }
+  if (!appliedVariantId && incomingVariantId) {
+    db.run(
+      `INSERT OR IGNORE INTO product_variants
+       (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, NULL, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [incomingVariantId, p.business_id, p.product_id, incomingVariantLabel || 'STD']
+    )
+    appliedVariantId = incomingVariantId
+  }
+  if (appliedVariantId) {
+    db.run(
+      `UPDATE product_variants
+       SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP
+       WHERE variant_id = ?`,
+      [p.qty_delta, appliedVariantId]
+    )
+  }
+  const totalResult = db.exec(
+    'SELECT COALESCE(SUM(quantity), 0) FROM product_variants WHERE product_id = ? AND is_active = 1',
+    [p.product_id]
+  )
+  const newQty = appliedVariantId && totalResult.length > 0 && totalResult[0].values.length > 0
+    ? Number(totalResult[0].values[0][0]) || 0
+    : currentQty + p.qty_delta
 
-  // Update product quantity (allow negative)
-  db.run('UPDATE products SET quantity = ? WHERE id = ?', [newQty, p.product_id])
+  db.run('UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [newQty, p.product_id])
 
   // Create inventory log
   const action = p.qty_delta >= 0 ? 'added' : (p.reason === 'stock_out_sale' ? 'sold' : 'removed')
   db.run(
-    `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+    `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
     [p.movement_id, p.product_id, action, Math.abs(p.qty_delta), currentQty, newQty,
-     p.performed_by_user_id, p.note, p.created_at]
+     p.performed_by_user_id, p.note, appliedVariantId, p.created_at]
   )
 }
 
@@ -821,6 +1050,39 @@ function applyProductCreated(p: any): void {
     [p.product_id, p.business_id, p.engine_type_id, p.name, p.type,
      p.price, p.cost_price, p.quantity, p.is_active ? 1 : 0, p.created_at]
   )
+  const labelRows = db.exec(
+    'SELECT label, numeric_value, is_active FROM business_variant_labels WHERE business_id = ?',
+    [p.business_id]
+  )
+  const rows = labelRows.length > 0 ? labelRows[0].values : []
+  if (rows.length === 0) {
+    db.run(
+      `INSERT OR IGNORE INTO product_variants
+       (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, 'STD', NULL, NULL, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [require('crypto').randomUUID(), p.business_id, p.product_id, p.quantity ?? 0]
+    )
+    return
+  }
+  for (const row of rows) {
+    const label = String(row[0])
+    const numericValue = row[1] === null ? null : Number(row[1])
+    const isActive = Number(row[2]) === 1 ? 1 : 0
+    db.run(
+      `INSERT OR IGNORE INTO product_variants
+       (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [
+        require('crypto').randomUUID(),
+        p.business_id,
+        p.product_id,
+        label,
+        numericValue,
+        label === 'STD' ? (p.quantity ?? 0) : 0,
+        isActive,
+      ]
+    )
+  }
 }
 
 function applyProductUpdated(p: any): void {
@@ -833,13 +1095,200 @@ function applyProductUpdated(p: any): void {
   )
 }
 
+function applyProductVariantCreated(p: any): void {
+  if (!p?.variant_id || !p?.product_id || !p?.business_id || !p?.label) return
+  const db = getDatabase()
+
+  // Check by variant_id first
+  const byId = db.exec('SELECT variant_id FROM product_variants WHERE variant_id = ?', [p.variant_id])
+  const foundById = byId.length > 0 && byId[0].values.length > 0
+
+  // Also check by composite unique key (product_id, label, business_id)
+  let existingVariantId: string | null = null
+  if (foundById) {
+    existingVariantId = p.variant_id
+  } else {
+    const byComposite = db.exec(
+      'SELECT variant_id FROM product_variants WHERE product_id = ? AND label = ? AND business_id = ?',
+      [p.product_id, p.label, p.business_id]
+    )
+    if (byComposite.length > 0 && byComposite[0].values.length > 0) {
+      existingVariantId = String(byComposite[0].values[0][0])
+    }
+  }
+
+  if (existingVariantId) {
+    // Variant already exists — update metadata + adopt canonical variant_id, but NOT quantity
+    db.run(
+      `UPDATE product_variants
+       SET variant_id = ?, label = ?, numeric_value = ?, price_override = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE variant_id = ?`,
+      [
+        p.variant_id,
+        p.label,
+        p.numeric_value ?? null,
+        p.price_override ?? null,
+        p.is_active === undefined ? 1 : (p.is_active ? 1 : 0),
+        existingVariantId,
+      ]
+    )
+  } else {
+    db.run(
+      `INSERT INTO product_variants
+        (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP)`,
+      [
+        p.variant_id,
+        p.business_id,
+        p.product_id,
+        p.label,
+        p.numeric_value ?? null,
+        p.price_override ?? null,
+        p.quantity ?? 0,
+        p.is_active === undefined ? 1 : (p.is_active ? 1 : 0),
+        p.created_at || null,
+      ]
+    )
+  }
+  syncProductQuantity(p.product_id)
+}
+
+function applyProductVariantUpdated(p: any): void {
+  if (!p?.product_id) return
+  const hasPriceOverride = Object.prototype.hasOwnProperty.call(p, 'price_override')
+  const hasNumericValue = Object.prototype.hasOwnProperty.call(p, 'numeric_value')
+  const db = getDatabase()
+  let targetVariantId: string | null = p.variant_id ? String(p.variant_id) : null
+  if (targetVariantId) {
+    const byId = db.exec(
+      `SELECT variant_id
+       FROM product_variants
+       WHERE variant_id = ? AND product_id = ?`,
+      [targetVariantId, p.product_id]
+    )
+    if (!(byId.length > 0 && byId[0].values.length > 0)) {
+      targetVariantId = null
+    }
+  }
+  if (!targetVariantId && p?.business_id && p?.label) {
+    const byLabel = db.exec(
+      `SELECT variant_id
+       FROM product_variants
+       WHERE business_id = ? AND product_id = ? AND label = ?
+       LIMIT 1`,
+      [p.business_id, p.product_id, p.label]
+    )
+    if (byLabel.length > 0 && byLabel[0].values.length > 0) {
+      targetVariantId = String(byLabel[0].values[0][0])
+    }
+  }
+  if (!targetVariantId) {
+    throw new Error(`dependency_missing:variant:${String(p?.variant_id || '')}:${String(p?.label || '')}`)
+  }
+  db.run(
+    `UPDATE product_variants
+     SET label = COALESCE(?, label),
+         numeric_value = CASE WHEN ? = 1 THEN ? ELSE numeric_value END,
+         price_override = CASE WHEN ? = 1 THEN ? ELSE price_override END,
+         quantity = COALESCE(?, quantity),
+         is_active = COALESCE(?, is_active),
+         updated_at = COALESCE(?, CURRENT_TIMESTAMP)
+     WHERE variant_id = ?`,
+    [
+      p.label ?? null,
+      hasNumericValue ? 1 : 0,
+      p.numeric_value ?? null,
+      hasPriceOverride ? 1 : 0,
+      p.price_override ?? null,
+      p.quantity ?? null,
+      p.is_active === undefined ? null : (p.is_active ? 1 : 0),
+      p.updated_at || null,
+      targetVariantId,
+    ]
+  )
+  syncProductQuantity(p.product_id)
+}
+
+function syncProductQuantity(productId: string): void {
+  const db = getDatabase()
+  const totalResult = db.exec(
+    'SELECT COALESCE(SUM(quantity), 0) FROM product_variants WHERE product_id = ? AND is_active = 1',
+    [productId]
+  )
+  const qty = totalResult.length > 0 && totalResult[0].values.length > 0
+    ? Number(totalResult[0].values[0][0]) || 0
+    : 0
+  db.run('UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [qty, productId])
+}
+
+function applyInventoryResetAll(p: any): void {
+  if (!p?.business_id) return
+  const db = getDatabase()
+  const resetAt = p.reset_at || new Date().toISOString()
+  db.run('UPDATE product_variants SET quantity = 0, updated_at = ? WHERE business_id = ?', [resetAt, p.business_id])
+  db.run('UPDATE products SET quantity = 0, updated_at = ? WHERE business_id = ?', [resetAt, p.business_id])
+  saveDatabase()
+  safeLog('log', `[AutoStock Desktop] Applied INVENTORY_RESET_ALL for business ${p.business_id}`)
+}
+
+function applyInventoryResetApplied(p: any): void {
+  if (!p?.business_id) return
+  const db = getDatabase()
+  const resetAt = p.reset_at || new Date().toISOString()
+
+  // Insert movement audit records (idempotent by movement_id)
+  if (Array.isArray(p.movements)) {
+    for (const m of p.movements) {
+      const exists = db.exec('SELECT 1 FROM inventory_logs WHERE id = ?', [m.movement_id])
+      if (exists.length > 0 && exists[0].values.length > 0) continue
+
+      // Get current variant qty for accurate previous_quantity on this device
+      let prevQty = 0
+      if (m.variant_id) {
+        const qtyResult = db.exec(
+          'SELECT COALESCE(quantity, 0) FROM product_variants WHERE variant_id = ?',
+          [m.variant_id]
+        )
+        if (qtyResult.length > 0 && qtyResult[0].values.length > 0) {
+          prevQty = Number(qtyResult[0].values[0][0]) || 0
+        }
+      }
+
+      db.run(
+        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+         VALUES (?, ?, 'reset', ?, ?, 0, ?, '', 'Inventory reset', ?, ?)`,
+        [m.movement_id, m.product_id, Math.abs(prevQty), prevQty, p.performed_by_user_id || '', m.variant_id, resetAt]
+      )
+    }
+  }
+
+  // Zero all variant and product quantities for this business
+  db.run('UPDATE product_variants SET quantity = 0, updated_at = ? WHERE business_id = ?', [resetAt, p.business_id])
+  db.run('UPDATE products SET quantity = 0, updated_at = ? WHERE business_id = ?', [resetAt, p.business_id])
+  saveDatabase()
+  safeLog('log', `[AutoStock Desktop] Applied INVENTORY_RESET_APPLIED for business ${p.business_id} (${Array.isArray(p.movements) ? p.movements.length : 0} movements)`)
+}
+
+function applySettingsUpdated(p: any): void {
+  if (!p?.business_id) return
+  const db = getDatabase()
+  if (p.allow_oversell !== undefined) {
+    db.run(
+      'UPDATE businesses SET allow_oversell = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ?',
+      [p.allow_oversell ? 1 : 0, p.updated_at || null, p.business_id]
+    )
+  }
+}
+
 function applyEngineTypeCreated(p: any): void {
   const db = getDatabase()
   const exists = db.exec('SELECT 1 FROM engine_types WHERE id = ?', [p.engine_type_id])
   if (exists.length > 0 && exists[0].values.length > 0) return
+  const existsByName = db.exec('SELECT 1 FROM engine_types WHERE business_id = ? AND name = ?', [p.business_id, p.name])
+  if (existsByName.length > 0 && existsByName[0].values.length > 0) return
 
   db.run(
-    'INSERT INTO engine_types (id, business_id, name, created_at) VALUES (?, ?, ?, ?)',
+    'INSERT OR IGNORE INTO engine_types (id, business_id, name, created_at) VALUES (?, ?, ?, ?)',
     [p.engine_type_id, p.business_id, p.name, p.created_at]
   )
 }
@@ -918,6 +1367,17 @@ export function stopAutoSync(): void {
   }
 }
 
+function ensureOneTimeVariantResyncRepair(): void {
+  const db = getDatabase()
+  const marker = db.exec('SELECT event_id FROM applied_events WHERE event_id = ?', [VARIANT_RESYNC_REPAIR_MARKER])
+  if (marker.length > 0 && marker[0].values.length > 0) return
+  db.run("DELETE FROM applied_events WHERE event_id NOT LIKE '__variant_resync_repair_%'")
+  db.run("UPDATE sync_state SET cursor = '' WHERE id = 1")
+  db.run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [VARIANT_RESYNC_REPAIR_MARKER, new Date().toISOString()])
+  saveDatabase()
+  safeLog('log', '[AutoStock Desktop] Repair: cursor reset for full re-sync (v4)')
+}
+
 // ============================================
 // Notify Renderer
 // ============================================
@@ -941,7 +1401,7 @@ export async function loginOnline(
 ): Promise<any> {
   const deviceId = getDeviceId()
 
-  const response = await fetch(`${getApiBaseUrl()}/auth/login`, {
+  const response = await fetchWithBaseFallback('/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -998,7 +1458,7 @@ export async function registerOwnerOnline(
 ): Promise<any> {
   const deviceId = getDeviceId()
 
-  const response = await fetch(`${getApiBaseUrl()}/auth/register/owner`, {
+  const response = await fetchWithBaseFallback('/auth/register/owner', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1054,7 +1514,7 @@ export async function registerEmployeeOnline(
 ): Promise<any> {
   const deviceId = getDeviceId()
 
-  const response = await fetch(`${getApiBaseUrl()}/auth/register`, {
+  const response = await fetchWithBaseFallback('/auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1108,7 +1568,7 @@ export async function generateInviteOnline(): Promise<any> {
     throw new Error('Not authenticated')
   }
 
-  let response = await fetch(`${getApiBaseUrl()}/invites/generate`, {
+  let response = await fetchWithBaseFallback('/invites/generate', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1122,7 +1582,7 @@ export async function generateInviteOnline(): Promise<any> {
     if (!refreshed || !accessToken) {
       throw new Error('Authentication expired')
     }
-    response = await fetch(`${getApiBaseUrl()}/invites/generate`, {
+    response = await fetchWithBaseFallback('/invites/generate', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1141,7 +1601,7 @@ export async function generateInviteOnline(): Promise<any> {
 }
 
 export async function validateInviteOnline(code: string): Promise<any> {
-  const response = await fetch(`${getApiBaseUrl()}/invites/validate?code=${encodeURIComponent(code)}`, {
+  const response = await fetchWithBaseFallback(`/invites/validate?code=${encodeURIComponent(code)}`, {
     method: 'GET',
     headers: { 'Content-Type': 'application/json' },
   })
@@ -1241,8 +1701,6 @@ export function restoreSession(): boolean {
   // Start auto sync if we have tokens
   if (accessToken) {
     startAutoSync()
-    // Trigger an immediate sync
-    syncNow().catch(() => {})
   }
 
   return true
