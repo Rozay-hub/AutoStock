@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, ScrollView, Modal,
-  useWindowDimensions,
+  useWindowDimensions, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
@@ -82,6 +82,9 @@ export function NewSaleScreen({ navigation }: any) {
   const [selectedVariantLabel, setSelectedVariantLabel] = useState<string>('');
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [pickerQty, setPickerQty] = useState(1);
+  const [pickerQtyText, setPickerQtyText] = useState('1');
+  const [editingCartQty, setEditingCartQty] = useState<Record<string, string>>({});
+  const [activeQtyInputId, setActiveQtyInputId] = useState<string | null>(null);
 
   const loadData = useCallback(() => {
     if (!businessId) return;
@@ -92,6 +95,8 @@ export function NewSaleScreen({ navigation }: any) {
        ORDER BY name`,
       [businessId]
     );
+    const allProds = query<Product & { is_active: number }>('SELECT id, name, price, cost_price, quantity, is_active FROM products WHERE business_id = ?', [businessId]);
+    console.log(`[DIAG] loadData businessId=${businessId} active=${prods.length} total=${allProds.length}`, allProds.map(p => `${p.name}(qty=${p.quantity},active=${p.is_active})`));
     setProducts(prods);
 
     const setsRaw = query<{ id: string; name: string; price: number }>(
@@ -139,6 +144,7 @@ export function NewSaleScreen({ navigation }: any) {
     setSelectedVariantLabel(options[0].label);
     setSelectedVariantId(options[0].variant_id);
     setPickerQty(1);
+    setPickerQtyText('1');
     setPickerOpen(true);
   };
 
@@ -203,6 +209,7 @@ export function NewSaleScreen({ navigation }: any) {
     setSelectedVariantLabel(options[0].label);
     setSelectedVariantId(null);
     setPickerQty(1);
+    setPickerQtyText('1');
     setPickerOpen(true);
   };
 
@@ -286,6 +293,32 @@ export function NewSaleScreen({ navigation }: any) {
         .filter((item) => item.quantity > 0)
         .map((item) => ({ ...item, subtotal: item.quantity * item.unitPrice }))
     );
+  };
+
+  const setQtyDirect = (cartId: string, qty: number) => {
+    const q = Math.max(1, Math.round(qty));
+    setCart((prev) =>
+      prev.map((item) =>
+        item.id === cartId
+          ? { ...item, quantity: q, subtotal: q * item.unitPrice }
+          : item
+      )
+    );
+    setEditingCartQty((prev) => {
+      const { [cartId]: _, ...rest } = prev;
+      return rest;
+    });
+  };
+
+  const commitCartQtyInput = (cartId: string) => {
+    const raw = editingCartQty[cartId];
+    if (raw === undefined) {
+      setActiveQtyInputId((prev) => (prev === cartId ? null : prev));
+      return;
+    }
+    const val = parseInt(raw, 10);
+    setQtyDirect(cartId, isNaN(val) || val < 1 ? 1 : val);
+    setActiveQtyInputId((prev) => (prev === cartId ? null : prev));
   };
 
   const completeSale = async () => {
@@ -538,6 +571,7 @@ export function NewSaleScreen({ navigation }: any) {
       setCart([]);
       setCustomerName('');
       setSearch('');
+      setEditingCartQty({});
       loadData();
 
       Alert.alert('Sale Complete', `Total: ${formatNaira(total)}`, [
@@ -556,7 +590,11 @@ export function NewSaleScreen({ navigation }: any) {
   const selectedSetVariant = setVariantOptions.find((v) => v.label === selectedVariantLabel);
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 72 : 0}
+    >
       <View style={styles.topBar}>
         <View style={styles.searchRow}>
           <Text style={styles.searchIcon}>Search</Text>
@@ -570,7 +608,7 @@ export function NewSaleScreen({ navigation }: any) {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.sectionTitle}>STEP 1: TAP PRODUCT</Text>
         <View style={styles.grid}>
           {filteredProducts.map((product) => (
@@ -594,7 +632,7 @@ export function NewSaleScreen({ navigation }: any) {
 
       <View style={styles.cart}>
         <Text style={styles.cartTitle}>Current Sale ({cart.length})</Text>
-        <ScrollView style={{ maxHeight: 160 }}>
+        <ScrollView style={{ maxHeight: 160 }} keyboardShouldPersistTaps="handled">
           {cart.map((item) => (
             <View key={item.id} style={styles.cartRow}>
               <View style={{ flex: 1 }}>
@@ -602,9 +640,28 @@ export function NewSaleScreen({ navigation }: any) {
                 <Text style={styles.cartItemMeta}>{formatNaira(item.unitPrice)} x {item.quantity}</Text>
               </View>
               <View style={styles.qtyRow}>
-                <TouchableOpacity style={styles.qtyBtn} onPress={() => updateQty(item.id, -1)}><Text>-</Text></TouchableOpacity>
-                <Text>{item.quantity}</Text>
-                <TouchableOpacity style={styles.qtyBtn} onPress={() => updateQty(item.id, 1)}><Text>+</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.qtyBtn} onPress={() => { setEditingCartQty((prev) => { const { [item.id]: _, ...rest } = prev; return rest; }); updateQty(item.id, -1); }}><Text>-</Text></TouchableOpacity>
+                <TextInput
+                  style={[styles.qtyInput, activeQtyInputId === item.id && styles.qtyInputActive]}
+                  keyboardType="numeric"
+                  selectTextOnFocus
+                  value={editingCartQty[item.id] !== undefined ? editingCartQty[item.id] : String(item.quantity)}
+                  onFocus={() => {
+                    setActiveQtyInputId(item.id);
+                    setEditingCartQty((prev) =>
+                      prev[item.id] !== undefined ? prev : { ...prev, [item.id]: String(item.quantity) }
+                    );
+                  }}
+                  onChangeText={(text) => {
+                    const cleaned = text.replace(/[^0-9]/g, '');
+                    setEditingCartQty((prev) => ({ ...prev, [item.id]: cleaned }));
+                  }}
+                  returnKeyType="done"
+                  blurOnSubmit
+                  onSubmitEditing={() => commitCartQtyInput(item.id)}
+                  onBlur={() => commitCartQtyInput(item.id)}
+                />
+                <TouchableOpacity style={styles.qtyBtn} onPress={() => { setEditingCartQty((prev) => { const { [item.id]: _, ...rest } = prev; return rest; }); updateQty(item.id, 1); }}><Text>+</Text></TouchableOpacity>
               </View>
             </View>
           ))}
@@ -629,8 +686,13 @@ export function NewSaleScreen({ navigation }: any) {
       </View>
 
       <Modal visible={pickerOpen} transparent animationType="slide" onRequestClose={() => setPickerOpen(false)}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 24 : 0}
+        >
           <View style={[styles.modalBody, isTablet && { width: 560 }]}>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalContent}>
             <Text style={styles.modalTitle}>
               {pickerMode === 'product' ? selectedProduct?.name : selectedSet?.name}
             </Text>
@@ -674,11 +736,46 @@ export function NewSaleScreen({ navigation }: any) {
 
             <Text style={styles.modalSubtitle}>STEP 3: QUANTITY</Text>
             <View style={styles.qtyPicker}>
-              <TouchableOpacity style={styles.qtyPill} onPress={() => setPickerQty((q) => Math.max(1, q - 1))}>
+              <TouchableOpacity style={styles.qtyPill} onPress={() => {
+                setPickerQty((q) => {
+                  const newQ = Math.max(1, q - 1);
+                  setPickerQtyText(String(newQ));
+                  return newQ;
+                });
+              }}>
                 <Text style={styles.qtyPillText}>-</Text>
               </TouchableOpacity>
-              <Text style={styles.qtyValue}>{pickerQty}</Text>
-              <TouchableOpacity style={styles.qtyPill} onPress={() => setPickerQty((q) => q + 1)}>
+              <TextInput
+                style={styles.qtyValueInput}
+                keyboardType="numeric"
+                selectTextOnFocus
+                value={pickerQtyText}
+                onChangeText={(text) => {
+                  const cleaned = text.replace(/[^0-9]/g, '');
+                  setPickerQtyText(cleaned);
+                }}
+                onBlur={() => {
+                  const val = parseInt(pickerQtyText, 10);
+                  const qty = isNaN(val) || val < 1 ? 1 : val;
+                  setPickerQty(qty);
+                  setPickerQtyText(String(qty));
+                }}
+                returnKeyType="done"
+                blurOnSubmit
+                onSubmitEditing={() => {
+                  const val = parseInt(pickerQtyText, 10);
+                  const qty = isNaN(val) || val < 1 ? 1 : val;
+                  setPickerQty(qty);
+                  setPickerQtyText(String(qty));
+                }}
+              />
+              <TouchableOpacity style={styles.qtyPill} onPress={() => {
+                setPickerQty((q) => {
+                  const newQ = q + 1;
+                  setPickerQtyText(String(newQ));
+                  return newQ;
+                });
+              }}>
                 <Text style={styles.qtyPillText}>+</Text>
               </TouchableOpacity>
             </View>
@@ -691,10 +788,11 @@ export function NewSaleScreen({ navigation }: any) {
                 <Text style={styles.modalAddText}>Add To Sale</Text>
               </TouchableOpacity>
             </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -739,6 +837,8 @@ const styles = StyleSheet.create({
   cartItemMeta: { fontSize: 12, color: '#64748b' },
   qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   qtyBtn: { width: 26, height: 26, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', alignItems: 'center', justifyContent: 'center' },
+  qtyInput: { width: 52, textAlign: 'center', fontSize: 14, fontWeight: '700', color: '#0f172a', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: '#fff' },
+  qtyInputActive: { borderColor: '#0b6ef9', backgroundColor: '#eff6ff' },
   customerInput: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginTop: 8 },
   footer: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   totalLabel: { fontSize: 11, color: '#64748b' },
@@ -755,6 +855,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 640,
   },
+  modalContent: { paddingBottom: 12 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#0f172a' },
   modalSubtitle: { marginTop: 10, fontSize: 11, color: '#475569', fontWeight: '700', letterSpacing: 0.8 },
   pillsWrap: { marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -770,6 +871,7 @@ const styles = StyleSheet.create({
   qtyPill: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
   qtyPillText: { fontSize: 22, fontWeight: '700', color: '#0b6ef9' },
   qtyValue: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
+  qtyValueInput: { fontSize: 24, fontWeight: '800', color: '#0f172a', textAlign: 'center', minWidth: 50, borderBottomWidth: 2, borderBottomColor: '#0b6ef9', paddingVertical: 2 },
   modalActions: { marginTop: 16, flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   modalCancel: { flex: 1, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 12, alignItems: 'center', paddingVertical: 12 },
   modalCancelText: { color: '#475569', fontWeight: '700' },

@@ -201,14 +201,49 @@ export function NewSalePage() {
     for (const product of productsData) {
       byProduct[product.id] = variants.filter((v) => v.product_id === product.id)
       if (!byProduct[product.id].length) {
-        byProduct[product.id] = [{
-          variant_id: `legacy-${product.id}`,
-          product_id: product.id,
-          label: 'STD',
-          numeric_value: null,
-          price_override: null,
-          quantity: product.quantity,
-        }]
+        const existingAnyState = await query<VariantRow>(
+          `SELECT variant_id, product_id, label, numeric_value, price_override, quantity
+           FROM product_variants
+           WHERE business_id = ? AND product_id = ?
+           ORDER BY CASE label
+             WHEN 'STD' THEN 0
+             WHEN '0.25' THEN 1
+             WHEN '0.50' THEN 2
+             WHEN '0.75' THEN 3
+             WHEN '1.00' THEN 4
+             ELSE 10
+           END, label`,
+          [business.id, product.id]
+        )
+
+        if (existingAnyState.length) {
+          byProduct[product.id] = existingAnyState
+          continue
+        }
+
+        const seededVariantId = uuid()
+        await run(
+          `INSERT OR IGNORE INTO product_variants
+            (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, 'STD', NULL, NULL, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+          [seededVariantId, business.id, product.id, product.quantity || 0]
+        )
+
+        const seededRows = await query<VariantRow>(
+          `SELECT variant_id, product_id, label, numeric_value, price_override, quantity
+           FROM product_variants
+           WHERE business_id = ? AND product_id = ?
+           ORDER BY CASE label
+             WHEN 'STD' THEN 0
+             WHEN '0.25' THEN 1
+             WHEN '0.50' THEN 2
+             WHEN '0.75' THEN 3
+             WHEN '1.00' THEN 4
+             ELSE 10
+           END, label`,
+          [business.id, product.id]
+        )
+        byProduct[product.id] = seededRows
       }
     }
     setProductVariantMap(byProduct)
@@ -287,16 +322,48 @@ export function NewSalePage() {
       return rows
     }
 
-    const fallback: VariantRow[] = [{
-      variant_id: `legacy-${product.id}`,
-      product_id: product.id,
-      label: 'STD',
-      numeric_value: null,
-      price_override: null,
-      quantity: product.quantity,
-    }]
-    setProductVariantMap((prev) => ({ ...prev, [product.id]: fallback }))
-    return fallback
+    const existingAnyState = await query<VariantRow>(
+      `SELECT variant_id, product_id, label, numeric_value, price_override, quantity
+       FROM product_variants
+       WHERE business_id = ? AND product_id = ?
+       ORDER BY CASE label
+         WHEN 'STD' THEN 0
+         WHEN '0.25' THEN 1
+         WHEN '0.50' THEN 2
+         WHEN '0.75' THEN 3
+         WHEN '1.00' THEN 4
+         ELSE 10
+       END, label`,
+      [business.id, product.id]
+    )
+    if (existingAnyState.length > 0) {
+      setProductVariantMap((prev) => ({ ...prev, [product.id]: existingAnyState }))
+      return existingAnyState
+    }
+
+    const seededVariantId = uuid()
+    await run(
+      `INSERT OR IGNORE INTO product_variants
+        (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, 'STD', NULL, NULL, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [seededVariantId, business.id, product.id, product.quantity || 0]
+    )
+    const seededRows = await query<VariantRow>(
+      `SELECT variant_id, product_id, label, numeric_value, price_override, quantity
+       FROM product_variants
+       WHERE business_id = ? AND product_id = ?
+       ORDER BY CASE label
+         WHEN 'STD' THEN 0
+         WHEN '0.25' THEN 1
+         WHEN '0.50' THEN 2
+         WHEN '0.75' THEN 3
+         WHEN '1.00' THEN 4
+         ELSE 10
+       END, label`,
+      [business.id, product.id]
+    )
+    setProductVariantMap((prev) => ({ ...prev, [product.id]: seededRows }))
+    return seededRows
   }
 
   const addToCart = async (product: Product) => {
@@ -919,7 +986,21 @@ export function NewSalePage() {
                       >
                         -
                       </button>
-                      <span className="w-8 text-center">{item.quantity}</span>
+                      <input
+                        type="number"
+                        min="1"
+                        inputMode="numeric"
+                        defaultValue={item.quantity}
+                        key={`qty-${item.id}-${item.quantity}`}
+                        onBlur={(e) => {
+                          const val = parseInt(e.target.value, 10)
+                          updateQuantity(item.id, isNaN(val) || val < 1 ? 1 : Math.round(val))
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                        }}
+                        className="w-12 text-center bg-transparent border border-gray-300 rounded px-1 py-0.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
                       <button
                         onClick={() => updateQuantity(item.id, item.quantity + 1)}
                         className="w-8 h-8 flex items-center justify-center bg-gray-200 rounded"
