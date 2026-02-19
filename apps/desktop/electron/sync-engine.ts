@@ -9,7 +9,8 @@ const REMOTE_PAGE_SIZE = 500
 const MAX_REMOTE_PAGES = 20
 const SYNC_INTERVAL_MS = 60 * 1000
 const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500
-const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_15_v4'
+const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_16_v5'
+const FULL_STATE_PUSH_MARKER = '__desktop_full_state_push_2026_02_19_v1'
 const EVENT_APPLY_ORDER: Record<string, number> = {
   BUSINESS_UPDATED: 5,
   PAYMENT_DETAILS_UPDATED: 5,
@@ -434,6 +435,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     }
     const businessId = authResult[0].values[0][0] as string
     ensureOneTimeVariantResyncRepair()
+    ensureOneTimeFullStatePush(businessId, deviceId)
 
     // Get pending events
     const pendingResult = db.exec(
@@ -462,6 +464,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     let token = accessToken as string
     let nextCursor = cursor
     let ackLastSeq = 0
+    let appliedAnyRemoteEvents = false
 
     for (let page = 0; page < MAX_REMOTE_PAGES; page += 1) {
       const syncPayload = buildSyncRequestPayload({
@@ -510,11 +513,16 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
 
       if (syncResponse.events && syncResponse.events.length > 0) {
         await applyRemoteEventsWithRetry(syncResponse.events)
+        appliedAnyRemoteEvents = true
       }
 
       if (!syncResponse.events || syncResponse.events.length < REMOTE_PAGE_SIZE) {
         break
       }
+    }
+
+    if (appliedAnyRemoteEvents || events.length > 0) {
+      recalculateProductQuantitiesFromVariants(businessId)
     }
 
     if (ackLastSeq > 0) {
@@ -548,6 +556,157 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     isSyncing = false
     notifyRenderer('sync:status-changed', { isSyncing: false })
   }
+}
+
+function ensureOneTimeFullStatePush(businessId: string, deviceId: string): void {
+  const db = getDatabase()
+  const marker = db.exec('SELECT event_id FROM applied_events WHERE event_id = ?', [FULL_STATE_PUSH_MARKER])
+  if (marker.length > 0 && marker[0].values.length > 0) return
+
+  const crypto = require('crypto')
+  let nextSeq = getNextSeq()
+  let queued = 0
+
+  const queueEvent = (eventType: string, payload: any, createdAt?: string) => {
+    db.run(
+      `INSERT INTO sync_outbox (event_id, business_id, device_id, seq, event_type, payload_json, created_at, status, retry_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
+      [
+        crypto.randomUUID(),
+        businessId,
+        deviceId,
+        nextSeq++,
+        eventType,
+        JSON.stringify(payload),
+        createdAt || new Date().toISOString(),
+      ]
+    )
+    queued += 1
+  }
+
+  const labelRows = db.exec(
+    `SELECT id, label, numeric_value, is_active, created_at, updated_at
+     FROM business_variant_labels
+     WHERE business_id = ?`,
+    [businessId]
+  )
+  if (labelRows.length > 0) {
+    for (const row of labelRows[0].values) {
+      queueEvent(
+        'VARIANT_LABEL_CREATED',
+        {
+          id: String(row[0]),
+          business_id: businessId,
+          label: String(row[1]),
+          numeric_value: row[2] === null ? null : Number(row[2]),
+          is_active: Number(row[3]) === 1,
+          created_at: String(row[4] || row[5] || new Date().toISOString()),
+        },
+        String(row[5] || row[4] || new Date().toISOString())
+      )
+    }
+  }
+
+  const productRows = db.exec(
+    `SELECT id, engine_type_id, name, type, price, cost_price, quantity, is_active, created_at, updated_at
+     FROM products
+     WHERE business_id = ?`,
+    [businessId]
+  )
+  if (productRows.length > 0) {
+    for (const row of productRows[0].values) {
+      const productId = String(row[0])
+      const createdAt = String(row[8] || row[9] || new Date().toISOString())
+      const updatedAt = String(row[9] || row[8] || new Date().toISOString())
+
+      queueEvent(
+        'PRODUCT_CREATED',
+        {
+          product_id: productId,
+          business_id: businessId,
+          engine_type_id: row[1] ? String(row[1]) : null,
+          name: String(row[2] || ''),
+          type: String(row[3] || 'other'),
+          price: Number(row[4] || 0),
+          cost_price: Number(row[5] || 0),
+          quantity: Number(row[6] || 0),
+          is_active: Number(row[7]) === 1,
+          created_at: createdAt,
+        },
+        createdAt
+      )
+
+      queueEvent(
+        'PRODUCT_UPDATED',
+        {
+          product_id: productId,
+          business_id: businessId,
+          engine_type_id: row[1] ? String(row[1]) : null,
+          name: String(row[2] || ''),
+          type: String(row[3] || 'other'),
+          price: Number(row[4] || 0),
+          cost_price: Number(row[5] || 0),
+          is_active: Number(row[7]) === 1,
+          updated_at: updatedAt,
+        },
+        updatedAt
+      )
+    }
+  }
+
+  const variantRows = db.exec(
+    `SELECT variant_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at
+     FROM product_variants
+     WHERE business_id = ?`,
+    [businessId]
+  )
+  if (variantRows.length > 0) {
+    for (const row of variantRows[0].values) {
+      const variantId = String(row[0])
+      const productId = String(row[1])
+      const createdAt = String(row[7] || row[8] || new Date().toISOString())
+      const updatedAt = String(row[8] || row[7] || new Date().toISOString())
+
+      queueEvent(
+        'PRODUCT_VARIANT_CREATED',
+        {
+          variant_id: variantId,
+          business_id: businessId,
+          product_id: productId,
+          label: String(row[2] || 'STD'),
+          numeric_value: row[3] === null ? null : Number(row[3]),
+          price_override: row[4] === null ? null : Number(row[4]),
+          quantity: Number(row[5] || 0),
+          is_active: Number(row[6]) === 1,
+          created_at: createdAt,
+        },
+        createdAt
+      )
+
+      queueEvent(
+        'PRODUCT_VARIANT_UPDATED',
+        {
+          variant_id: variantId,
+          business_id: businessId,
+          product_id: productId,
+          label: String(row[2] || 'STD'),
+          numeric_value: row[3] === null ? null : Number(row[3]),
+          price_override: row[4] === null ? null : Number(row[4]),
+          quantity: Number(row[5] || 0),
+          is_active: Number(row[6]) === 1,
+          updated_at: updatedAt,
+        },
+        updatedAt
+      )
+    }
+  }
+
+  db.run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [
+    FULL_STATE_PUSH_MARKER,
+    new Date().toISOString(),
+  ])
+  saveDatabase()
+  safeLog('log', `[AutoStock Desktop] One-time full state push queued ${queued} events`)
 }
 
 // ============================================
@@ -587,7 +746,7 @@ async function applyRemoteEvent(event: any): Promise<void> {
       applySaleCreated(payload)
       break
     case 'INVENTORY_MOVEMENT_CREATED':
-      applyInventoryMovement(payload)
+      applyInventoryMovement(payload, event.business_id)
       break
     case 'EMPLOYEE_DEACTIVATED':
       applyEmployeeDeactivated(payload)
@@ -934,21 +1093,24 @@ function applySaleCreated(p: any): void {
   }
 }
 
-function applyInventoryMovement(p: any): void {
+function applyInventoryMovement(p: any, fallbackBusinessId?: string): void {
   const db = getDatabase()
-  ensureUserExists(p.performed_by_user_id, p.business_id, 'employee')
+  const qtyResult = db.exec('SELECT business_id, quantity FROM products WHERE id = ?', [p.product_id])
+  if (qtyResult.length === 0 || qtyResult[0].values.length === 0) {
+    throw new Error(`dependency_missing:product:${String(p?.product_id || '')}`)
+  }
+  const productBusinessId = String(qtyResult[0].values[0][0] || '')
+  const businessId = String(p.business_id || fallbackBusinessId || productBusinessId || '')
+  if (!businessId) {
+    throw new Error('dependency_missing:business')
+  }
+  ensureUserExists(p.performed_by_user_id, businessId, 'employee')
 
   // Check for duplicate movement_id in inventory_logs
   const exists = db.exec('SELECT 1 FROM inventory_logs WHERE id = ?', [p.movement_id])
   if (exists.length > 0 && exists[0].values.length > 0) return
 
-  // Get current quantity
-  const qtyResult = db.exec('SELECT quantity FROM products WHERE id = ?', [p.product_id])
-  if (qtyResult.length === 0 || qtyResult[0].values.length === 0) {
-    throw new Error(`dependency_missing:product:${String(p?.product_id || '')}`)
-  }
-
-  const currentQty = qtyResult[0].values[0][0] as number
+  const currentQty = qtyResult[0].values[0][1] as number
   const incomingVariantId = p.variant_id ? String(p.variant_id) : null
   const incomingVariantLabel = p.variant_label ? String(p.variant_label) : null
   let appliedVariantId: string | null = null
@@ -957,7 +1119,7 @@ function applyInventoryMovement(p: any): void {
       `SELECT variant_id
        FROM product_variants
        WHERE variant_id = ? AND business_id = ? AND product_id = ?`,
-      [incomingVariantId, p.business_id, p.product_id]
+      [incomingVariantId, businessId, p.product_id]
     )
     if (byId.length > 0 && byId[0].values.length > 0) {
       appliedVariantId = String(byId[0].values[0][0])
@@ -969,7 +1131,7 @@ function applyInventoryMovement(p: any): void {
        FROM product_variants
        WHERE business_id = ? AND product_id = ? AND label = ?
        LIMIT 1`,
-      [p.business_id, p.product_id, incomingVariantLabel]
+      [businessId, p.product_id, incomingVariantLabel]
     )
     if (byLabel.length > 0 && byLabel[0].values.length > 0) {
       appliedVariantId = String(byLabel[0].values[0][0])
@@ -980,7 +1142,7 @@ function applyInventoryMovement(p: any): void {
       `INSERT OR IGNORE INTO product_variants
        (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
        VALUES (?, ?, ?, ?, NULL, NULL, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-      [incomingVariantId, p.business_id, p.product_id, incomingVariantLabel || 'STD']
+      [incomingVariantId, businessId, p.product_id, incomingVariantLabel || 'STD']
     )
     appliedVariantId = incomingVariantId
   }
@@ -1009,6 +1171,20 @@ function applyInventoryMovement(p: any): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
     [p.movement_id, p.product_id, action, Math.abs(p.qty_delta), currentQty, newQty,
      p.performed_by_user_id, p.note, appliedVariantId, p.created_at]
+  )
+}
+
+function recalculateProductQuantitiesFromVariants(businessId: string): void {
+  const db = getDatabase()
+  db.run(
+    `UPDATE products
+     SET quantity = COALESCE(
+       (SELECT SUM(pv.quantity) FROM product_variants pv WHERE pv.product_id = products.id AND pv.is_active = 1),
+       quantity
+     ),
+     updated_at = CURRENT_TIMESTAMP
+     WHERE business_id = ?`,
+    [businessId]
   )
 }
 
@@ -1371,11 +1547,10 @@ function ensureOneTimeVariantResyncRepair(): void {
   const db = getDatabase()
   const marker = db.exec('SELECT event_id FROM applied_events WHERE event_id = ?', [VARIANT_RESYNC_REPAIR_MARKER])
   if (marker.length > 0 && marker[0].values.length > 0) return
-  db.run("DELETE FROM applied_events WHERE event_id NOT LIKE '__variant_resync_repair_%'")
   db.run("UPDATE sync_state SET cursor = '' WHERE id = 1")
   db.run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [VARIANT_RESYNC_REPAIR_MARKER, new Date().toISOString()])
   saveDatabase()
-  safeLog('log', '[AutoStock Desktop] Repair: cursor reset for full re-sync (v4)')
+  safeLog('log', '[AutoStock Desktop] Repair: cursor reset for full re-sync (v5)')
 }
 
 // ============================================

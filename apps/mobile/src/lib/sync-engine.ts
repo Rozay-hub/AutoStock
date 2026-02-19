@@ -7,7 +7,7 @@ const REMOTE_PAGE_SIZE = 500;
 const MAX_REMOTE_PAGES = 20;
 const SYNC_INTERVAL_MS = 60 * 1000;
 const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500;
-const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_15_v4';
+const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_16_v5';
 
 let syncTimer: ReturnType<typeof setInterval> | null = null;
 let immediateSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -358,6 +358,9 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
 
     if (appliedAnyRemoteEvents) {
       backfillSaleItemCostsAndProfit();
+    }
+    if (appliedAnyRemoteEvents || events.length > 0) {
+      recalculateProductQuantitiesFromVariants(businessId);
     }
 
     run(
@@ -923,6 +926,19 @@ function syncProductQuantity(productId: string): void {
   run('UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [total, productId]);
 }
 
+function recalculateProductQuantitiesFromVariants(businessId: string): void {
+  run(
+    `UPDATE products
+     SET quantity = COALESCE(
+       (SELECT SUM(pv.quantity) FROM product_variants pv WHERE pv.product_id = products.id AND pv.is_active = 1),
+       quantity
+     ),
+     updated_at = CURRENT_TIMESTAMP
+     WHERE business_id = ?`,
+    [businessId]
+  );
+}
+
 function applyInventoryResetAll(p: any): void {
   if (!p?.business_id) return;
   const resetAt = p.reset_at || new Date().toISOString();
@@ -1102,9 +1118,7 @@ function notifyStatusChanged(): void {
 function ensureOneTimeVariantResyncRepair(): void {
   const marker = getOne<{ event_id: string }>('SELECT event_id FROM applied_events WHERE event_id = ?', [VARIANT_RESYNC_REPAIR_MARKER]);
   if (marker?.event_id) return;
-  // Keep any existing repair markers, only delete event tracking rows
-  run("DELETE FROM applied_events WHERE event_id NOT LIKE '__variant_resync_repair_%'");
   run("UPDATE sync_state SET cursor = '' WHERE id = 1");
   run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [VARIANT_RESYNC_REPAIR_MARKER, new Date().toISOString()]);
-  console.log('[AutoStock Mobile] Repair: cursor reset for full re-sync (v4)');
+  console.log('[AutoStock Mobile] Repair: cursor reset for full re-sync (v5)');
 }
