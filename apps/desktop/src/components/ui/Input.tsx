@@ -17,7 +17,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         {label && (
           <label
             htmlFor={inputId}
-            className="block text-sm font-medium text-gray-700 mb-1"
+            className="mb-1 block text-sm font-medium text-text-primary"
           >
             {label}
           </label>
@@ -34,17 +34,17 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             ref={ref}
             id={inputId}
             className={`
-              block w-full rounded-xl border bg-white/80 shadow-sm
+              block w-full rounded-xl border shadow-sm text-body text-text-primary
               transition-colors duration-200
-              focus:outline-none focus:ring-2 focus:ring-offset-1
-              disabled:bg-gray-100 disabled:cursor-not-allowed
+              focus:outline-none focus:ring-2 focus:ring-primary-600
+              disabled:bg-slate-100 disabled:cursor-not-allowed
               ${error
-                ? 'border-danger-500 focus:ring-danger-500'
-                : 'border-white/70 focus:ring-primary-400 focus:border-primary-500'
+                ? 'border-danger-500 bg-danger-50 focus:ring-danger-500'
+                : 'border-border bg-slate-100 focus:border-primary-600'
               }
               ${leftIcon ? 'pl-10' : 'pl-4'}
               ${rightIcon ? 'pr-10' : 'pr-4'}
-              py-2.5 text-base
+              py-2.5
               ${className}
             `}
             {...props}
@@ -58,11 +58,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         </div>
 
         {error && (
-          <p className="mt-1 text-sm text-danger-500">{error}</p>
+          <p className="mt-1 text-sm text-danger-600">{error}</p>
         )}
 
         {hint && !error && (
-          <p className="mt-1 text-sm text-gray-500">{hint}</p>
+          <p className="mt-1 text-sm text-slate-500">{hint}</p>
         )}
       </div>
     )

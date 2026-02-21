@@ -1,10 +1,11 @@
 import React from 'react';
-import { ActivityIndicator, View, Text, useWindowDimensions, Platform } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { NavigationContainer } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
+import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -26,117 +27,239 @@ import { EmployeesScreen } from './src/screens/EmployeesScreen';
 import { VariantLabelsScreen } from './src/screens/VariantLabelsScreen';
 import { CustomersScreen } from './src/screens/CustomersScreen';
 import { getApiUrl } from './src/lib/api';
+import { getSyncStatus, type SyncStatus } from './src/lib/sync-engine';
+import { colorTokens, touchTokens, typographyTokens } from './src/theme/tokens';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
-const headerStyle = {
-  backgroundColor: '#ffffff',
+const NAV_HEADER_STYLE = {
+  backgroundColor: colorTokens.panelSurface,
   elevation: 0,
   shadowOpacity: 0,
   borderBottomWidth: 1,
-  borderBottomColor: '#f0f1f3',
+  borderBottomColor: colorTokens.borderSubtle,
 };
 
-function TabIcon({ icon, focused }: { icon: string; focused: boolean }) {
+const TAB_BADGE_STYLE = {
+  backgroundColor: colorTokens.warning,
+  color: '#ffffff',
+  fontWeight: '700' as const,
+};
+
+const APP_THEME = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    primary: colorTokens.brandPrimary,
+    background: colorTokens.surfaceBase,
+    card: colorTokens.panelSurface,
+    text: colorTokens.textPrimary,
+    border: colorTokens.borderDefault,
+    notification: colorTokens.warning,
+  },
+};
+
+type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
+
+function TabIcon({
+  name,
+  activeName,
+  focused,
+}: {
+  name: IoniconName;
+  activeName?: IoniconName;
+  focused: boolean;
+}) {
   return (
-    <Text style={{ fontSize: 22, opacity: focused ? 1 : 0.5 }}>{icon}</Text>
+    <View style={[styles.tabIconShell, focused ? styles.tabIconShellActive : styles.tabIconShellIdle]}>
+      <Ionicons
+        name={focused && activeName ? activeName : name}
+        size={22}
+        color={focused ? colorTokens.brandPrimary : colorTokens.textDim}
+      />
+    </View>
+  );
+}
+
+function SyncStatusPill({ status }: { status: SyncStatus }) {
+  const dotStyle = status.pendingCount > 0 ? styles.syncDotWarning : styles.syncDotSuccess;
+  return (
+    <View style={styles.syncPill}>
+      <View style={[styles.syncDot, dotStyle]} />
+      <Text style={styles.syncPillText}>
+        {status.pendingCount > 0 ? `${status.pendingCount} pending` : 'Synced'}
+      </Text>
+    </View>
+  );
+}
+
+function SyncTopBar({
+  status,
+  variant,
+}: {
+  status: SyncStatus;
+  variant: 'offline' | 'pending' | 'synced';
+}) {
+  const statusText = variant === 'offline'
+    ? `Offline | Pending ${status.pendingCount}`
+    : variant === 'pending'
+      ? `Pending ${status.pendingCount}`
+      : 'Synced';
+  return (
+    <View
+      style={[
+        styles.syncTopBar,
+        variant === 'synced' ? styles.syncTopBarOnline : styles.syncTopBarWarning,
+      ]}
+    >
+      <Text style={styles.syncTopBarText}>{statusText}</Text>
+    </View>
   );
 }
 
 function MainTabs() {
   const { user } = useAuth();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isTablet = width >= 768;
+  const [syncStatus, setSyncStatus] = React.useState<SyncStatus>(getSyncStatus());
+  const [showSyncedPulse, setShowSyncedPulse] = React.useState(false);
+  const pulseTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasShownInitialPulseRef = React.useRef(false);
+  const prevUnsyncedRef = React.useRef<boolean>(false);
+
+  React.useEffect(() => {
+    const id = setInterval(() => setSyncStatus(getSyncStatus()), 1500);
+    return () => clearInterval(id);
+  }, []);
+
+  const clearPulseTimer = React.useCallback(() => {
+    if (pulseTimeoutRef.current) {
+      clearTimeout(pulseTimeoutRef.current);
+      pulseTimeoutRef.current = null;
+    }
+  }, []);
+
+  const triggerSyncedPulse = React.useCallback(() => {
+    clearPulseTimer();
+    setShowSyncedPulse(true);
+    pulseTimeoutRef.current = setTimeout(() => {
+      setShowSyncedPulse(false);
+      pulseTimeoutRef.current = null;
+    }, 1800);
+  }, [clearPulseTimer]);
+
+  React.useEffect(() => {
+    return () => clearPulseTimer();
+  }, [clearPulseTimer]);
+
+  const isOnline = syncStatus.isOnline !== false;
+  const hasPending = syncStatus.pendingCount > 0;
+  const isUnsynced = !isOnline || hasPending;
+
+  React.useEffect(() => {
+    if (!hasShownInitialPulseRef.current && isOnline && !hasPending) {
+      hasShownInitialPulseRef.current = true;
+      triggerSyncedPulse();
+    }
+
+    if (prevUnsyncedRef.current && !isUnsynced) {
+      triggerSyncedPulse();
+    }
+
+    if (isUnsynced) {
+      setShowSyncedPulse(false);
+      clearPulseTimer();
+    }
+
+    prevUnsyncedRef.current = isUnsynced;
+  }, [isOnline, hasPending, isUnsynced, triggerSyncedPulse, clearPulseTimer]);
+
+  const topBarVariant: 'offline' | 'pending' | 'synced' | null = !isOnline
+    ? 'offline'
+    : hasPending
+      ? 'pending'
+      : showSyncedPulse
+        ? 'synced'
+        : null;
+
+  const labelStyle = isTablet ? styles.tabLabelTablet : styles.tabLabelPhone;
+  const headerTitleStyle = isTablet ? styles.headerTitleTablet : styles.headerTitlePhone;
+  const tabBarBaseStyle = isTablet ? styles.tabBarTablet : styles.tabBarPhone;
+  const tabBarStyle = [tabBarBaseStyle, { paddingBottom: Math.max(8, insets.bottom), paddingHorizontal: 10 }];
 
   return (
-    <Tab.Navigator
-      screenOptions={{
-        tabBarActiveTintColor: '#0b6ef9',
-        tabBarInactiveTintColor: '#9ca3af',
-        tabBarLabelStyle: {
-          fontSize: isTablet ? 13 : 11,
-          fontWeight: '600',
-          marginTop: -2,
-        },
-        tabBarIconStyle: {
-          marginBottom: -4,
-        },
-        tabBarStyle: {
-          height: Platform.OS === 'android' ? 64 : 84,
-          paddingTop: 6,
-          paddingBottom: Platform.OS === 'android' ? 10 : 28,
-          backgroundColor: '#ffffff',
-          borderTopWidth: 1,
-          borderTopColor: '#e5e7eb',
-          elevation: 8,
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: -2 },
-          shadowOpacity: 0.06,
-          shadowRadius: 8,
-        },
-        headerStyle,
-        headerTitleStyle: {
-          fontWeight: '700',
-          color: '#0c1220',
-          fontSize: isTablet ? 20 : 17,
-        },
-      }}
-    >
-            <Tab.Screen
-        name="Dashboard"
-        component={user?.role === 'owner' ? DashboardScreen : EmployeeHomeScreen}
-        options={{
-          tabBarLabel: 'Home',
-          tabBarIcon: ({ focused }) => <TabIcon icon="🏠" focused={focused} />,
-        }}
-      />
-      <Tab.Screen
-        name="NewSale"
-        component={NewSaleScreen}
-        options={{
-          title: 'New Sale',
-          tabBarLabel: 'Sell',
-          tabBarIcon: ({ focused }) => <TabIcon icon="💰" focused={focused} />,
-        }}
-      />
-      <Tab.Screen
-        name="Products"
-        component={ProductsScreen}
-        options={{
-          tabBarLabel: 'Products',
-          tabBarIcon: ({ focused }) => <TabIcon icon="📦" focused={focused} />,
-        }}
-      />
-      <Tab.Screen
-        name="History"
-        component={SalesHistoryScreen}
-        options={{
-          title: 'Sales History',
-          tabBarLabel: 'Sales',
-          tabBarIcon: ({ focused }) => <TabIcon icon="📋" focused={focused} />,
-        }}
-      />
-      {user?.role === 'owner' && (
-        <Tab.Screen
-          name="Customers"
-          component={CustomersScreen}
-          options={{
-            title: 'Customers',
-            tabBarLabel: 'Customers',
-            tabBarIcon: ({ focused }) => <TabIcon icon="👥" focused={focused} />,
+    <View style={styles.tabsShell}>
+      <View style={{ paddingTop: insets.top }}>
+        {topBarVariant ? <SyncTopBar status={syncStatus} variant={topBarVariant} /> : null}
+      </View>
+      <View style={styles.tabsBody}>
+        <Tab.Navigator
+          screenOptions={{
+            tabBarActiveTintColor: colorTokens.brandPrimary,
+            tabBarInactiveTintColor: colorTokens.textDim,
+            tabBarLabelStyle: labelStyle,
+            tabBarIconStyle: styles.tabIconOffset,
+            tabBarStyle,
+            tabBarItemStyle: styles.tabBarItem,
+            tabBarHideOnKeyboard: true,
+            headerStyle: NAV_HEADER_STYLE,
+            headerStatusBarHeight: 0,
+            headerTitleStyle,
+            headerRight: () => <SyncStatusPill status={syncStatus} />,
           }}
-        />
-      )}
-      <Tab.Screen
-        name="Settings"
-        component={SettingsScreen}
-        options={{
-          tabBarLabel: 'More',
-          tabBarIcon: ({ focused }) => <TabIcon icon="⚙️" focused={focused} />,
-        }}
-      />
-    </Tab.Navigator>
+        >
+          <Tab.Screen
+            name="Dashboard"
+            component={user?.role === 'owner' ? DashboardScreen : EmployeeHomeScreen}
+            options={{
+              headerShown: false,
+              tabBarLabel: 'Home',
+              tabBarIcon: ({ focused }) => <TabIcon name="home-outline" activeName="home" focused={focused} />,
+            }}
+          />
+          <Tab.Screen
+            name="NewSale"
+            component={NewSaleScreen}
+            options={{
+              title: 'New Sale',
+              tabBarLabel: 'Sell',
+              tabBarIcon: ({ focused }) => <TabIcon name="card-outline" activeName="card" focused={focused} />,
+              tabBarBadge: syncStatus.pendingCount > 0 ? syncStatus.pendingCount : undefined,
+              tabBarBadgeStyle: TAB_BADGE_STYLE,
+            }}
+          />
+          <Tab.Screen
+            name="Products"
+            component={ProductsScreen}
+            options={{
+              tabBarLabel: 'Products',
+              tabBarIcon: ({ focused }) => <TabIcon name="cube-outline" activeName="cube" focused={focused} />,
+            }}
+          />
+          <Tab.Screen
+            name="History"
+            component={SalesHistoryScreen}
+            options={{
+              title: 'Sales History',
+              tabBarLabel: 'Sales',
+              tabBarIcon: ({ focused }) => <TabIcon name="receipt-outline" activeName="receipt" focused={focused} />,
+            }}
+          />
+          <Tab.Screen
+            name="Settings"
+            component={SettingsScreen}
+            options={{
+              tabBarLabel: 'More',
+              tabBarIcon: ({ focused }) => <TabIcon name="settings-outline" activeName="settings" focused={focused} />,
+              tabBarBadge: syncStatus.pendingCount > 0 ? syncStatus.pendingCount : undefined,
+              tabBarBadgeStyle: TAB_BADGE_STYLE,
+            }}
+          />
+        </Tab.Navigator>
+      </View>
+    </View>
   );
 }
 
@@ -144,12 +267,13 @@ function RootNavigator() {
   const { user, isInitialized } = useAuth();
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
+  const headerTitleStyle = isTablet ? styles.headerTitleTablet : styles.headerTitlePhone;
 
   if (!isInitialized) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f5f7fb' }}>
-        <Text style={{ fontSize: 28, fontWeight: '700', color: '#0b6ef9', marginBottom: 16 }}>AutoStock</Text>
-        <ActivityIndicator size="large" color="#0b6ef9" />
+      <View style={styles.bootContainer}>
+        <Text style={styles.bootBrand}>AutoStock</Text>
+        <ActivityIndicator size="large" color={colorTokens.brandPrimary} />
       </View>
     );
   }
@@ -157,14 +281,10 @@ function RootNavigator() {
   return (
     <Stack.Navigator
       screenOptions={{
-        headerStyle,
-        headerTitleStyle: {
-          fontWeight: '700',
-          color: '#0c1220',
-          fontSize: isTablet ? 20 : 17,
-        },
+        headerStyle: NAV_HEADER_STYLE,
+        headerTitleStyle,
         headerBackTitle: 'Back',
-        headerTintColor: '#0b6ef9',
+        headerTintColor: colorTokens.brandPrimary,
       }}
     >
       {user ? (
@@ -178,6 +298,7 @@ function RootNavigator() {
           <Stack.Screen name="BusinessSettings" component={BusinessSettingsScreen} options={{ title: 'Business Settings' }} />
           <Stack.Screen name="Employees" component={EmployeesScreen} options={{ title: 'Employees' }} />
           <Stack.Screen name="VariantLabels" component={VariantLabelsScreen} options={{ title: 'Variant Labels' }} />
+          <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: 'Customers' }} />
         </>
       ) : (
         <>
@@ -198,7 +319,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <NavigationContainer>
+        <NavigationContainer theme={APP_THEME}>
           <StatusBar style="dark" />
           <RootNavigator />
         </NavigationContainer>
@@ -207,5 +328,121 @@ export default function App() {
   );
 }
 
-
+const styles = StyleSheet.create({
+  bootContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: colorTokens.surfaceBase,
+  },
+  bootBrand: {
+    fontSize: 28,
+    fontWeight: '700',
+    color: colorTokens.brandPrimary,
+    marginBottom: 16,
+  },
+  tabsShell: { flex: 1, backgroundColor: colorTokens.surfaceBg },
+  tabsBody: { flex: 1 },
+  syncTopBar: {
+    height: 24,
+    paddingHorizontal: 24,
+    justifyContent: 'center',
+    borderBottomWidth: 1,
+  },
+  syncTopBarOnline: {
+    backgroundColor: colorTokens.success,
+    borderBottomColor: colorTokens.success,
+  },
+  syncTopBarWarning: {
+    backgroundColor: colorTokens.warning,
+    borderBottomColor: colorTokens.warning,
+  },
+  syncTopBarText: {
+    fontSize: typographyTokens.meta,
+    fontWeight: '600',
+    color: '#ffffff',
+  },
+  headerTitlePhone: {
+    fontWeight: '700',
+    color: colorTokens.textPrimary,
+    fontSize: 17,
+  },
+  headerTitleTablet: {
+    fontWeight: '700',
+    color: colorTokens.textPrimary,
+    fontSize: 20,
+  },
+  tabBarPhone: {
+    height: Platform.OS === 'android' ? 86 : 92,
+    paddingTop: 8,
+    paddingBottom: Platform.OS === 'android' ? 10 : 12,
+    backgroundColor: colorTokens.panelSurface,
+    borderTopWidth: 1,
+    borderTopColor: colorTokens.borderDefault,
+    elevation: 6,
+  },
+  tabBarTablet: {
+    height: Platform.OS === 'android' ? 94 : 104,
+    paddingTop: 8,
+    paddingBottom: Platform.OS === 'android' ? 12 : 14,
+    backgroundColor: colorTokens.panelSurface,
+    borderTopWidth: 1,
+    borderTopColor: colorTokens.borderDefault,
+    elevation: 6,
+  },
+  tabBarItem: {
+    minHeight: touchTokens.minTarget,
+    paddingVertical: 2,
+  },
+  tabLabelPhone: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  tabLabelTablet: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  tabIconOffset: {
+    marginBottom: 0,
+  },
+  tabIconShell: {
+    width: touchTokens.tabIcon,
+    height: touchTokens.tabIcon,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabIconShellActive: {
+    backgroundColor: '#eaf2ff',
+  },
+  tabIconShellIdle: {
+    backgroundColor: '#f8fafc',
+  },
+  syncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colorTokens.surfaceBase,
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
+    marginRight: 4,
+  },
+  syncDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 6,
+  },
+  syncDotSuccess: { backgroundColor: colorTokens.success },
+  syncDotWarning: { backgroundColor: colorTokens.warning },
+  syncPillText: {
+    fontSize: typographyTokens.meta,
+    color: '#334155',
+    fontWeight: '700',
+  },
+});
 

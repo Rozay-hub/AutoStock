@@ -123,7 +123,8 @@ export default function App() {
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/inventory/engine-types" element={<EngineTypesPage />} />
               <Route path="/reconciliation" element={<ReconciliationPage />} />
-              <Route path="/reports" element={<ReportsPage />} />
+              <Route path="/reports" element={<Navigate to="/reports/valuation" replace />} />
+              <Route path="/reports/valuation" element={<ReportsPage />} />
               <Route path="/settings/business" element={<BusinessSettingsPage />} />
               <Route path="/settings/payment" element={<PaymentSettingsPage />} />
               <Route path="/settings/employees" element={<EmployeesPage />} />

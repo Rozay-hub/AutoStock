@@ -4,16 +4,12 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
-import { getSyncStatus, syncNow } from '../lib/sync-engine';
-import { getApiUrl } from '../lib/api';
 import { getOne, query, run, generateUUID } from '../lib/db';
 import { emitInventoryResetApplied } from '../lib/sync-events';
 
 export function SettingsScreen({ navigation }: any) {
   const { user, businessId, businessName, isOffline, logout } = useAuth();
   const isOwner = user?.role === 'owner';
-  const syncStatus = getSyncStatus();
-  const [syncing, setSyncing] = useState(false);
   const [resettingInventory, setResettingInventory] = useState(false);
   const [localBusinessName, setLocalBusinessName] = useState(businessName || '-');
   const { width } = useWindowDimensions();
@@ -26,23 +22,6 @@ export function SettingsScreen({ navigation }: any) {
       setLocalBusinessName(row?.name || businessName || '-');
     }, [businessId, businessName])
   );
-
-  const handleSync = async () => {
-    setSyncing(true);
-    const result = await syncNow();
-    setSyncing(false);
-    if (result.success) {
-      Alert.alert('Sync Complete', 'All data synced successfully');
-    } else {
-      if (result.error === 'Authentication expired') {
-        Alert.alert('Session Expired', 'Please log in online again.', [
-          { text: 'OK', onPress: logout },
-        ]);
-      } else {
-        Alert.alert('Sync Failed', result.error || 'Unknown error');
-      }
-    }
-  };
 
   const handleLogout = () => {
     Alert.alert('Logout', 'Are you sure you want to log out?', [
@@ -136,48 +115,6 @@ export function SettingsScreen({ navigation }: any) {
         </View>
       </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>SERVER</Text>
-        <View style={styles.card}>
-          <SettingRow label="API Base URL" value={getApiUrl()} isLast />
-        </View>
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>SYNC DIAGNOSTICS</Text>
-        <View style={styles.card}>
-          <View style={styles.syncStats}>
-            <View style={styles.syncStatItem}>
-              <Text style={[styles.syncStatValue, syncStatus.pendingCount > 0 && { color: '#f59e0b' }]}>{syncStatus.pendingCount}</Text>
-              <Text style={styles.syncStatLabel}>Pending</Text>
-            </View>
-            <View style={styles.syncStatDivider} />
-            <View style={styles.syncStatItem}>
-              <Text style={[styles.syncStatValue, syncStatus.failedCount > 0 && { color: '#ef4444' }]}>{syncStatus.failedCount}</Text>
-              <Text style={styles.syncStatLabel}>Failed</Text>
-            </View>
-            <View style={styles.syncStatDivider} />
-            <View style={styles.syncStatItem}>
-              <Text style={styles.syncStatValue}>
-                {syncStatus.lastSyncAt
-                  ? new Date(syncStatus.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                  : '-'}
-              </Text>
-              <Text style={styles.syncStatLabel}>Last Sync</Text>
-            </View>
-          </View>
-
-          <TouchableOpacity
-            style={[styles.syncBtn, syncing && { opacity: 0.7 }]}
-            onPress={handleSync}
-            disabled={syncing}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.syncBtnText}>{syncing ? 'Syncing...' : 'Sync Now'}</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
       {isOwner && (
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>MANAGEMENT</Text>
@@ -257,17 +194,6 @@ const styles = StyleSheet.create({
   rowBorder: { borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
   rowLabel: { fontSize: 14, color: '#6b7280', flex: 1 },
   rowValue: { fontSize: 14, fontWeight: '600', color: '#0c1220', maxWidth: '65%', textAlign: 'right' },
-  syncStats: { flexDirection: 'row', padding: 16 },
-  syncStatItem: { flex: 1, alignItems: 'center' },
-  syncStatDivider: { width: 1, backgroundColor: '#f3f4f6' },
-  syncStatValue: { fontSize: 18, fontWeight: '800', color: '#0c1220' },
-  syncStatLabel: { fontSize: 11, color: '#6b7280', marginTop: 2 },
-  syncBtn: {
-    backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 14,
-    alignItems: 'center', margin: 14, marginTop: 4,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
-  },
-  syncBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   logoutBtn: {
     backgroundColor: '#fff', borderRadius: 16, paddingVertical: 16, alignItems: 'center',
     marginTop: 20, borderWidth: 1.5, borderColor: '#fecaca',

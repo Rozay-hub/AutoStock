@@ -2,11 +2,15 @@ import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, useWindowDimensions, Alert,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { query, getOne } from '../lib/db';
 import { formatNaira } from '../lib/currency';
 import { syncNow, getSyncStatus, type SyncStatus } from '../lib/sync-engine';
+import { colorTokens, typographyTokens } from '../theme/tokens';
+
+type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
 export function DashboardScreen({ navigation }: any) {
   const { businessId, businessName, user, isOffline } = useAuth();
@@ -108,7 +112,6 @@ export function DashboardScreen({ navigation }: any) {
     );
     setOutstandingCreditCustomers(outstandingRow?.c ?? 0);
 
-    // Employee sales breakdown (owner only)
     if (user?.role === 'owner') {
       const weekStart = new Date();
       weekStart.setDate(weekStart.getDate() - weekStart.getDay());
@@ -177,51 +180,76 @@ export function DashboardScreen({ navigation }: any) {
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#0b6ef9']} />}
+      contentContainerStyle={[styles.container, isTablet && styles.containerTablet, { paddingTop: 16, paddingBottom: 40 }]}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colorTokens.brandPrimary]} />}
     >
+      <View style={styles.screenHeader}>
+        <Text style={styles.screenTitle}>Dashboard</Text>
+        {syncStatus && (
+          <View style={styles.inlineSyncPill}>
+            <View
+              style={[
+                styles.inlineSyncDot,
+                { backgroundColor: syncStatus.pendingCount > 0 ? colorTokens.warning : colorTokens.success },
+              ]}
+            />
+            <Text style={styles.inlineSyncText}>
+              {syncStatus.pendingCount > 0 ? `${syncStatus.pendingCount} pending` : 'Synced'}
+            </Text>
+          </View>
+        )}
+      </View>
+
       {isOffline && (
         <View style={styles.offlineBanner}>
-          <Text style={styles.offlineIcon}>📡</Text>
-          <Text style={styles.offlineText}>Offline mode — changes will sync when connected</Text>
+          <Ionicons name="cloud-offline-outline" size={16} color="#92400e" style={styles.offlineIcon} />
+          <Text style={styles.offlineText}>Offline mode - changes will sync when connected</Text>
         </View>
       )}
 
-      {/* Greeting */}
       <View style={styles.greetingArea}>
         <View>
           <Text style={styles.greeting}>{timeGreeting()},</Text>
           <Text style={styles.userName}>{user?.full_name}</Text>
         </View>
         <View style={styles.businessBadge}>
-          <Text style={styles.businessIcon}>🏪</Text>
+          <Ionicons name="business-outline" size={14} color={colorTokens.textMuted} style={styles.businessIcon} />
           <Text style={styles.businessLabel} numberOfLines={1}>{businessName}</Text>
         </View>
       </View>
 
-      {/* Stats Grid */}
       <View style={[styles.grid, isTablet && styles.gridTablet]}>
-        <StatCard icon="💰" label="Today's Sales" value={String(todaySales)} accent="#0b6ef9" bg="#eef4ff" />
-        <StatCard icon="📈" label="Revenue" value={formatNaira(todayRevenue)} accent="#059669" bg="#ecfdf5" />
-        <StatCard icon="💵" label="Profit" value={formatNaira(todayProfit)} accent="#059669" bg="#ecfdf5" />
-        <StatCard icon="📦" label="Products" value={String(productCount)} accent="#7c3aed" bg="#f3f0ff" />
-        <StatCard icon="⚠️" label="Low Stock" value={String(lowStock)} accent="#d97706" bg="#fffbeb" />
-        <StatCard icon="🔴" label="Negative" value={String(negativeStock)} accent="#ef4444" bg="#fef2f2" />
+        <StatCard title="Sales Today" label="Completed sales" value={String(todaySales)} accent={colorTokens.brandPrimary} bg="#eaf2ff" />
+        <StatCard title="Revenue Today" label="Gross revenue" value={formatNaira(todayRevenue)} accent={colorTokens.success} bg="#ecfdf5" />
+        <StatCard title="Profit Today" label="Net profit" value={formatNaira(todayProfit)} accent={colorTokens.success} bg="#ecfdf5" />
+        <StatCard title="Products" label="Active products" value={String(productCount)} accent={colorTokens.brandPrimary} bg="#eef2ff" />
+        <StatCard title="Low Stock" label="Needs restock" value={String(lowStock)} accent={colorTokens.warning} bg="#fffbeb" />
+        <StatCard
+          title="Negative Stock"
+          label="Needs reconciliation"
+          value={String(negativeStock)}
+          accent={colorTokens.danger}
+          bg="#fef2f2"
+          onPress={negativeStock > 0 ? () => navigation.navigate('Reconciliation') : undefined}
+          dimmed={negativeStock === 0}
+        />
       </View>
 
-      {/* Negative stock alert */}
-      {negativeStock > 0 && (
-        <TouchableOpacity style={styles.alertCard} onPress={() => navigation.navigate('Reconciliation')} activeOpacity={0.7}>
-          <View style={styles.alertLeft}>
-            <Text style={styles.alertIcon}>🔴</Text>
-            <View>
-              <Text style={styles.alertTitle}>{negativeStock} variant(s) with negative stock</Text>
-              <Text style={styles.alertSub}>Tap to review and fix stock counts</Text>
-            </View>
-          </View>
-          <Text style={styles.alertArrow}>→</Text>
-        </TouchableOpacity>
-      )}
+      <Text style={styles.sectionTitle}>Priority Actions</Text>
+      <View style={[styles.actionsRow, isTablet && { gap: 16 }]}>
+        <QuickActionCard
+          icon="people-outline"
+          title="Customers"
+          subtitle="View customer list"
+          onPress={() => navigation.navigate('Customers')}
+        />
+        <QuickActionCard
+          icon="bar-chart-outline"
+          title="Inventory Valuation"
+          subtitle="Open valuation report"
+          onPress={() => navigation.navigate('Reports')}
+        />
+      </View>
 
       <TouchableOpacity
         style={styles.creditCard}
@@ -232,24 +260,6 @@ export function DashboardScreen({ navigation }: any) {
         <Text style={styles.creditValue}>{outstandingCreditCustomers}</Text>
       </TouchableOpacity>
 
-      {/* Quick Actions */}
-      <Text style={styles.sectionTitle}>Quick Actions</Text>
-      <View style={[styles.actionsRow, isTablet && { gap: 16 }]}>
-        <TouchableOpacity style={styles.actionCard} onPress={() => navigation.navigate('NewSale')} activeOpacity={0.7}>
-          <Text style={styles.actionIcon}>🛒</Text>
-          <Text style={styles.actionLabel}>New Sale</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.actionCard} onPress={() => navigation.navigate('Products')} activeOpacity={0.7}>
-          <Text style={styles.actionIcon}>➕</Text>
-          <Text style={styles.actionLabel}>Add Product</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.actionCard} onPress={() => navigation.navigate('History')} activeOpacity={0.7}>
-          <Text style={styles.actionIcon}>📋</Text>
-          <Text style={styles.actionLabel}>View Sales</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Employee Sales Breakdown (owner only) */}
       {user?.role === 'owner' && employeeBreakdown.length > 0 && (
         <View style={styles.empCard}>
           <Text style={styles.empTitle}>Employee Sales (Week)</Text>
@@ -266,155 +276,229 @@ export function DashboardScreen({ navigation }: any) {
         </View>
       )}
 
-      {/* Sync Status */}
-      {syncStatus && (
-        <View style={styles.syncCard}>
-          <View style={styles.syncHeader}>
-            <Text style={styles.syncTitle}>Sync Status</Text>
-            <View style={[
-              styles.syncDot,
-              { backgroundColor: syncStatus.pendingCount === 0 ? '#22c55e' : '#f59e0b' },
-            ]} />
-          </View>
-          <View style={styles.syncDetails}>
-            <View style={styles.syncStat}>
-              <Text style={styles.syncStatValue}>{syncStatus.pendingCount}</Text>
-              <Text style={styles.syncStatLabel}>Pending</Text>
-            </View>
-            <View style={styles.syncStat}>
-              <Text style={styles.syncStatValue}>{syncStatus.failedCount}</Text>
-              <Text style={styles.syncStatLabel}>Failed</Text>
-            </View>
-            <View style={styles.syncStat}>
-              <Text style={styles.syncStatValue}>
-                {syncStatus.lastSyncAt ? new Date(syncStatus.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Never'}
-              </Text>
-              <Text style={styles.syncStatLabel}>Last Sync</Text>
-            </View>
-          </View>
-          <TouchableOpacity style={styles.syncButton} onPress={onRefresh} activeOpacity={0.7}>
-            <Text style={styles.syncButtonText}>🔄 Sync Now</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
       <View style={{ height: 24 }} />
     </ScrollView>
   );
 }
 
-function StatCard({ icon, label, value, accent, bg }: { icon: string; label: string; value: string; accent: string; bg: string }) {
+function StatCard({
+  title,
+  label,
+  value,
+  accent,
+  bg,
+  onPress,
+  dimmed,
+}: {
+  title: string;
+  label: string;
+  value: string;
+  accent: string;
+  bg: string;
+  onPress?: () => void;
+  dimmed?: boolean;
+}) {
+  const cardStyle = [styles.stat, { backgroundColor: bg }, dimmed && styles.statDimmed];
+
+  if (onPress) {
+    return (
+      <TouchableOpacity style={cardStyle} onPress={onPress} activeOpacity={0.8}>
+        <Text style={styles.statTitle}>{title}</Text>
+        <Text style={[styles.statValue, { color: accent }]}>{value}</Text>
+        <Text style={styles.statLabel}>{label}</Text>
+      </TouchableOpacity>
+    );
+  }
+
   return (
-    <View style={[styles.stat, { backgroundColor: bg }]}>
-      <Text style={styles.statIcon}>{icon}</Text>
+    <View style={cardStyle}>
+      <Text style={styles.statTitle}>{title}</Text>
       <Text style={[styles.statValue, { color: accent }]}>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
     </View>
   );
 }
 
+function QuickActionCard({
+  icon,
+  title,
+  subtitle,
+  onPress,
+}: {
+  icon: IoniconName;
+  title: string;
+  subtitle: string;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity style={styles.actionCard} onPress={onPress} activeOpacity={0.75}>
+      <View style={styles.actionIconShell}>
+        <Ionicons name={icon} size={20} color={colorTokens.brandPrimary} style={styles.actionIcon} />
+      </View>
+      <Text style={styles.actionLabel}>{title}</Text>
+      <Text style={styles.actionSub}>{subtitle}</Text>
+    </TouchableOpacity>
+  );
+}
+
 const styles = StyleSheet.create({
-  scroll: { flex: 1, backgroundColor: '#f0f4fa' },
-  container: { padding: 16, paddingBottom: 32 },
+  scroll: { flex: 1, backgroundColor: colorTokens.surfaceBase },
+  container: { paddingHorizontal: 24 },
   containerTablet: { paddingHorizontal: 32 },
+  screenHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  screenTitle: {
+    fontSize: typographyTokens.sectionHeading,
+    fontWeight: '700',
+    color: colorTokens.textPrimary,
+  },
+  inlineSyncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colorTokens.panelSurface,
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
+    gap: 6,
+  },
+  inlineSyncDot: { width: 8, height: 8, borderRadius: 4 },
+  inlineSyncText: {
+    fontSize: typographyTokens.meta,
+    fontWeight: '700',
+    color: colorTokens.textPrimary,
+  },
   offlineBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: '#fef3c7', padding: 12, borderRadius: 12, marginBottom: 16,
-    borderWidth: 1, borderColor: '#fde68a',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#fffbeb',
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#fcd34d',
   },
-  offlineIcon: { fontSize: 16 },
-  offlineText: { color: '#92400e', fontSize: 13, fontWeight: '500', flex: 1 },
+  offlineIcon: { marginTop: 1 },
+  offlineText: { color: '#92400e', fontSize: typographyTokens.body, fontWeight: '500', flex: 1 },
   greetingArea: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start',
-    marginBottom: 20,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 16,
   },
-  greeting: { fontSize: 15, color: '#6b7280' },
-  userName: { fontSize: 24, fontWeight: '800', color: '#0c1220', letterSpacing: -0.5 },
+  greeting: { fontSize: typographyTokens.body, color: colorTokens.textMuted },
+  userName: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary, letterSpacing: -0.5 },
   businessBadge: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: '#fff', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colorTokens.panelSurface,
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
     maxWidth: 160,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
   },
-  businessIcon: { fontSize: 14 },
-  businessLabel: { fontSize: 12, fontWeight: '600', color: '#374151' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  businessLabel: { fontSize: typographyTokens.meta, fontWeight: '600', color: colorTokens.textPrimary },
+  businessIcon: { marginTop: 1 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 4 },
   gridTablet: { gap: 16 },
   stat: {
-    width: '47%', borderRadius: 16, padding: 14, minHeight: 90,
+    width: '48%',
+    borderRadius: 16,
+    padding: 14,
+    minHeight: 108,
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
     justifyContent: 'space-between',
   },
-  statIcon: { fontSize: 24, marginBottom: 8 },
-  statValue: { fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
-  statLabel: { fontSize: 12, color: '#6b7280', marginTop: 2, fontWeight: '500' },
+  statDimmed: { opacity: 0.7 },
+  statTitle: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, fontWeight: '700' },
+  statValue: { fontSize: 22, fontWeight: '800', letterSpacing: -0.5, marginTop: 2 },
+  statLabel: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 2, fontWeight: '500' },
   alertCard: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: '#fff', borderRadius: 14, padding: 16, marginTop: 16,
-    borderLeftWidth: 4, borderLeftColor: '#ef4444',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colorTokens.panelSurface,
+    borderRadius: 14,
+    padding: 16,
+    marginTop: 16,
+    borderLeftWidth: 4,
+    borderLeftColor: colorTokens.danger,
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
   },
   alertLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
-  alertIcon: { fontSize: 20 },
-  alertTitle: { fontSize: 14, fontWeight: '700', color: '#0c1220' },
-  alertSub: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-  alertArrow: { fontSize: 18, color: '#9ca3af' },
-  creditCard: {
-    marginTop: 12,
-    backgroundColor: '#fff',
+  alertSymbol: { fontSize: 16, color: colorTokens.danger, fontWeight: '800', width: 16, textAlign: 'center' },
+  alertTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary },
+  alertSub: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 2 },
+  alertChevron: { fontSize: 17, fontWeight: '700', color: colorTokens.textMuted },
+  sectionTitle: { fontSize: typographyTokens.heading, fontWeight: '700', color: colorTokens.textPrimary, marginTop: 20, marginBottom: 12 },
+  actionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 2 },
+  actionCard: {
+    width: '48%',
+    minHeight: 132,
+    backgroundColor: colorTokens.panelSurface,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#dbeafe',
+    borderColor: colorTokens.borderDefault,
+    padding: 16,
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  },
+  actionIconShell: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#eaf2ff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionIcon: { marginTop: 1 },
+  actionLabel: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary },
+  actionSub: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 2 },
+  creditCard: {
+    marginTop: 14,
+    backgroundColor: colorTokens.panelSurface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
     paddingHorizontal: 14,
     paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 1,
   },
-  creditLabel: { fontSize: 13, color: '#1e293b', fontWeight: '600' },
-  creditValue: { fontSize: 22, color: '#0b6ef9', fontWeight: '800' },
-  sectionTitle: {
-    fontSize: 16, fontWeight: '700', color: '#0c1220', marginTop: 24, marginBottom: 12,
-  },
-  actionsRow: { flexDirection: 'row', gap: 12 },
-  actionCard: {
-    flex: 1, backgroundColor: '#fff', borderRadius: 14, padding: 16,
-    alignItems: 'center', gap: 8,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
-  },
-  actionIcon: { fontSize: 28 },
-  actionLabel: { fontSize: 12, fontWeight: '600', color: '#374151' },
-  syncCard: {
-    backgroundColor: '#fff', borderRadius: 16, padding: 18, marginTop: 20,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
-  },
-  syncHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
-  syncTitle: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
-  syncDot: { width: 10, height: 10, borderRadius: 5 },
-  syncDetails: { flexDirection: 'row', gap: 16, marginBottom: 14 },
-  syncStat: { flex: 1, alignItems: 'center' },
-  syncStatValue: { fontSize: 16, fontWeight: '700', color: '#0c1220' },
-  syncStatLabel: { fontSize: 11, color: '#6b7280', marginTop: 2 },
-  syncButton: {
-    backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12,
-    alignItems: 'center',
-  },
-  syncButtonText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  creditLabel: { fontSize: typographyTokens.body, color: colorTokens.textPrimary, fontWeight: '600' },
+  creditValue: { fontSize: 22, color: colorTokens.brandPrimary, fontWeight: '800' },
   empCard: {
-    backgroundColor: '#fff', borderRadius: 16, padding: 18, marginTop: 20,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
+    backgroundColor: colorTokens.panelSurface,
+    borderRadius: 16,
+    padding: 18,
+    marginTop: 20,
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
   },
-  empTitle: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
-  empSubtitle: { fontSize: 12, color: '#6b7280', marginBottom: 14 },
+  empTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary },
+  empSubtitle: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginBottom: 14 },
   empRow: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#f3f4f6',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: colorTokens.borderDefault,
   },
-  empName: { fontSize: 14, fontWeight: '600', color: '#0c1220' },
-  empSales: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-  empRevenue: { fontSize: 14, fontWeight: '700', color: '#0c1220' },
+  empName: { fontSize: typographyTokens.body, fontWeight: '600', color: colorTokens.textPrimary },
+  empSales: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 2 },
+  empRevenue: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary },
 });
+

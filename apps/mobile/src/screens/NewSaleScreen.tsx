@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, ScrollView, Modal,
-  useWindowDimensions, KeyboardAvoidingView, Platform, Keyboard,
+  useWindowDimensions, KeyboardAvoidingView, Platform, Keyboard, Vibration,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import * as SecureStore from 'expo-secure-store';
 import { useAuth } from '../context/AuthContext';
 import { query, transact, generateUUID, ensureProductVariantsForProduct } from '../lib/db';
 import { formatNaira } from '../lib/currency';
 import { emitSaleCreated, emitInventoryMovement, emitCustomerCreated } from '../lib/sync-events';
+import { getSyncStatus } from '../lib/sync-engine';
+import { colorTokens, typographyTokens } from '../theme/tokens';
 
 interface Product {
   id: string;
@@ -66,6 +69,7 @@ interface CartItem {
   quantity: number;
   unitPrice: number;
   subtotal: number;
+  availableStock?: number;
   setItems?: SetComponent[];
   setVariantMap?: Record<string, ProductVariant>;
 }
@@ -73,7 +77,7 @@ interface CartItem {
 type PickerMode = 'product' | 'set';
 
 export function NewSaleScreen({ navigation }: any) {
-  const { businessId, user } = useAuth();
+  const { businessId, user, isOffline } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [sets, setSets] = useState<SetRow[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -98,6 +102,10 @@ export function NewSaleScreen({ navigation }: any) {
   const [editingCartQty, setEditingCartQty] = useState<Record<string, string>>({});
   const [activeQtyInputId, setActiveQtyInputId] = useState<string | null>(null);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [creditPinModalVisible, setCreditPinModalVisible] = useState(false);
+  const [creditPinInput, setCreditPinInput] = useState('');
+  const [creditOverrideGrantedFor, setCreditOverrideGrantedFor] = useState<string | null>(null);
+  const cartLiftStyle = useMemo(() => ({ bottom: keyboardOffset }), [keyboardOffset]);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -161,6 +169,44 @@ export function NewSaleScreen({ navigation }: any) {
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
+  useEffect(() => {
+    if (!businessId) return;
+    let active = true;
+    const key = `autostock:new-sale-ui:${businessId}`;
+    SecureStore.getItemAsync(key).then((raw) => {
+      if (!active || !raw) return;
+      try {
+        const parsed = JSON.parse(raw) as {
+          cart?: CartItem[];
+          customerName?: string;
+          paymentMethod?: string;
+          search?: string;
+        };
+        if (Array.isArray(parsed.cart)) setCart(parsed.cart);
+        if (typeof parsed.customerName === 'string') setCustomerName(parsed.customerName);
+        if (typeof parsed.paymentMethod === 'string') setPaymentMethod(parsed.paymentMethod);
+        if (typeof parsed.search === 'string') setSearch(parsed.search);
+      } catch {}
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [businessId]);
+
+  useEffect(() => {
+    if (!businessId) return;
+    const key = `autostock:new-sale-ui:${businessId}`;
+    SecureStore.setItemAsync(
+      key,
+      JSON.stringify({
+        cart,
+        customerName,
+        paymentMethod,
+        search,
+      })
+    ).catch(() => {});
+  }, [businessId, cart, customerName, paymentMethod, search]);
+
   const filteredProducts = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
   const filteredSets = sets.filter((s) => s.name.toLowerCase().includes(search.toLowerCase()));
   const customerSuggestions = useMemo(() => {
@@ -170,6 +216,46 @@ export function NewSaleScreen({ navigation }: any) {
       .filter((c) => c.is_blocked !== 1 && c.name.toLowerCase().includes(q))
       .slice(0, 5);
   }, [customerName, customers]);
+  const total = cart.reduce((sum, item) => sum + item.subtotal, 0);
+  const selectedCustomer = customerName.trim()
+    ? customers.find((c) => c.name.toLowerCase() === customerName.trim().toLowerCase()) || null
+    : null;
+  const isCreditPayment = paymentMethod.toLowerCase() === 'credit';
+  const customerDebt = Number(selectedCustomer?.credit_balance ?? 0);
+  const customerLimit = Number(selectedCustomer?.credit_limit ?? 0);
+  const projectedDebt = customerDebt + total;
+  const exceedsCreditThreshold = isCreditPayment && !!selectedCustomer && customerLimit > 0 && projectedDebt > customerLimit;
+  const creditGuardKey = `${selectedCustomer?.id || 'none'}:${total.toFixed(2)}:${paymentMethod.toLowerCase()}`;
+  const creditOverrideGranted = creditOverrideGrantedFor === creditGuardKey;
+  const requiresCreditOverride = exceedsCreditThreshold && !creditOverrideGranted;
+
+  useEffect(() => {
+    setCreditOverrideGrantedFor(null);
+  }, [customerName, paymentMethod, total]);
+
+  const resolveAdminPin = () => {
+    const owner = query<{ phone: string | null }>(
+      `SELECT phone
+       FROM users
+       WHERE business_id = ? AND role = 'owner'
+       ORDER BY created_at ASC
+       LIMIT 1`,
+      [businessId]
+    )[0];
+    const digits = String(owner?.phone || '').replace(/[^0-9]/g, '');
+    return digits.length >= 4 ? digits.slice(-4) : '0000';
+  };
+
+  const confirmCreditOverride = () => {
+    const expected = resolveAdminPin();
+    if (creditPinInput !== expected) {
+      Alert.alert('Invalid PIN', 'Admin PIN is incorrect.');
+      return;
+    }
+    setCreditOverrideGrantedFor(creditGuardKey);
+    setCreditPinInput('');
+    setCreditPinModalVisible(false);
+  };
 
   const openProductPicker = (product: Product) => {
     if (!businessId) return;
@@ -263,6 +349,10 @@ export function NewSaleScreen({ navigation }: any) {
     if (pickerMode === 'product' && selectedProduct) {
       const variant = productVariantOptions.find((v) => v.label === selectedVariantLabel);
       if (!variant) return;
+      if ((variant.quantity || 0) <= 0) {
+        Alert.alert('Out of Stock', 'This variant is currently out of stock.');
+        return;
+      }
       const unitPrice = variant.price_override ?? selectedProduct.price;
       const existing = cart.find(
         (c) => c.type === 'product' && c.productId === selectedProduct.id && c.variantId === variant.variant_id
@@ -288,6 +378,7 @@ export function NewSaleScreen({ navigation }: any) {
             quantity: pickerQty,
             unitPrice: unitPrice,
             subtotal: unitPrice * pickerQty,
+            availableStock: variant.quantity,
           },
         ]);
       }
@@ -323,6 +414,7 @@ export function NewSaleScreen({ navigation }: any) {
             quantity: pickerQty,
             unitPrice: selectedSet.price,
             subtotal: selectedSet.price * pickerQty,
+            availableStock: selected.available,
             setItems: selectedSet.items,
             setVariantMap: selected.variantsByProduct,
           },
@@ -410,12 +502,17 @@ export function NewSaleScreen({ navigation }: any) {
             const limit = Number(existing.credit_limit ?? 0);
             const projected = customerBalanceBefore + total;
             if (limit > 0 && projected - limit > 0.0001) {
-              Alert.alert(
-                'Credit Limit Exceeded',
-                `${existing.name} credit limit is ${formatNaira(limit)}, current balance is ${formatNaira(customerBalanceBefore)}.`
-              );
-              setCompleting(false);
-              return;
+              const existingGuardKey = `${existing.id}:${total.toFixed(2)}:credit`;
+              if (creditOverrideGrantedFor !== existingGuardKey) {
+                Alert.alert(
+                  'Credit Limit Exceeded',
+                  `${existing.name} credit limit is ${formatNaira(limit)}. Admin PIN override is required.`
+                );
+                setCreditPinModalVisible(true);
+                setCompleting(false);
+                return;
+              }
+              setCreditOverrideGrantedFor(existingGuardKey);
             }
           }
         } else {
@@ -432,6 +529,13 @@ export function NewSaleScreen({ navigation }: any) {
             createdAt: now,
           };
         }
+      }
+
+      if (requiresCreditOverride) {
+        Alert.alert('Admin PIN Required', 'This credit sale requires admin PIN override.');
+        setCreditPinModalVisible(true);
+        setCompleting(false);
+        return;
       }
 
       queries.push({
@@ -791,12 +895,19 @@ export function NewSaleScreen({ navigation }: any) {
       setCustomerName('');
       setSearch('');
       setEditingCartQty({});
+      setCreditPinInput('');
+      setCreditPinModalVisible(false);
+      setCreditOverrideGrantedFor(null);
       loadData();
 
       Alert.alert('Sale Complete', `Total: ${formatNaira(total)}`, [
         { text: 'Receipt', onPress: () => navigation.navigate('SaleDetail', { saleId }) },
         { text: 'OK' },
       ]);
+      const syncStatus = getSyncStatus();
+      if (syncEmitError || syncStatus.isOnline === false || isOffline) {
+        Vibration.vibrate(20);
+      }
       if (syncEmitError) {
         Alert.alert('Sync Pending', `Sale was saved locally. Sync will retry automatically. (${syncEmitError})`);
       }
@@ -807,9 +918,9 @@ export function NewSaleScreen({ navigation }: any) {
     }
   };
 
-  const total = cart.reduce((sum, item) => sum + item.subtotal, 0);
-
   const selectedSetVariant = setVariantOptions.find((v) => v.label === selectedVariantLabel);
+  const syncStatus = getSyncStatus();
+  const saveOffline = isOffline || syncStatus.isOnline === false;
 
   return (
     <KeyboardAvoidingView
@@ -823,7 +934,7 @@ export function NewSaleScreen({ navigation }: any) {
           <TextInput
             style={styles.searchInput}
             placeholder="Find product or set"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor={colorTokens.textDim}
             value={search}
             onChangeText={setSearch}
           />
@@ -833,33 +944,71 @@ export function NewSaleScreen({ navigation }: any) {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.sectionTitle}>STEP 1: TAP PRODUCT</Text>
         <View style={styles.grid}>
-          {filteredProducts.map((product) => (
-            <TouchableOpacity key={product.id} style={styles.card} onPress={() => openProductPicker(product)}>
-              <Text style={styles.cardName}>{product.name}</Text>
-              <Text style={styles.cardPrice}>{formatNaira(product.price)}</Text>
-            </TouchableOpacity>
-          ))}
+          {filteredProducts.map((product) => {
+            const isZeroStock = product.quantity <= 0;
+            const isLowStock = product.quantity > 0 && product.quantity <= 5;
+            return (
+              <TouchableOpacity
+                key={product.id}
+                style={[styles.card, isLowStock && styles.cardLowStock, isZeroStock && styles.cardDisabled]}
+                onPress={() => openProductPicker(product)}
+                disabled={isZeroStock}
+              >
+                <View style={styles.cardHeaderRow}>
+                  <Text style={styles.cardName}>{product.name}</Text>
+                  {isLowStock && <Text style={styles.lowStockBadge}>Low</Text>}
+                </View>
+                <Text style={styles.cardMeta}>Stock: {product.quantity}</Text>
+                <Text style={styles.cardPrice}>{formatNaira(product.price)}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
-        <Text style={[styles.sectionTitle, { marginTop: 16 }]}>SETS</Text>
+        <Text style={[styles.sectionTitle, styles.sectionTitleSpaced]}>SETS</Text>
         <View style={styles.grid}>
-          {filteredSets.map((setItem) => (
-            <TouchableOpacity key={setItem.id} style={styles.card} onPress={() => openSetPicker(setItem)}>
-              <Text style={styles.cardName}>{setItem.name}</Text>
-              <Text style={styles.cardPrice}>{formatNaira(setItem.price)}</Text>
-            </TouchableOpacity>
-          ))}
+          {filteredSets.map((setItem) => {
+            const availableEstimate = Math.min(
+              ...setItem.items.map((component) => {
+                const prod = products.find((p) => p.id === component.product_id);
+                return Math.floor((prod?.quantity || 0) / Math.max(1, component.qty_required || 1));
+              })
+            );
+            const isZeroStock = !Number.isFinite(availableEstimate) || availableEstimate <= 0;
+            const isLowStock = availableEstimate > 0 && availableEstimate <= 2;
+            return (
+              <TouchableOpacity
+                key={setItem.id}
+                style={[styles.card, isLowStock && styles.cardLowStock, isZeroStock && styles.cardDisabled]}
+                onPress={() => openSetPicker(setItem)}
+                disabled={isZeroStock}
+              >
+                <View style={styles.cardHeaderRow}>
+                  <Text style={styles.cardName}>{setItem.name}</Text>
+                  {isLowStock && <Text style={styles.lowStockBadge}>Low</Text>}
+                </View>
+                <Text style={styles.cardMeta}>Available: {isZeroStock ? 0 : availableEstimate}</Text>
+                <Text style={styles.cardPrice}>{formatNaira(setItem.price)}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </ScrollView>
 
-      <View style={[styles.cart, keyboardOffset > 0 && { bottom: keyboardOffset }]}>
+      <View style={[styles.cart, keyboardOffset > 0 && cartLiftStyle]}>
         <Text style={styles.cartTitle}>Current Sale ({cart.length})</Text>
-        <ScrollView style={{ maxHeight: 160 }} keyboardShouldPersistTaps="handled">
+        <ScrollView style={styles.cartList} keyboardShouldPersistTaps="handled">
           {cart.map((item) => (
-            <View key={item.id} style={styles.cartRow}>
-              <View style={{ flex: 1 }}>
+            <View
+              key={item.id}
+              style={[styles.cartRow, (item.availableStock ?? 0) >= 0 && item.quantity > (item.availableStock ?? 0) && styles.cartRowOversell]}
+            >
+              <View style={styles.flex1}>
                 <Text style={styles.cartItemName}>{item.name}</Text>
                 <Text style={styles.cartItemMeta}>{formatNaira(item.unitPrice)} x {item.quantity}</Text>
+                {(item.availableStock ?? 0) >= 0 && item.quantity > (item.availableStock ?? 0) && (
+                  <Text style={styles.oversellText}>Oversell quantity in cart</Text>
+                )}
               </View>
               <View style={styles.qtyRow}>
                 <TouchableOpacity style={styles.qtyBtn} onPress={() => { setEditingCartQty((prev) => { const { [item.id]: _, ...rest } = prev; return rest; }); updateQty(item.id, -1); }}><Text>-</Text></TouchableOpacity>
@@ -892,7 +1041,7 @@ export function NewSaleScreen({ navigation }: any) {
         <TextInput
           style={styles.customerInput}
           placeholder="Customer name (optional)"
-          placeholderTextColor="#9ca3af"
+          placeholderTextColor={colorTokens.textDim}
           value={customerName}
           onChangeText={setCustomerName}
         />
@@ -907,7 +1056,7 @@ export function NewSaleScreen({ navigation }: any) {
                 <Text style={styles.customerSuggestionName}>{customer.name}</Text>
                 {(customer.phone || customer.business_name) && (
                   <Text style={styles.customerSuggestionMeta}>
-                    {[customer.phone, customer.business_name].filter(Boolean).join(' • ')}
+                    {[customer.phone, customer.business_name].filter(Boolean).join(' | ')}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -927,16 +1076,68 @@ export function NewSaleScreen({ navigation }: any) {
             </TouchableOpacity>
           ))}
         </View>
+        {exceedsCreditThreshold && (
+          <View style={styles.creditWarningBox}>
+            <Text style={styles.creditWarningTitle}>Credit threshold exceeded</Text>
+            <Text style={styles.creditWarningMeta}>
+              Limit {formatNaira(customerLimit)} | Debt {formatNaira(customerDebt)} | Projected {formatNaira(projectedDebt)}
+            </Text>
+            {!creditOverrideGranted && (
+              <TouchableOpacity style={styles.creditOverrideBtn} onPress={() => setCreditPinModalVisible(true)}>
+                <Text style={styles.creditOverrideBtnText}>Admin PIN Override</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
         <View style={styles.footer}>
           <View>
             <Text style={styles.totalLabel}>Total</Text>
-            <Text style={styles.totalValue}>{formatNaira(total)}</Text>
+            <Text style={[styles.totalValue, requiresCreditOverride && styles.totalValueDanger]}>{formatNaira(total)}</Text>
           </View>
-          <TouchableOpacity style={styles.completeBtn} onPress={completeSale} disabled={completing || cart.length === 0}>
-            <Text style={styles.completeBtnText}>{completing ? 'Processing...' : 'Complete Sale'}</Text>
+          <TouchableOpacity
+            style={[styles.completeBtn, requiresCreditOverride && styles.completeBtnDisabled]}
+            onPress={completeSale}
+            disabled={completing || cart.length === 0 || requiresCreditOverride}
+          >
+            <Text style={styles.completeBtnText}>
+              {completing ? 'Processing...' : requiresCreditOverride ? 'Admin PIN Required' : saveOffline ? 'Save to Device' : 'Complete Sale'}
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
+
+      <Modal visible={creditPinModalVisible} transparent animationType="fade" onRequestClose={() => setCreditPinModalVisible(false)}>
+        <View style={styles.pinModalOverlay}>
+          <View style={[styles.pinModalBody, isTablet && styles.pinModalBodyTablet]}>
+            <Text style={styles.pinModalTitle}>Admin PIN Override</Text>
+            <Text style={styles.pinModalMeta}>
+              Enter admin PIN to continue this credit sale.
+            </Text>
+            <TextInput
+              style={styles.pinInput}
+              value={creditPinInput}
+              onChangeText={(text) => setCreditPinInput(text.replace(/[^0-9]/g, '').slice(0, 4))}
+              placeholder="4-digit PIN"
+              placeholderTextColor={colorTokens.textDim}
+              keyboardType="numeric"
+              secureTextEntry
+              maxLength={4}
+            />
+            <View style={styles.pinActions}>
+              <TouchableOpacity style={styles.pinCancel} onPress={() => setCreditPinModalVisible(false)}>
+                <Text style={styles.pinCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.pinConfirm, creditPinInput.length < 4 && styles.pinConfirmDisabled]}
+                disabled={creditPinInput.length < 4}
+                onPress={confirmCreditOverride}
+              >
+                <Text style={styles.pinConfirmText}>Confirm</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={pickerOpen} transparent animationType="slide" onRequestClose={() => setPickerOpen(false)}>
         <KeyboardAvoidingView
@@ -944,7 +1145,7 @@ export function NewSaleScreen({ navigation }: any) {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           keyboardVerticalOffset={Platform.OS === 'ios' ? 24 : 0}
         >
-          <View style={[styles.modalBody, isTablet && { width: 560 }]}>
+          <View style={[styles.modalBody, isTablet && styles.modalBodyTablet]}>
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalContent}>
             <Text style={styles.modalTitle}>
               {pickerMode === 'product' ? selectedProduct?.name : selectedSet?.name}
@@ -964,8 +1165,11 @@ export function NewSaleScreen({ navigation }: any) {
                       if (pickerMode === 'product') setSelectedVariantId(option.variant_id);
                     }}
                     style={[styles.pill, active && styles.pillActive, stock <= 0 && styles.pillMuted]}
+                    disabled={stock <= 0}
                   >
-                    <Text style={[styles.pillText, active && styles.pillTextActive]}>{label} ({stock})</Text>
+                    <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                      {label} ({stock}) {active ? '[x]' : ''}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
@@ -1056,60 +1260,103 @@ function variantOrder(label: string): number {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#eef3fb' },
-  topBar: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },
+  container: { flex: 1, backgroundColor: colorTokens.surfaceBg },
+  topBar: {
+    backgroundColor: colorTokens.panelSurface,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colorTokens.borderSubtle,
+  },
   searchRow: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 12, paddingHorizontal: 12, backgroundColor: '#f9fbff' },
-  searchIcon: { fontSize: 12, color: '#6b7280', marginTop: 8 },
-  searchInput: { paddingVertical: 8, fontSize: 15, color: '#0f172a' },
-  content: { padding: 12, paddingBottom: 180 },
-  sectionTitle: { fontSize: 12, fontWeight: '800', color: '#0b6ef9', letterSpacing: 0.8, marginBottom: 8 },
+  searchIcon: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 8 },
+  searchInput: { paddingVertical: 8, fontSize: typographyTokens.body, color: colorTokens.textPrimary },
+  content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 180 },
+  sectionTitle: { fontSize: typographyTokens.heading, fontWeight: '600', color: colorTokens.textPrimary, marginBottom: 8 },
+  sectionTitleSpaced: { marginTop: 16 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   card: {
     width: '48%',
-    backgroundColor: '#fff',
+    backgroundColor: colorTokens.panelSurface,
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: colorTokens.borderSubtle,
   },
-  cardName: { fontSize: 14, fontWeight: '700', color: '#0f172a' },
-  cardPrice: { marginTop: 6, fontSize: 13, color: '#0b6ef9', fontWeight: '700' },
+  cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  cardName: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary, flex: 1, paddingRight: 6 },
+  cardMeta: { marginTop: 4, fontSize: typographyTokens.meta, color: colorTokens.textMuted },
+  cardPrice: { marginTop: 6, fontSize: 13, color: colorTokens.brandPrimary, fontWeight: '700' },
+  lowStockBadge: {
+    borderRadius: 999,
+    backgroundColor: '#fffbeb',
+    color: colorTokens.warning,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    fontSize: typographyTokens.meta,
+    fontWeight: '700',
+  },
+  cardLowStock: { borderColor: colorTokens.warning },
+  cardDisabled: { opacity: 0.5 },
   cart: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: '#fff',
+    backgroundColor: colorTokens.panelSurface,
     borderTopWidth: 1,
     borderTopColor: '#dbe3ef',
     padding: 12,
   },
-  cartTitle: { fontSize: 14, fontWeight: '800', color: '#0f172a', marginBottom: 8 },
-  cartRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingVertical: 8 },
-  cartItemName: { fontSize: 13, fontWeight: '700', color: '#0f172a' },
-  cartItemMeta: { fontSize: 12, color: '#64748b' },
+  cartTitle: { fontSize: typographyTokens.heading, fontWeight: '600', color: colorTokens.textPrimary, marginBottom: 8 },
+  cartList: { maxHeight: 160 },
+  cartRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingVertical: 8, borderRadius: 8 },
+  cartRowOversell: { backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', paddingHorizontal: 6 },
+  flex1: { flex: 1 },
+  cartItemName: { fontSize: 13, fontWeight: '700', color: colorTokens.textPrimary },
+  cartItemMeta: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
+  oversellText: { marginTop: 2, fontSize: typographyTokens.meta, color: '#b45309', fontWeight: '700' },
   qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   qtyBtn: { width: 26, height: 26, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', alignItems: 'center', justifyContent: 'center' },
-  qtyInput: { width: 52, textAlign: 'center', fontSize: 14, fontWeight: '700', color: '#0f172a', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: '#fff' },
-  qtyInputActive: { borderColor: '#0b6ef9', backgroundColor: '#eff6ff' },
+  qtyInput: { width: 52, textAlign: 'center', fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: colorTokens.panelSurface },
+  qtyInputActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eff6ff' },
   customerInput: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginTop: 8 },
-  customerSuggestions: { marginTop: 6, borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 10, backgroundColor: '#fff', overflow: 'hidden' },
+  customerSuggestions: { marginTop: 6, borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 10, backgroundColor: colorTokens.panelSurface, overflow: 'hidden' },
   customerSuggestionItem: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eef2f7' },
-  customerSuggestionName: { fontSize: 13, fontWeight: '700', color: '#0f172a' },
-  customerSuggestionMeta: { fontSize: 11, color: '#64748b', marginTop: 2 },
+  customerSuggestionName: { fontSize: 13, fontWeight: '700', color: colorTokens.textPrimary },
+  customerSuggestionMeta: { fontSize: 11, color: colorTokens.textMuted, marginTop: 2 },
   paymentMethodsRow: { marginTop: 8, marginBottom: 8, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  paymentMethodChip: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#fff' },
-  paymentMethodChipActive: { borderColor: '#0b6ef9', backgroundColor: '#eaf2ff' },
+  paymentMethodChip: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: colorTokens.panelSurface },
+  paymentMethodChipActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eaf2ff' },
   paymentMethodChipText: { fontSize: 12, color: '#475569', fontWeight: '600' },
-  paymentMethodChipTextActive: { color: '#0b6ef9' },
+  paymentMethodChipTextActive: { color: colorTokens.brandPrimary },
+  creditWarningBox: { marginBottom: 6, borderWidth: 1, borderColor: colorTokens.danger, backgroundColor: '#fef2f2', borderRadius: 10, padding: 10 },
+  creditWarningTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.danger },
+  creditWarningMeta: { fontSize: 12, color: '#b91c1c', marginTop: 3 },
+  creditOverrideBtn: { marginTop: 8, backgroundColor: colorTokens.danger, borderRadius: 8, paddingVertical: 8, alignItems: 'center' },
+  creditOverrideBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   footer: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  totalLabel: { fontSize: 11, color: '#64748b' },
-  totalValue: { fontSize: 22, fontWeight: '800', color: '#0f172a' },
-  completeBtn: { backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 18 },
-  completeBtnText: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  totalLabel: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
+  totalValue: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary },
+  totalValueDanger: { color: colorTokens.danger },
+  completeBtn: { backgroundColor: colorTokens.brandPrimary, borderRadius: 12, minHeight: 44, paddingVertical: 12, paddingHorizontal: 18 },
+  completeBtnDisabled: { backgroundColor: '#94a3b8' },
+  completeBtnText: { color: '#fff', fontSize: typographyTokens.body, fontWeight: '800' },
+  pinModalOverlay: { flex: 1, backgroundColor: 'rgba(2,6,23,0.5)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  pinModalBody: { width: '100%', borderRadius: 16, backgroundColor: colorTokens.panelSurface, padding: 16 },
+  pinModalBodyTablet: { width: 520 },
+  pinModalTitle: { fontSize: typographyTokens.heading, fontWeight: '700', color: colorTokens.textPrimary },
+  pinModalMeta: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 6 },
+  pinInput: { marginTop: 12, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: typographyTokens.body, color: colorTokens.textPrimary },
+  pinActions: { marginTop: 14, flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  pinCancel: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  pinCancelText: { fontSize: 12, fontWeight: '700', color: '#475569' },
+  pinConfirm: { backgroundColor: colorTokens.brandPrimary, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  pinConfirmDisabled: { opacity: 0.5 },
+  pinConfirmText: { fontSize: 12, fontWeight: '700', color: '#fff' },
   modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,6,23,0.45)' },
   modalBody: {
-    backgroundColor: '#fff',
+    backgroundColor: colorTokens.panelSurface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 16,
@@ -1117,26 +1364,38 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 640,
   },
+  modalBodyTablet: { width: 560 },
   modalContent: { paddingBottom: 12 },
-  modalTitle: { fontSize: 20, fontWeight: '800', color: '#0f172a' },
+  modalTitle: { fontSize: 20, fontWeight: '800', color: colorTokens.textPrimary },
   modalSubtitle: { marginTop: 10, fontSize: 11, color: '#475569', fontWeight: '700', letterSpacing: 0.8 },
   pillsWrap: { marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pill: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#f8fafc' },
-  pillActive: { borderColor: '#0b6ef9', backgroundColor: '#eaf2ff' },
+  pill: {
+    minHeight: 60,
+    minWidth: 120,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#f8fafc',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  pillActive: { borderWidth: 2, borderColor: colorTokens.brandPrimary, backgroundColor: '#eaf2ff' },
   pillMuted: { opacity: 0.55 },
   pillText: { fontSize: 14, color: '#334155', fontWeight: '700' },
-  pillTextActive: { color: '#0b6ef9' },
+  pillTextActive: { color: colorTokens.brandPrimary },
   setSummary: { marginTop: 10, borderRadius: 12, backgroundColor: '#f8fafc', padding: 10 },
   setSummaryRow: { fontSize: 13, color: '#334155', marginBottom: 4 },
   warningText: { marginTop: 4, color: '#b45309', fontSize: 12, fontWeight: '700' },
   qtyPicker: { marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 14 },
   qtyPill: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
-  qtyPillText: { fontSize: 22, fontWeight: '700', color: '#0b6ef9' },
-  qtyValue: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  qtyValueInput: { fontSize: 24, fontWeight: '800', color: '#0f172a', textAlign: 'center', minWidth: 50, borderBottomWidth: 2, borderBottomColor: '#0b6ef9', paddingVertical: 2 },
+  qtyPillText: { fontSize: 22, fontWeight: '700', color: colorTokens.brandPrimary },
+  qtyValue: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary },
+  qtyValueInput: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary, textAlign: 'center', minWidth: 50, borderBottomWidth: 2, borderBottomColor: colorTokens.brandPrimary, paddingVertical: 2 },
   modalActions: { marginTop: 16, flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   modalCancel: { flex: 1, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 12, alignItems: 'center', paddingVertical: 12 },
   modalCancelText: { color: '#475569', fontWeight: '700' },
-  modalAdd: { flex: 1, backgroundColor: '#0b6ef9', borderRadius: 12, alignItems: 'center', paddingVertical: 12 },
+  modalAdd: { flex: 1, backgroundColor: colorTokens.brandPrimary, borderRadius: 12, alignItems: 'center', paddingVertical: 12 },
   modalAddText: { color: '#fff', fontWeight: '800' },
 });

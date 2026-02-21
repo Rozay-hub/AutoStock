@@ -13,6 +13,7 @@ const PAYMENT_REPLAY_PUSH_MARKER = '__payment_replay_push_2026_02_20_v1';
 let syncTimer: ReturnType<typeof setInterval> | null = null;
 let immediateSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let isSyncing = false;
+let lastKnownOnline = true;
 let onSyncStatusChanged: ((status: SyncStatus) => void) | null = null;
 let onSessionInvalidated: ((reason: string) => void) | null = null;
 
@@ -208,7 +209,7 @@ export function getSyncStatus(): SyncStatus {
     failedCount: failedRow?.c ?? 0,
     lastSyncAt: stateRow?.last_sync_at ?? null,
     cursor: stateRow?.cursor ?? '',
-    isOnline: false, // Will be updated by caller
+    isOnline: lastKnownOnline,
     isSyncing,
   };
 }
@@ -260,8 +261,10 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
   }
 
   const online = await checkOnline();
+  lastKnownOnline = online;
   if (!online) {
     console.warn('[AutoStock Mobile] health check failed, attempting /sync anyway');
+    notifyStatusChanged();
   }
 
   try {
@@ -345,6 +348,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
       if (!res.ok) throw new Error(`Sync failed: ${res.status}`);
 
       const syncResponse: any = await res.json();
+      lastKnownOnline = true;
       console.log(
         `[AutoStock Mobile] /sync ack=${syncResponse.ack?.last_seq_accepted ?? 0} remote_events=${syncResponse.events?.length ?? 0}`
       );
@@ -382,6 +386,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     notifyStatusChanged();
     return { success: true };
   } catch (err: any) {
+    lastKnownOnline = false;
     console.error(`[AutoStock Mobile] syncNow FAILED: ${err.message}`);
     run("UPDATE sync_outbox SET status = 'failed', retry_count = retry_count + 1, last_error = ? WHERE status = 'pending'", [err.message]);
     return { success: false, error: err.message };

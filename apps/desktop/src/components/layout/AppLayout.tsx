@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore, useIsOwner } from '@/store/authStore'
 import { Button } from '@/components/ui'
@@ -41,12 +41,6 @@ const LogoutIcon = () => (
   </svg>
 )
 
-const MenuIcon = () => (
-  <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-  </svg>
-)
-
 const ChevronDownIcon = () => (
   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
@@ -69,27 +63,25 @@ interface NavItemProps {
   to: string
   icon: React.ReactNode
   label: string
-  onClick?: () => void
   badge?: number
 }
 
-function NavItem({ to, icon, label, onClick, badge }: NavItemProps) {
+function NavItem({ to, icon, label, badge }: NavItemProps) {
   return (
     <NavLink
       to={to}
-      onClick={onClick}
       className={({ isActive }) =>
-        `flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+        `flex items-center gap-3 px-3 py-2.5 border-l-4 transition-colors ${
           isActive
-            ? 'bg-gradient-to-r from-primary-500/10 via-sky-500/10 to-indigo-500/10 text-primary-700 font-medium border border-primary-100'
-            : 'text-gray-600 hover:bg-white/70'
+            ? 'border-primary-600 bg-white/10 text-white font-semibold'
+            : 'border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
         }`
       }
     >
       {icon}
       <span className="flex-1">{label}</span>
       {badge !== undefined && badge > 0 && (
-        <span className="px-2 py-0.5 text-xs font-medium bg-danger-50 text-danger-600 rounded-full">
+        <span className="px-2 py-0.5 text-xs font-medium bg-danger-500/20 text-danger-100 rounded-full">
           {badge}
         </span>
       )}
@@ -111,16 +103,18 @@ function NavGroup({ icon, label, children, defaultOpen = false }: NavGroupProps)
     <div>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between px-4 py-3 rounded-lg text-gray-600 hover:bg-white/70 transition-colors"
+        className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-slate-300 hover:bg-white/5 hover:text-white transition-colors"
       >
         <div className="flex items-center gap-3">
           {icon}
           <span>{label}</span>
         </div>
-        <ChevronDownIcon />
+        <div className={`${isOpen ? 'rotate-180' : ''} transition-transform`}>
+          <ChevronDownIcon />
+        </div>
       </button>
       {isOpen && (
-        <div className="ml-4 mt-1 space-y-1">
+        <div className="ml-3 mt-1 space-y-1">
           {children}
         </div>
       )}
@@ -186,37 +180,34 @@ function SyncStatusBar({ onSessionExpired }: { onSessionExpired: (reason?: strin
   }
 
   const dotColor = status.isSyncing
-    ? 'bg-yellow-400 animate-pulse'
+    ? 'bg-warning-500 animate-pulse'
     : status.failedCount > 0
-    ? 'bg-red-400'
+    ? 'bg-danger-500'
     : status.pendingCount > 0
-    ? 'bg-yellow-400'
-    : 'bg-green-400'
+    ? 'bg-warning-500 animate-pulse'
+    : 'bg-success-500'
 
   const lastSync = status.lastSyncAt
     ? new Date(status.lastSyncAt).toLocaleTimeString()
     : 'Never'
 
   return (
-    <div className="px-4 py-3 border-t border-gray-100">
-      <div className="flex items-center gap-2 text-xs text-gray-500">
-        <span className={`w-2 h-2 rounded-full ${dotColor}`} />
-        <span className="flex-1">
-          {status.isSyncing ? 'Syncing...' : `Last sync: ${lastSync}`}
+    <div className="space-y-2">
+      <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-600 bg-slate-900/70 px-3 py-1.5 text-xs text-slate-100">
+        <span className={`h-2.5 w-2.5 rounded-full ${dotColor}`} />
+        <span className="truncate">
+          {status.isOnline ? 'Online' : 'Offline'} | {status.pendingCount} pending
         </span>
-        {status.pendingCount > 0 && (
-          <span className="text-yellow-600">{status.pendingCount} pending</span>
-        )}
       </div>
       <button
         onClick={handleSync}
         disabled={syncing || status.isSyncing}
-        className="mt-1 w-full text-xs text-primary-600 hover:text-primary-700 disabled:text-gray-400"
+        className="w-full rounded-lg border border-slate-600 px-3 py-2 text-left text-xs font-medium text-slate-200 hover:border-primary-500 hover:text-white disabled:text-slate-500"
       >
-        {syncing || status.isSyncing ? 'Syncing...' : 'Sync Now'}
+        {syncing || status.isSyncing ? 'Syncing...' : `Sync now - Last ${lastSync}`}
       </button>
       {syncError && (
-        <p className="mt-2 text-xs text-danger-600">{syncError}</p>
+        <p className="text-xs text-danger-500">{syncError}</p>
       )}
     </div>
   )
@@ -227,7 +218,6 @@ export function AppLayout() {
   const isOwner = useIsOwner()
   const navigate = useNavigate()
   const location = useLocation()
-  const [sidebarOpen, setSidebarOpen] = useState(true)
 
   const handleLogout = useCallback(async (reason?: string) => {
     await logout()
@@ -264,152 +254,155 @@ export function AppLayout() {
     return () => clearInterval(id)
   }, [refreshUser, location.pathname])
 
-  const closeSidebar = () => {
-    if (window.innerWidth < 1024) {
-      setSidebarOpen(false)
-    }
-  }
+  const pageTitle = useMemo(() => {
+    const path = location.pathname
+    if (path.startsWith('/sales/new')) return 'New Sale'
+    if (path.startsWith('/sales/history')) return 'Sales History'
+    if (path.startsWith('/sales/')) return 'Sale Details'
+    if (path.startsWith('/inventory/products')) return 'Products'
+    if (path.startsWith('/inventory/sets')) return 'Sets'
+    if (path.startsWith('/inventory/engine-types')) return 'Engine Types'
+    if (path.startsWith('/reports')) return 'Reports'
+    if (path.startsWith('/reconciliation')) return 'Reconciliation'
+    if (path.startsWith('/customers')) return 'Customers'
+    if (path.startsWith('/settings/business')) return 'Business Settings'
+    if (path.startsWith('/settings/payment')) return 'Payment Settings'
+    if (path.startsWith('/settings/variant-labels')) return 'Variant Labels'
+    if (path.startsWith('/settings/employees')) return 'Employees'
+    if (path.startsWith('/settings/devices')) return 'Devices'
+    if (path.startsWith('/settings/backup')) return 'Backup & Restore'
+    if (path.startsWith('/settings/reset')) return 'Reset'
+    return isOwner ? 'Dashboard' : 'Workspace'
+  }, [location.pathname, isOwner])
+
+  const workspaceContentClass = location.pathname.startsWith('/sales/new')
+    ? 'flex-1 min-h-0 overflow-hidden p-6'
+    : 'flex-1 min-h-0 overflow-y-auto p-6'
 
   return (
-    <div className="min-h-screen flex">
-      {/* Offline Banner */}
+    <div className={`h-screen overflow-hidden box-border bg-surface-base ${isOffline ? 'border-2 border-warning-500' : ''}`}>
       {isOffline && (
-        <div className="fixed top-0 left-0 right-0 z-50 bg-yellow-500 text-white text-center text-sm py-1 font-medium">
-          Offline mode — changes will sync when connected
+        <div className="pointer-events-none fixed right-4 top-3 z-50 rounded-md border border-warning-500 bg-warning-50 px-3 py-1.5 text-xs font-semibold text-amber-700 shadow-sm">
+          Offline mode
         </div>
       )}
 
-      {/* Sidebar */}
-      <aside
-        className={`
-          fixed lg:static inset-y-0 left-0 z-40
-          w-64 bg-white/90 backdrop-blur border-r border-white/60 shadow-sm
-          transform transition-transform duration-200 ease-in-out
-          ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-          ${isOffline ? 'mt-7' : ''}
-          no-print
-        `}
-      >
-        <div className="h-full flex flex-col">
-          {/* Logo/Brand */}
-          <div className="px-6 py-5 border-b border-white/60 bg-gradient-to-r from-primary-600 to-sky-500 text-white">
-            <h1 className="text-xl font-bold tracking-tight">AutoStock</h1>
-            <p className="text-sm text-white/80 truncate">{business?.name}</p>
-            {!isOwner && (
-              <p className="mt-2 inline-flex items-center rounded-full bg-white/15 px-2 py-0.5 text-xs font-medium text-white">
-                Employee Workspace
-              </p>
-            )}
+      <div className="flex h-full">
+        <aside className="no-print flex h-full w-[240px] shrink-0 flex-col border-r border-slate-700 bg-surface-nav">
+          <div className="h-16 border-b border-slate-700 px-4 py-3 text-white">
+            <h1 className="text-base font-semibold tracking-wide">AutoStock</h1>
+            <p className="truncate text-xs text-slate-300">{business?.name}</p>
           </div>
 
-          {/* Navigation */}
-          <nav className="flex-1 overflow-y-auto p-4 space-y-1">
+          <nav className="flex-1 space-y-1 overflow-hidden px-3 py-4">
             {isOwner && (
-              <NavItem to="/dashboard" icon={<DashboardIcon />} label="Dashboard" onClick={closeSidebar} />
+              <NavItem to="/dashboard" icon={<DashboardIcon />} label="Dashboard" />
             )}
 
             {isOwner ? (
               <>
                 <NavGroup icon={<SalesIcon />} label="Sales" defaultOpen>
-                  <NavItem to="/sales/new" icon={<span className="w-5" />} label="New Sale" onClick={closeSidebar} />
-                  <NavItem to="/sales/history" icon={<span className="w-5" />} label="History" onClick={closeSidebar} />
+                  <NavItem to="/sales/new" icon={<span className="w-5" />} label="New Sale" />
+                  <NavItem to="/sales/history" icon={<span className="w-5" />} label="History" />
                 </NavGroup>
 
                 <NavGroup icon={<InventoryIcon />} label="Inventory" defaultOpen>
-                  <NavItem to="/inventory/products" icon={<span className="w-5" />} label="Products" onClick={closeSidebar} />
-                  <NavItem to="/inventory/sets" icon={<span className="w-5" />} label="Sets" onClick={closeSidebar} />
+                  <NavItem to="/inventory/products" icon={<span className="w-5" />} label="Products" />
+                  <NavItem to="/inventory/sets" icon={<span className="w-5" />} label="Sets" />
                   {isOwner && (
-                    <NavItem to="/inventory/engine-types" icon={<span className="w-5" />} label="Engine Types" onClick={closeSidebar} />
+                    <NavItem to="/inventory/engine-types" icon={<span className="w-5" />} label="Engine Types" />
                   )}
                 </NavGroup>
               </>
             ) : (
               <>
-                <NavItem to="/sales/new" icon={<SalesIcon />} label="Quick Sale" onClick={closeSidebar} />
-                <NavItem to="/sales/history" icon={<SalesIcon />} label="Sales History" onClick={closeSidebar} />
-                <NavItem to="/inventory/products" icon={<InventoryIcon />} label="Stock Lookup" onClick={closeSidebar} />
-                <NavItem to="/inventory/sets" icon={<InventoryIcon />} label="Set Lookup" onClick={closeSidebar} />
+                <NavItem to="/sales/new" icon={<SalesIcon />} label="Quick Sale" />
+                <NavItem to="/sales/history" icon={<SalesIcon />} label="Sales History" />
+                <NavItem to="/inventory/products" icon={<InventoryIcon />} label="Stock Lookup" />
+                <NavItem to="/inventory/sets" icon={<InventoryIcon />} label="Set Lookup" />
               </>
             )}
 
             {isOwner && (
               <>
-                <NavItem to="/reconciliation" icon={<ReconcileIcon />} label="Reconciliation" onClick={closeSidebar} />
-                <NavItem to="/reports" icon={<ReportsIcon />} label="Reports" onClick={closeSidebar} />
-                <NavItem to="/customers" icon={<CustomersIcon />} label="Customers" onClick={closeSidebar} />
+                <NavItem to="/reconciliation" icon={<ReconcileIcon />} label="Reconciliation" />
+                <NavItem to="/reports/valuation" icon={<ReportsIcon />} label="Reports" />
+                <NavItem to="/customers" icon={<CustomersIcon />} label="Customers" />
 
                 <NavGroup icon={<SettingsIcon />} label="Settings">
-                  <NavItem to="/settings/business" icon={<span className="w-5" />} label="Business" onClick={closeSidebar} />
-                  <NavItem to="/settings/payment" icon={<span className="w-5" />} label="Payment" onClick={closeSidebar} />
-                  <NavItem to="/settings/variant-labels" icon={<span className="w-5" />} label="Variant Labels" onClick={closeSidebar} />
-                  <NavItem to="/settings/employees" icon={<span className="w-5" />} label="Employees" onClick={closeSidebar} />
-                  <NavItem to="/settings/devices" icon={<span className="w-5" />} label="Devices" onClick={closeSidebar} />
-                  <NavItem to="/settings/backup" icon={<span className="w-5" />} label="Backup" onClick={closeSidebar} />
-                  <NavItem to="/settings/reset" icon={<span className="w-5" />} label="Reset" onClick={closeSidebar} />
+                  <NavItem to="/settings/business" icon={<span className="w-5" />} label="Business" />
+                  <NavItem to="/settings/payment" icon={<span className="w-5" />} label="Payment" />
+                  <NavItem to="/settings/variant-labels" icon={<span className="w-5" />} label="Variant Labels" />
+                  <NavItem to="/settings/employees" icon={<span className="w-5" />} label="Employees" />
+                  <NavItem to="/settings/devices" icon={<span className="w-5" />} label="Devices" />
+                  <NavItem to="/settings/backup" icon={<span className="w-5" />} label="Backup" />
+                  <NavItem to="/settings/reset" icon={<span className="w-5" />} label="Reset" />
                 </NavGroup>
               </>
             )}
           </nav>
 
-          {/* Sync Status */}
-          <SyncStatusBar onSessionExpired={handleLogout} />
+          <div className="border-t border-slate-700 px-4 py-3">
+            <SyncStatusBar onSessionExpired={handleLogout} />
 
-          {/* User section */}
-          <div className="p-4 border-t border-gray-200">
-            <div className="flex items-center gap-3 px-4 py-3">
-              <div className="w-10 h-10 rounded-full bg-primary-100 flex items-center justify-center">
-                <span className="text-primary-700 font-medium">
-                  {user?.full_name?.charAt(0).toUpperCase()}
-                </span>
+            <div className="mt-3 rounded-xl border border-slate-700 bg-slate-900/50 p-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-600/25">
+                  <span className="text-sm font-semibold text-primary-100">
+                    {user?.full_name?.charAt(0).toUpperCase()}
+                  </span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-white">{user?.full_name}</p>
+                  <p className="truncate text-xs capitalize text-slate-300">{user?.role}</p>
+                </div>
               </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-900 truncate">
-                  {user?.full_name}
+              <Button
+                variant="ghost"
+                fullWidth
+                onClick={() => {
+                  void handleLogout()
+                }}
+                className="mt-3 justify-start text-danger-500 hover:bg-danger-50/10"
+              >
+                <LogoutIcon />
+                <span>Logout</span>
+              </Button>
+            </div>
+          </div>
+        </aside>
+
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-surface-base">
+          <header className="h-16 shrink-0 border-b border-border bg-surface-panel px-6">
+            <div className="flex h-full items-center justify-between">
+              <div>
+                <p className="text-meta uppercase tracking-[0.08em] text-slate-500">
+                  {isOwner ? 'Owner Workspace' : 'Employee Workspace'}
                 </p>
-                <p className="text-xs text-gray-500 capitalize">{user?.role}</p>
+                <h1 className="text-section text-text-primary">{pageTitle}</h1>
+              </div>
+              <div className="flex items-center gap-3">
+                {isOffline ? (
+                  <span className="rounded-full border border-warning-500 bg-warning-50 px-3 py-1 text-xs font-medium text-amber-700">
+                    Save to Device
+                  </span>
+                ) : (
+                  <span className="rounded-full border border-success-500 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
+                    Online
+                  </span>
+                )}
+                <span className="text-sm font-medium text-slate-600">{business?.name}</span>
               </div>
             </div>
-            <Button
-              variant="ghost"
-              fullWidth
-              onClick={() => {
-                void handleLogout()
-              }}
-              className="mt-2 justify-start text-danger-600 hover:bg-danger-50"
-            >
-              <LogoutIcon />
-              <span>Logout</span>
-            </Button>
-          </div>
-        </div>
-      </aside>
+          </header>
 
-      {/* Mobile overlay */}
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 bg-black/50 z-30 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-
-      {/* Main content */}
-      <main className={`flex-1 flex flex-col min-h-screen bg-gradient-to-br from-white via-sky-50 to-indigo-50 ${isOffline ? 'mt-7' : ''}`}>
-        {/* Mobile header */}
-        <header className="lg:hidden sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-white/60 px-4 py-3 flex items-center gap-4 no-print">
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="p-2 -ml-2 text-gray-600 hover:bg-gray-100 rounded-lg"
-          >
-            <MenuIcon />
-          </button>
-          <h1 className="text-lg font-semibold text-primary-600">AutoStock</h1>
-        </header>
-
-        {/* Page content */}
-        <div className="flex-1 p-6">
-          <Outlet />
-        </div>
-      </main>
+          <section className={workspaceContentClass}>
+            <Outlet />
+          </section>
+        </main>
+      </div>
     </div>
   )
 }
+
+

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Button, Card, Input, Modal, Select } from '@/components/ui'
 import { formatNaira } from '@/lib/currency'
 import { query, transaction, run } from '@/lib/db'
@@ -20,7 +20,7 @@ type VariantRow = {
 }
 
 export function NewSalePage() {
-  const { business, user } = useAuthStore()
+  const { business, user, isOffline } = useAuthStore()
   const navigate = useNavigate()
   const [products, setProducts] = useState<Product[]>([])
   const [sets, setSets] = useState<SetWithStock[]>([])
@@ -39,10 +39,52 @@ export function NewSalePage() {
   const [variantPickerOptions, setVariantPickerOptions] = useState<VariantRow[]>([])
   const [variantPickerVariantId, setVariantPickerVariantId] = useState<string | null>(null)
   const [lastSelectedVariantByProductId, setLastSelectedVariantByProductId] = useState<Record<string, string>>({})
+  const [searchQuery, setSearchQuery] = useState('')
+  const [showCreditPinModal, setShowCreditPinModal] = useState(false)
+  const [creditOverridePin, setCreditOverridePin] = useState('')
+  const [creditOverrideGrantedFor, setCreditOverrideGrantedFor] = useState<string | null>(null)
+  const productSearchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     loadData()
   }, [business])
+
+  useEffect(() => {
+    if (!business) return
+    const storageKey = `autostock:new-sale-ui:${business.id}`
+    try {
+      const raw = localStorage.getItem(storageKey)
+      if (!raw) return
+      const parsed = JSON.parse(raw) as {
+        cart?: CartItem[]
+        customerName?: string
+        paymentMethod?: string
+        searchQuery?: string
+      }
+      if (Array.isArray(parsed.cart)) {
+        setCart(parsed.cart.filter((item) => typeof item?.id === 'string' && (item?.type === 'product' || item?.type === 'set')))
+      }
+      if (typeof parsed.customerName === 'string') setCustomerName(parsed.customerName)
+      if (typeof parsed.paymentMethod === 'string') setPaymentMethod(parsed.paymentMethod)
+      if (typeof parsed.searchQuery === 'string') setSearchQuery(parsed.searchQuery)
+    } catch {}
+  }, [business?.id])
+
+  useEffect(() => {
+    if (!business) return
+    const storageKey = `autostock:new-sale-ui:${business.id}`
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          cart,
+          customerName,
+          paymentMethod,
+          searchQuery,
+        })
+      )
+    } catch {}
+  }, [business?.id, cart, customerName, paymentMethod, searchQuery])
 
   const loadData = async () => {
     if (!business) return
@@ -67,7 +109,7 @@ export function NewSalePage() {
       ])
       setProducts(productsData)
       setCustomers(customersData)
-      await hydrateSetItems(setsData, productsData)
+      await hydrateSetItems(setsData)
       await hydrateVariants(productsData, setsData)
     } catch (error) {
       console.error('Failed to load data:', error)
@@ -76,7 +118,7 @@ export function NewSalePage() {
     }
   }
 
-  const hydrateSetItems = async (setsData: ProductSet[], productsData: Product[]) => {
+  const hydrateSetItems = async (setsData: ProductSet[]) => {
     if (!setsData.length) {
       setSets([])
       return
@@ -411,6 +453,15 @@ export function NewSalePage() {
     })
   }
 
+  const addVariantFromChip = (product: Product, variant: VariantRow) => {
+    if ((variant.quantity || 0) <= 0) return
+    addProductVariantToCart(product, variant)
+    setLastSelectedVariantByProductId((prev) => ({
+      ...prev,
+      [product.id]: variant.variant_id,
+    }))
+  }
+
   const confirmProductVariantSelection = () => {
     if (!variantPickerProduct) return
     const selectedVariant =
@@ -420,6 +471,10 @@ export function NewSalePage() {
 
     if (!selectedVariant) {
       closeProductVariantPicker()
+      return
+    }
+    if ((selectedVariant.quantity || 0) <= 0) {
+      alert('Selected variant is out of stock.')
       return
     }
 
@@ -567,6 +622,56 @@ export function NewSalePage() {
   }
 
   const total = cart.reduce((sum, item) => sum + item.subtotal, 0)
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return products
+    return products.filter((product) => product.name.toLowerCase().includes(q))
+  }, [products, searchQuery])
+  const filteredSets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return sets
+    return sets.filter((setRow) => setRow.name.toLowerCase().includes(q))
+  }, [sets, searchQuery])
+  const selectedCustomer = customerName.trim()
+    ? customers.find((c) => c.name.toLowerCase() === customerName.trim().toLowerCase()) || null
+    : null
+  const isCreditPayment = (paymentMethod || '').toLowerCase() === 'credit'
+  const customerDebt = Number(selectedCustomer?.credit_balance ?? 0)
+  const customerLimit = Number(selectedCustomer?.credit_limit ?? 0)
+  const projectedDebt = customerDebt + total
+  const exceedsCreditThreshold = isCreditPayment && !!selectedCustomer && customerLimit > 0 && projectedDebt > customerLimit
+  const creditGuardKey = `${selectedCustomer?.id || 'none'}:${total.toFixed(2)}:${(paymentMethod || '').toLowerCase()}`
+  const creditOverrideGranted = creditOverrideGrantedFor === creditGuardKey
+  const requiresCreditOverride = exceedsCreditThreshold && !creditOverrideGranted
+
+  useEffect(() => {
+    setCreditOverrideGrantedFor(null)
+  }, [customerName, paymentMethod, total])
+
+  const resolveAdminPin = async (): Promise<string> => {
+    if (!business) return '0000'
+    const rows = await query<{ phone: string | null }>(
+      `SELECT phone
+       FROM users
+       WHERE business_id = ? AND role = 'owner'
+       ORDER BY created_at ASC
+       LIMIT 1`,
+      [business.id]
+    )
+    const digits = String(rows[0]?.phone || '').replace(/\D/g, '')
+    return digits.length >= 4 ? digits.slice(-4) : '0000'
+  }
+
+  const confirmCreditOverride = async () => {
+    const expectedPin = await resolveAdminPin()
+    if (creditOverridePin !== expectedPin) {
+      alert('Invalid admin PIN.')
+      return
+    }
+    setCreditOverrideGrantedFor(creditGuardKey)
+    setCreditOverridePin('')
+    setShowCreditPinModal(false)
+  }
 
   const completeSale = async () => {
     if (cart.length === 0) return
@@ -605,15 +710,27 @@ export function NewSalePage() {
             (existing.credit_limit ?? 0) > 0 &&
             ((existing.credit_balance ?? 0) + saleTotal) > (existing.credit_limit ?? 0)
           ) {
-            alert(`Credit limit exceeded for ${existing.name}.`)
-            setCompleting(false)
-            return
+            const existingGuardKey = `${existing.id}:${saleTotal.toFixed(2)}:credit`
+            if (creditOverrideGrantedFor !== existingGuardKey) {
+              alert(`Credit limit exceeded for ${existing.name}. Admin PIN override is required.`)
+              setShowCreditPinModal(true)
+              setCompleting(false)
+              return
+            }
+            setCreditOverrideGrantedFor(existingGuardKey)
           }
           customerId = existing.id
         } else {
           customerId = uuid()
           createdCustomer = { id: customerId, name: customerName.trim() }
         }
+      }
+
+      if (requiresCreditOverride) {
+        alert('Admin PIN override is required before completing this credit sale.')
+        setShowCreditPinModal(true)
+        setCompleting(false)
+        return
       }
 
       // Build required product quantities by variant (including set components)
@@ -967,6 +1084,48 @@ export function NewSalePage() {
     }
   }
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName?.toLowerCase() || ''
+      const isTypingContext = !!target && (tag === 'input' || tag === 'textarea' || target.isContentEditable)
+
+      if (event.key === 'F1') {
+        event.preventDefault()
+        productSearchRef.current?.focus()
+        productSearchRef.current?.select()
+        return
+      }
+
+      if (event.key === 'F12') {
+        event.preventDefault()
+        if (!isTypingContext && cart.length > 0 && !requiresCreditOverride && !completing) {
+          void completeSale()
+        }
+        return
+      }
+
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (showProductVariantPicker) {
+          closeProductVariantPicker()
+          return
+        }
+        if (showCreditPinModal) {
+          setShowCreditPinModal(false)
+          setCreditOverridePin('')
+          return
+        }
+        if (cart.length > 0) {
+          setCart([])
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [cart.length, completing, requiresCreditOverride, showProductVariantPicker, showCreditPinModal])
+
   if (loading) {
     return <div className="flex items-center justify-center h-64">
       <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
@@ -976,87 +1135,162 @@ export function NewSalePage() {
   const isEmployee = user?.role === 'employee'
 
   return (
-    <div className="space-y-6 lg:flex lg:h-[calc(100dvh-3rem)] lg:min-h-0 lg:flex-col lg:gap-6 lg:space-y-0 lg:overflow-hidden">
+    <div className="h-full min-h-0 space-y-6 lg:flex lg:flex-col lg:gap-6 lg:space-y-0 lg:overflow-hidden">
       {isEmployee ? (
-        <Card className="border border-primary-100 bg-gradient-to-r from-sky-50 to-blue-50">
+        <Card className="border border-border bg-surface-panel">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div>
-              <p className="text-xs uppercase tracking-widest text-primary-600">Employee Sale Desk</p>
-              <h1 className="text-2xl font-bold text-gray-900 mt-1">Quick Sale</h1>
-              <p className="text-sm text-gray-600 mt-1">Fast checkout mode for shop floor operations.</p>
+              <p className="text-meta uppercase tracking-widest text-primary-600">Employee Sale Desk</p>
+              <h1 className="mt-1 text-section text-text-primary">Quick Sale</h1>
+              <p className="mt-1 text-body text-slate-600">Fast checkout mode for shop floor operations.</p>
             </div>
             <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-xl bg-white/90 px-3 py-2 border border-white/70">
-                <p className="text-xs text-gray-500">Products</p>
-                <p className="text-lg font-semibold text-gray-900">{products.length}</p>
+              <div className="rounded-xl border border-border bg-slate-50 px-3 py-2">
+                <p className="text-meta text-slate-500">Products</p>
+                <p className="text-section text-text-primary">{products.length}</p>
               </div>
-              <div className="rounded-xl bg-white/90 px-3 py-2 border border-white/70">
-                <p className="text-xs text-gray-500">Sets</p>
-                <p className="text-lg font-semibold text-gray-900">{sets.length}</p>
+              <div className="rounded-xl border border-border bg-slate-50 px-3 py-2">
+                <p className="text-meta text-slate-500">Sets</p>
+                <p className="text-section text-text-primary">{sets.length}</p>
               </div>
-              <div className="rounded-xl bg-white/90 px-3 py-2 border border-white/70">
-                <p className="text-xs text-gray-500">Cart</p>
-                <p className="text-lg font-semibold text-gray-900">{cart.length}</p>
+              <div className="rounded-xl border border-border bg-slate-50 px-3 py-2">
+                <p className="text-meta text-slate-500">Cart</p>
+                <p className="text-section text-text-primary">{cart.length}</p>
               </div>
             </div>
           </div>
         </Card>
       ) : (
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">New Sale</h1>
-          <p className="text-gray-500">Create a new sales transaction</p>
+          <h1 className="text-section text-text-primary">New Sale</h1>
+          <p className="text-body text-slate-500">Create a new sales transaction</p>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:flex-1 lg:min-h-0 lg:overflow-hidden">
+      <div className="grid grid-cols-1 gap-6 lg:flex-1 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_380px] lg:overflow-hidden">
         {/* Products */}
-        <div className="lg:col-span-2 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
-          <Card>
-            <h2 className="text-lg font-semibold mb-4">{isEmployee ? 'Tap Product to Add' : 'Products'}</h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {products.map((product) => (
-                <button
-                  key={product.id}
-                  onClick={() => addToCart(product)}
-                  className="p-4 border border-gray-200 rounded-lg hover:border-primary-500 hover:bg-primary-50 transition-colors text-left"
-                >
-                  <p className="font-medium truncate">{product.name}</p>
-                  <p className="text-sm text-gray-500">Stock: {product.quantity}</p>
-                  <p className="text-primary-600 font-medium mt-1">{formatNaira(product.price)}</p>
-                </button>
-              ))}
-            </div>
-          </Card>
+        <div className="lg:min-h-0 lg:overflow-hidden">
+          <div className="h-full space-y-6 overflow-y-auto pr-1">
+            <Card padding="sm">
+              <Input
+                ref={productSearchRef}
+                label="Search Products / Sets"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="F1 to focus search"
+              />
+              <p className="mt-2 text-meta text-slate-500">Shortcuts: F1 search, F12 complete sale, ESC close modal/clear cart.</p>
+            </Card>
 
-          <Card className="mt-6">
-            <h2 className="text-lg font-semibold mb-4">{isEmployee ? 'Tap Set to Add' : 'Product Sets'}</h2>
-            {sets.length === 0 ? (
-              <p className="text-gray-500 text-center py-6">No sets available</p>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {sets.map((set) => (
-                  <button
-                    key={set.id}
-                    onClick={() => addSetToCart(set)}
-                    disabled={(set.available_stock ?? 0) === 0}
-                    className="p-4 border border-gray-200 rounded-lg hover:border-primary-500 hover:bg-primary-50 transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <p className="font-medium truncate">{set.name}</p>
-                    <p className="text-sm text-gray-500">
-                      Available: {set.available_stock ?? 0}
-                    </p>
-                    <p className="text-primary-600 font-medium mt-1">{formatNaira(set.price)}</p>
-                  </button>
-                ))}
+            <Card>
+              <h2 className="text-section mb-4">{isEmployee ? 'Tap Product to Add' : 'Products'}</h2>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
+                {filteredProducts.map((product) => {
+                  const isOutOfStock = product.quantity <= 0
+                  const isLowStock = product.quantity > 0 && product.quantity <= 5
+                  const variantChips = (productVariantMap[product.id] || []).slice(0, 4)
+
+                  return (
+                    <div
+                      key={product.id}
+                      role="button"
+                      tabIndex={isOutOfStock ? -1 : 0}
+                      aria-disabled={isOutOfStock}
+                      onClick={() => {
+                        if (isOutOfStock) return
+                        void addToCart(product)
+                      }}
+                      onKeyDown={(event) => {
+                        if (isOutOfStock) return
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          void addToCart(product)
+                        }
+                      }}
+                      className={`rounded-xl border p-4 text-left transition-colors ${
+                        isOutOfStock
+                          ? 'cursor-not-allowed border-border bg-slate-100 opacity-50'
+                          : 'border-border bg-white hover:border-primary-600'
+                      } ${isLowStock ? 'border-warning-500' : ''}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-medium truncate">{product.name}</p>
+                        {isLowStock && <span className="rounded-full bg-warning-50 px-2 py-0.5 text-meta text-warning-600">Low</span>}
+                      </div>
+                      {variantChips.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {variantChips.map((variant) => (
+                            <button
+                              type="button"
+                              key={variant.variant_id}
+                              disabled={(variant.quantity || 0) <= 0}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                addVariantFromChip(product, variant)
+                              }}
+                              className={`rounded-full border px-2 py-0.5 text-meta ${
+                                lastSelectedVariantByProductId[product.id] === variant.variant_id
+                                  ? 'border-primary-600 bg-primary-50 text-primary-700'
+                                  : 'border-border bg-slate-100 text-slate-600'
+                              } disabled:cursor-not-allowed disabled:opacity-50`}
+                              title={`Add ${variant.label} variant`}
+                            >
+                              {variant.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-inventory text-slate-600">Stock: {product.quantity}</p>
+                      <p className="text-primary-600 font-medium mt-1">{formatNaira(product.price)}</p>
+                    </div>
+                  )
+                })}
+                {filteredProducts.length === 0 && (
+                  <p className="col-span-full text-body text-slate-500 py-4 text-center">No matching products.</p>
+                )}
               </div>
-            )}
-          </Card>
+            </Card>
+
+            <Card>
+              <h2 className="text-section mb-4">{isEmployee ? 'Tap Set to Add' : 'Product Sets'}</h2>
+              {filteredSets.length === 0 ? (
+                <p className="text-body text-slate-500 text-center py-6">No sets available</p>
+              ) : (
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
+                  {filteredSets.map((set) => {
+                    const availableStock = set.available_stock ?? 0
+                    const isOutOfStock = availableStock <= 0
+                    const isLowStock = availableStock > 0 && availableStock <= 2
+                    return (
+                      <button
+                      key={set.id}
+                      onClick={() => addSetToCart(set)}
+                      disabled={isOutOfStock}
+                      className={`rounded-xl border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                        isOutOfStock ? 'border-border bg-slate-100' : 'border-border bg-white hover:border-primary-600'
+                      } ${isLowStock ? 'border-warning-500' : ''}`}
+                    >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-medium truncate">{set.name}</p>
+                          {isLowStock && <span className="rounded-full bg-warning-50 px-2 py-0.5 text-meta text-warning-600">Low</span>}
+                        </div>
+                        <p className="text-inventory text-slate-600">
+                          Available: {availableStock}
+                        </p>
+                        <p className="text-primary-600 font-medium mt-1">{formatNaira(set.price)}</p>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </Card>
+          </div>
         </div>
 
         {/* Cart */}
-        <div className="lg:min-h-0 lg:overflow-y-auto lg:pr-1">
-          <Card>
-            <h2 className="text-lg font-semibold mb-4">{isEmployee ? 'Current Checkout' : 'Cart'}</h2>
+        <div className="lg:min-h-0 lg:w-[380px] lg:border-l lg:border-border lg:pl-4">
+          <Card className="h-full flex flex-col">
+            <h2 className="text-section mb-4">{isEmployee ? 'Current Checkout' : 'Cart'}</h2>
 
             <Input
               label="Customer Name"
@@ -1084,26 +1318,58 @@ export function NewSalePage() {
               ]}
             />
 
-            <div className="mt-4 space-y-3">
+            {exceedsCreditThreshold && (
+              <div className="mt-3 rounded-lg border border-danger-500 bg-danger-50 p-3">
+                <p className="text-body text-danger-600 font-semibold">
+                  Credit threshold exceeded for {selectedCustomer?.name}.
+                </p>
+                <p className="text-meta text-danger-600 mt-1">
+                  Limit: {formatNaira(customerLimit)} | Current debt: {formatNaira(customerDebt)} | Projected: {formatNaira(projectedDebt)}
+                </p>
+                {!creditOverrideGranted && (
+                  <Button
+                    type="button"
+                    variant="danger"
+                    className="mt-3"
+                    onClick={() => setShowCreditPinModal(true)}
+                  >
+                    Admin PIN Override
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4 space-y-3 flex-1 min-h-0 overflow-y-auto pr-1">
               {cart.length === 0 ? (
-                <p className="text-gray-500 text-center py-4">Cart is empty</p>
+                <p className="text-slate-500 text-center py-4">Cart is empty</p>
               ) : (
-                cart.map((item) => (
-                  <div key={item.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                cart.map((item) => {
+                  const available = Number(item.available_stock ?? 0)
+                  const isOversell = available >= 0 && item.quantity > available
+                  return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between rounded-lg p-3 ${
+                      isOversell ? 'border border-warning-500 bg-[#FFFBEB]' : 'bg-slate-100'
+                    }`}
+                  >
                     <div className="flex-1 min-w-0">
                       <p className="font-medium truncate">{item.name}</p>
                       {item.type === 'set' && (
-                        <p className="text-xs text-gray-500">Set item</p>
+                        <p className="text-xs text-slate-500">Set item</p>
+                      )}
+                      {isOversell && (
+                        <p className="text-meta text-warning-600 mt-1">Oversell quantity in cart</p>
                       )}
                       <div className="mt-1">
                         <select
                           value={item.variant_label || 'STD'}
                           onChange={(e) => updateVariantForCartItem(item.id, e.target.value)}
-                          className="w-32 rounded-lg border border-gray-200 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                          className="w-32 rounded-lg border border-border bg-slate-50 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                         >
                           {item.type === 'product' && item.product_id
                             ? (productVariantMap[item.product_id] || []).map((variant) => (
-                                <option key={variant.variant_id} value={variant.label}>
+                                <option key={variant.variant_id} value={variant.label} disabled={variant.quantity <= 0}>
                                   {variant.label} ({variant.quantity})
                                 </option>
                               ))
@@ -1121,15 +1387,15 @@ export function NewSalePage() {
                           step="0.01"
                           value={item.unit_price}
                           onChange={(e) => updateUnitPrice(item.id, parseFloat(e.target.value) || 0)}
-                          className="w-24 rounded-lg border border-gray-200 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                          className="w-24 rounded-lg border border-border bg-slate-50 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                         />
-                        <span className="text-xs text-gray-500">per unit</span>
+                        <span className="text-xs text-slate-500">per unit</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                        className="w-8 h-8 flex items-center justify-center bg-gray-200 rounded"
+                        className="flex h-8 w-8 items-center justify-center rounded border border-border bg-slate-100"
                       >
                         -
                       </button>
@@ -1146,22 +1412,22 @@ export function NewSalePage() {
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
                         }}
-                        className="w-12 text-center bg-transparent border border-gray-300 rounded px-1 py-0.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        className="w-12 text-center bg-white border border-border rounded px-1 py-0.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                       <button
                         onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                        className="w-8 h-8 flex items-center justify-center bg-gray-200 rounded"
+                        className="flex h-8 w-8 items-center justify-center rounded border border-border bg-slate-100"
                       >
                         +
                       </button>
                     </div>
                   </div>
-                ))
+                )})
               )}
             </div>
 
-            <div className="mt-4 pt-4 border-t border-gray-200">
-              <div className="flex justify-between text-lg font-bold">
+            <div className="sticky bottom-0 mt-4 border-t border-border bg-white pt-4">
+              <div className={`flex justify-between text-total font-bold ${requiresCreditOverride ? 'text-danger-600' : 'text-slate-900'}`}>
                 <span>Total</span>
                 <span>{formatNaira(total)}</span>
               </div>
@@ -1170,9 +1436,9 @@ export function NewSalePage() {
                 className="mt-4"
                 onClick={completeSale}
                 loading={completing}
-                disabled={cart.length === 0}
+                disabled={cart.length === 0 || requiresCreditOverride}
               >
-                Complete Sale
+                {requiresCreditOverride ? 'Admin PIN Required' : isOffline ? 'Save to Device' : 'Complete Sale'}
               </Button>
             </div>
           </Card>
@@ -1189,16 +1455,18 @@ export function NewSalePage() {
           <div className="grid grid-cols-3 gap-2">
             {variantPickerOptions.map((variant) => {
               const isActive = variant.variant_id === variantPickerVariantId
+              const isOutOfStock = (variant.quantity || 0) <= 0
               return (
                 <button
                   key={variant.variant_id}
                   type="button"
+                  disabled={isOutOfStock}
                   onClick={() => setVariantPickerVariantId(variant.variant_id)}
                   className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
                     isActive
                       ? 'border-primary-600 bg-primary-50 text-primary-700'
                       : 'border-gray-200 bg-white text-gray-700 hover:border-primary-500'
-                  }`}
+                  } ${isOutOfStock ? 'opacity-50 cursor-not-allowed' : ''}`}
                 >
                   {variant.label} ({variant.quantity})
                 </button>
@@ -1217,13 +1485,45 @@ export function NewSalePage() {
       </Modal>
 
       <Modal
+        isOpen={showCreditPinModal}
+        onClose={() => {
+          setShowCreditPinModal(false)
+          setCreditOverridePin('')
+        }}
+        title="Admin PIN Override"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-body text-slate-600">
+            This credit sale exceeds the customer's debt threshold. Enter admin PIN to continue.
+          </p>
+          <Input
+            label="Admin PIN"
+            type="password"
+            value={creditOverridePin}
+            onChange={(e) => setCreditOverridePin(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+            inputMode="numeric"
+            placeholder="4-digit PIN"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="secondary" onClick={() => setShowCreditPinModal(false)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void confirmCreditOverride()} disabled={creditOverridePin.length < 4}>
+              Confirm Override
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
         isOpen={showSuccessModal}
         onClose={() => setShowSuccessModal(false)}
         title="Sale Completed"
         size="sm"
       >
         <div className="space-y-4">
-          <p className="text-gray-600">Sale completed successfully. Would you like to print the invoice now?</p>
+          <p className="text-slate-600">Sale completed successfully. Would you like to print the invoice now?</p>
           <div className="flex flex-col gap-2">
             <Button
               onClick={() => {

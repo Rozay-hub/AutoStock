@@ -17,7 +17,7 @@ export function Card({ children, className = '', padding = 'md' }: CardProps) {
   return (
     <div
       className={`
-        bg-white/90 backdrop-blur rounded-2xl shadow-sm border border-white/60
+        bg-white rounded-xl shadow-sm border border-border
         ${paddingStyles[padding]}
         ${className}
       `}
@@ -37,9 +37,9 @@ export function CardHeader({ title, subtitle, action }: CardHeaderProps) {
   return (
     <div className="flex items-center justify-between mb-4">
       <div>
-        <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
+        <h3 className="text-lg font-semibold text-text-primary">{title}</h3>
         {subtitle && (
-          <p className="text-sm text-gray-500 mt-0.5">{subtitle}</p>
+          <p className="text-sm text-slate-500 mt-0.5">{subtitle}</p>
         )}
       </div>
       {action && <div>{action}</div>}

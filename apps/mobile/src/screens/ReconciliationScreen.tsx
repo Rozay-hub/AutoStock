@@ -4,10 +4,12 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID } from '../lib/db';
 import { formatNaira } from '../lib/currency';
-import { emitInventoryMovement } from '../lib/sync-events';
+import { emitCorrectionRecorded, emitInventoryMovement } from '../lib/sync-events';
+import { colorTokens } from '../theme/tokens';
 
 interface NegativeProduct {
   product_id: string;
@@ -23,12 +25,23 @@ interface NegativeProduct {
 
 type AdjustMode = 'set_actual' | 'adjust';
 
+interface StockConflict {
+  product_id: string;
+  product_name: string;
+  product_qty: number;
+  variant_qty: number;
+  qty_diff: number;
+}
+
 export function ReconciliationScreen() {
   const { businessId, user } = useAuth();
+  const insets = useSafeAreaInsets();
   const [products, setProducts] = useState<NegativeProduct[]>([]);
   const [selected, setSelected] = useState<NegativeProduct | null>(null);
   const [adjustMode, setAdjustMode] = useState<AdjustMode>('set_actual');
   const [inputValue, setInputValue] = useState('');
+  const [conflicts, setConflicts] = useState<StockConflict[]>([]);
+  const [selectedConflict, setSelectedConflict] = useState<StockConflict | null>(null);
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
 
@@ -56,6 +69,23 @@ export function ReconciliationScreen() {
       [businessId],
     );
     setProducts(data);
+
+    const conflictRows = query<StockConflict>(
+      `SELECT
+         p.id as product_id,
+         p.name as product_name,
+         COALESCE(p.quantity, 0) as product_qty,
+         COALESCE(SUM(CASE WHEN pv.is_active = 1 THEN pv.quantity ELSE 0 END), 0) as variant_qty,
+         COALESCE(p.quantity, 0) - COALESCE(SUM(CASE WHEN pv.is_active = 1 THEN pv.quantity ELSE 0 END), 0) as qty_diff
+       FROM products p
+       LEFT JOIN product_variants pv ON pv.product_id = p.id
+       WHERE p.business_id = ? AND p.is_active = 1
+       GROUP BY p.id, p.name, p.quantity
+       HAVING qty_diff <> 0
+       ORDER BY ABS(qty_diff) DESC, p.name ASC`,
+      [businessId],
+    );
+    setConflicts(conflictRows);
   }, [businessId]);
 
   useFocusEffect(useCallback(() => { loadProducts(); }, [loadProducts]));
@@ -142,18 +172,108 @@ export function ReconciliationScreen() {
 
     Alert.alert(
       'Stock Updated',
-      `${selected.name}\n${prevQty} → ${newQty}`,
+      `${selected.name}\n${prevQty} -> ${newQty}`,
     );
   };
 
-  const getStockColor = (qty: number) => (qty < 0 ? '#ef4444' : '#6b7280');
+  const stockQtyTone = (qty: number) => (qty < 0 ? styles.stockQtyDanger : styles.stockQtyNeutral);
+  const tabletColumnWrapperStyle = isTablet ? styles.tabletColumnWrap : undefined;
+  const tabletCardStyle = isTablet ? styles.cardTablet : undefined;
+
+  const resolveConflict = (choice: 'product' | 'variants') => {
+    if (!selectedConflict || !businessId || !user) return;
+    const now = new Date().toISOString();
+    let appliedValue = selectedConflict.product_qty;
+    let rejectedValue = selectedConflict.variant_qty;
+
+    if (choice === 'variants') {
+      appliedValue = selectedConflict.variant_qty;
+      rejectedValue = selectedConflict.product_qty;
+      run('UPDATE products SET quantity = ?, updated_at = ? WHERE id = ?', [appliedValue, now, selectedConflict.product_id]);
+    } else {
+      const delta = selectedConflict.product_qty - selectedConflict.variant_qty;
+      if (delta !== 0) {
+        const variant = query<{ variant_id: string; label: string }>(
+          `SELECT variant_id, label
+           FROM product_variants
+           WHERE product_id = ? AND is_active = 1
+           ORDER BY CASE WHEN label = 'STD' THEN 0 ELSE 1 END, label
+           LIMIT 1`,
+          [selectedConflict.product_id]
+        )[0];
+        if (variant?.variant_id) {
+          run('UPDATE product_variants SET quantity = quantity + ?, updated_at = ? WHERE variant_id = ?', [delta, now, variant.variant_id]);
+          run(
+            `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              generateUUID(),
+              selectedConflict.product_id,
+              delta >= 0 ? 'added' : 'removed',
+              Math.abs(delta),
+              selectedConflict.variant_qty,
+              selectedConflict.product_qty,
+              user.id,
+              user.full_name,
+              'Conflict resolution alignment',
+              variant.variant_id,
+              now,
+            ]
+          );
+          emitInventoryMovement({
+            businessId,
+            movementId: generateUUID(),
+            productId: selectedConflict.product_id,
+            variantId: variant.variant_id,
+            variantLabel: variant.label,
+            qtyDelta: delta,
+            reason: 'adjustment',
+            note: 'Conflict resolution alignment',
+            performedByUserId: user.id,
+            createdAt: now,
+          });
+        }
+      }
+      run('UPDATE products SET quantity = ?, updated_at = ? WHERE id = ?', [selectedConflict.product_qty, now, selectedConflict.product_id]);
+    }
+
+    const payload = {
+      productId: selectedConflict.product_id,
+      productName: selectedConflict.product_name,
+      appliedSource: choice,
+      appliedValue,
+      rejectedValue,
+      resolvedAt: now,
+    };
+    run(
+      `INSERT OR IGNORE INTO audit_logs
+        (id, business_id, event_type, entity_type, entity_id, payload_json, created_by, created_by_name, created_at)
+       VALUES (?, ?, 'CONFLICT_RESOLUTION_ARCHIVED', 'product', ?, ?, ?, ?, ?)`,
+      [generateUUID(), businessId, selectedConflict.product_id, JSON.stringify(payload), user.id, user.full_name, now]
+    );
+    emitCorrectionRecorded({
+      correctionId: generateUUID(),
+      businessId,
+      entityType: 'product',
+      entityId: selectedConflict.product_id,
+      correctionType: 'conflict_resolution',
+      note: `Resolved product/variant quantity split for ${selectedConflict.product_name}`,
+      dataJson: payload,
+      createdByUserId: user.id,
+      createdByName: user.full_name,
+      createdAt: now,
+    });
+
+    setSelectedConflict(null);
+    loadProducts();
+  };
 
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerIcon}>🔧</Text>
-        <View style={{ flex: 1 }}>
+      <View style={[styles.header, { paddingTop: 12 }]}>
+        <Text style={styles.headerIcon}>STK</Text>
+        <View style={styles.flex1}>
           <Text style={styles.headerTitle}>Stock Reconciliation</Text>
           <Text style={styles.headerSub}>Fix negative variant stock items</Text>
         </View>
@@ -162,24 +282,37 @@ export function ReconciliationScreen() {
         </View>
       </View>
 
+      {conflicts.length > 0 && (
+        <View style={styles.conflictBox}>
+          <Text style={styles.conflictTitle}>Conflicts ({conflicts.length})</Text>
+          <Text style={styles.conflictMeta}>Tap a SKU to choose the correct value</Text>
+          {conflicts.slice(0, 4).map((conflict) => (
+            <TouchableOpacity key={conflict.product_id} style={styles.conflictRow} onPress={() => setSelectedConflict(conflict)}>
+              <Text style={styles.conflictName}>{conflict.product_name}</Text>
+              <Text style={styles.conflictValues}>{conflict.product_qty} vs {conflict.variant_qty}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
       <FlatList
         data={products}
         keyExtractor={(item) => `${item.product_id}:${item.variant_id}`}
         numColumns={isTablet ? 2 : 1}
         key={isTablet ? 'tablet' : 'phone'}
-        columnWrapperStyle={isTablet ? { gap: 12 } : undefined}
+        columnWrapperStyle={tabletColumnWrapperStyle}
         renderItem={({ item }) => (
           <TouchableOpacity
-            style={[styles.card, isTablet && { flex: 1 }]}
+            style={[styles.card, tabletCardStyle]}
             onPress={() => openModal(item, 'set_actual')}
             activeOpacity={0.7}
           >
             <View style={styles.cardTop}>
               <View style={styles.cardLeft}>
                 <View style={styles.productIconBg}>
-                  <Text style={styles.productIcon}>📦</Text>
+                  <Text style={styles.productIcon}>SKU</Text>
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={styles.flex1}>
                   <Text style={styles.productName} numberOfLines={1}>{item.name} ({item.variant_label})</Text>
                   {item.engine_name && (
                     <View style={styles.engineBadge}>
@@ -193,7 +326,7 @@ export function ReconciliationScreen() {
                 </View>
               </View>
               <View style={styles.stockArea}>
-                <Text style={[styles.stockQty, { color: getStockColor(item.quantity) }]}>
+                <Text style={[styles.stockQty, stockQtyTone(item.quantity)]}>
                   {item.quantity}
                 </Text>
                 <Text style={styles.stockLabel}>in stock</Text>
@@ -216,22 +349,22 @@ export function ReconciliationScreen() {
                 onPress={() => openModal(item, 'set_actual')}
                 activeOpacity={0.7}
               >
-                <Text style={styles.actionChipText}>🎯 Set Count</Text>
+                <Text style={styles.actionChipText}>Set Count</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.actionChip}
                 onPress={() => openModal(item, 'adjust')}
                 activeOpacity={0.7}
               >
-                <Text style={styles.actionChipText}>➕ Adjust</Text>
+                <Text style={styles.actionChipText}>Adjust</Text>
               </TouchableOpacity>
             </View>
           </TouchableOpacity>
         )}
-        contentContainerStyle={{ padding: 12, gap: 10 }}
+        contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 12, paddingBottom: insets.bottom + 20, gap: 10 }}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyIcon}>✅</Text>
+            <Text style={styles.emptyIcon}>OK</Text>
             <Text style={styles.emptyTitle}>All stock levels are healthy!</Text>
             <Text style={styles.emptySub}>No products with negative or zero stock</Text>
           </View>
@@ -244,10 +377,10 @@ export function ReconciliationScreen() {
           <View style={[styles.modalContent, isTablet && styles.modalTablet]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {adjustMode === 'set_actual' ? '🎯 Set Actual Count' : '➕ Adjust Stock'}
+                {adjustMode === 'set_actual' ? 'Set Actual Count' : 'Adjust Stock'}
               </Text>
               <TouchableOpacity onPress={closeModal}>
-                <Text style={styles.modalClose}>✕</Text>
+                <Text style={styles.modalClose}>X</Text>
               </TouchableOpacity>
             </View>
 
@@ -255,13 +388,13 @@ export function ReconciliationScreen() {
             <View style={styles.stockInfo}>
               <Text style={styles.stockInfoName}>{selected?.name} ({selected?.variant_label})</Text>
               {selected?.engine_name && (
-                <View style={[styles.engineBadge, { marginBottom: 10 }]}>
+                <View style={styles.engineBadgeWithGap}>
                   <Text style={styles.engineText}>{selected.engine_name}</Text>
                 </View>
               )}
               <View style={styles.stockInfoRow}>
                 <View style={styles.stockInfoItem}>
-                  <Text style={[styles.stockInfoValue, { color: getStockColor(selected?.quantity ?? 0) }]}>
+                  <Text style={[styles.stockInfoValue, stockQtyTone(selected?.quantity ?? 0)]}>
                     {selected?.quantity}
                   </Text>
                   <Text style={styles.stockInfoLabel}>Current Stock</Text>
@@ -285,7 +418,7 @@ export function ReconciliationScreen() {
                 activeOpacity={0.7}
               >
                 <Text style={[styles.modeBtnText, adjustMode === 'set_actual' && styles.modeBtnTextActive]}>
-                  🎯 Set Actual Count
+                  Set Actual Count
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -294,7 +427,7 @@ export function ReconciliationScreen() {
                 activeOpacity={0.7}
               >
                 <Text style={[styles.modeBtnText, adjustMode === 'adjust' && styles.modeBtnTextActive]}>
-                  ➕ Adjust (+/-)
+                  Adjust (+/-)
                 </Text>
               </TouchableOpacity>
             </View>
@@ -318,7 +451,7 @@ export function ReconciliationScreen() {
                 <View style={styles.previewRow}>
                   <Text style={styles.previewLabel}>Result:</Text>
                   <Text style={styles.previewValue}>
-                    {selected.quantity} → {adjustMode === 'set_actual'
+                    {selected.quantity}{' -> '}{adjustMode === 'set_actual'
                       ? (parseInt(inputValue) || 0)
                       : selected.quantity + (parseInt(inputValue) || 0)}
                   </Text>
@@ -331,7 +464,7 @@ export function ReconciliationScreen() {
                 <Text style={styles.cancelBtnText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.confirmBtn, { backgroundColor: '#059669' }]}
+                style={styles.confirmBtn}
                 onPress={handleConfirm}
                 activeOpacity={0.8}
               >
@@ -343,17 +476,64 @@ export function ReconciliationScreen() {
           </View>
         </View>
       </Modal>
+
+      <Modal visible={!!selectedConflict} transparent animationType="fade" onRequestClose={() => setSelectedConflict(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, isTablet && styles.modalTablet]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Conflict Resolution</Text>
+              <TouchableOpacity onPress={() => setSelectedConflict(null)}>
+                <Text style={styles.modalClose}>X</Text>
+              </TouchableOpacity>
+            </View>
+            {selectedConflict && (
+              <>
+                <Text style={styles.stockInfoName}>{selectedConflict.product_name}</Text>
+                <View style={styles.conflictSplit}>
+                  <View style={styles.conflictPane}>
+                    <Text style={styles.conflictPaneLabel}>Device A Value</Text>
+                    <Text style={styles.conflictPaneMeta}>Product quantity ledger</Text>
+                    <Text style={styles.conflictPaneValue}>{selectedConflict.product_qty}</Text>
+                  </View>
+                  <View style={styles.conflictPane}>
+                    <Text style={styles.conflictPaneLabel}>Device B Value</Text>
+                    <Text style={styles.conflictPaneMeta}>Variant totals ledger</Text>
+                    <Text style={styles.conflictPaneValue}>{selectedConflict.variant_qty}</Text>
+                  </View>
+                </View>
+                <Text style={styles.conflictMeta}>Choose the correct value. Rejected value is archived and synced as a correction.</Text>
+                <View style={styles.modalActions}>
+                  <TouchableOpacity style={styles.cancelBtn} onPress={() => setSelectedConflict(null)}>
+                    <Text style={styles.cancelBtnText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.confirmBtn} onPress={() => resolveConflict('product')}>
+                    <Text style={styles.confirmBtnText}>Keep Device A</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.confirmBtn} onPress={() => resolveConflict('variants')}>
+                    <Text style={styles.confirmBtnText}>Keep Device B</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f0f4fa' },
+  container: { flex: 1, backgroundColor: colorTokens.surfaceBase },
+  flex1: { flex: 1 },
+  tabletColumnWrap: { gap: 12 },
+  cardTablet: { flex: 1 },
+  stockQtyDanger: { color: '#ef4444' },
+  stockQtyNeutral: { color: '#6b7280' },
 
   // Header
   header: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: '#fff', padding: 16,
+    backgroundColor: '#fff', paddingHorizontal: 24, paddingBottom: 16,
     borderBottomWidth: 1, borderBottomColor: '#e5e7eb',
   },
   headerIcon: { fontSize: 28 },
@@ -363,6 +543,31 @@ const styles = StyleSheet.create({
     backgroundColor: '#fef2f2', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4,
   },
   countBadgeText: { fontSize: 16, fontWeight: '800', color: '#ef4444' },
+  conflictBox: {
+    marginHorizontal: 12,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    backgroundColor: '#fffbeb',
+    gap: 6,
+  },
+  conflictTitle: { fontSize: 14, fontWeight: '700', color: '#92400e' },
+  conflictMeta: { fontSize: 12, color: '#b45309' },
+  conflictRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#ffffff',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  conflictName: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0c1220', marginRight: 8 },
+  conflictValues: { fontSize: 12, color: '#6b7280', fontWeight: '600' },
 
   // Cards
   card: {
@@ -382,6 +587,10 @@ const styles = StyleSheet.create({
   engineBadge: {
     backgroundColor: '#f0f4fa', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
     alignSelf: 'flex-start', marginTop: 3,
+  },
+  engineBadgeWithGap: {
+    backgroundColor: '#f0f4fa', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+    alignSelf: 'flex-start', marginTop: 3, marginBottom: 10,
   },
   engineText: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
   priceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
@@ -409,6 +618,8 @@ const styles = StyleSheet.create({
   actionChip: {
     backgroundColor: '#fff', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5,
     borderWidth: 1, borderColor: '#e5e7eb',
+    minHeight: 44,
+    justifyContent: 'center',
   },
   actionChipText: { fontSize: 12, color: '#0c1220', fontWeight: '600' },
 
@@ -459,6 +670,20 @@ const styles = StyleSheet.create({
   },
   previewLabel: { fontSize: 12, color: '#6b7280', fontWeight: '500' },
   previewValue: { fontSize: 14, fontWeight: '700', color: '#059669' },
+  conflictSplit: { flexDirection: 'row', gap: 10, marginTop: 10, marginBottom: 10 },
+  conflictPane: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    backgroundColor: '#f9fafb',
+    alignItems: 'center',
+  },
+  conflictPaneLabel: { fontSize: 11, color: '#6b7280', fontWeight: '600' },
+  conflictPaneMeta: { fontSize: 11, color: '#94a3b8', marginTop: 2 },
+  conflictPaneValue: { fontSize: 18, fontWeight: '800', color: '#0c1220', marginTop: 2 },
 
   // Modal actions
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 8 },
@@ -473,3 +698,4 @@ const styles = StyleSheet.create({
   },
   confirmBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
 });
+
