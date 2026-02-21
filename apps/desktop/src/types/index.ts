@@ -118,7 +118,14 @@ export interface Customer {
   business_id: string
   name: string
   phone: string | null
+  business_name?: string | null
+  address?: string | null
+  is_active?: boolean
+  is_blocked?: boolean
+  credit_limit?: number
+  credit_balance?: number
   created_at: string
+  updated_at?: string
 }
 
 // ============================================

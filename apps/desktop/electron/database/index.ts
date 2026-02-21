@@ -6,6 +6,7 @@ const fs = require('fs')
 
 let db: any = null
 let dbPath: string = ''
+let SQLModule: any = null
 
 export function getDatabase(): any {
   if (!db) {
@@ -49,6 +50,7 @@ export async function initDatabase(): Promise<void> {
         }
       : undefined
   )
+  SQLModule = SQL
 
   // Load existing database or create new one
   if (fs.existsSync(dbPath)) {
@@ -73,6 +75,34 @@ export function saveDatabase(): void {
     const buffer = Buffer.from(data)
     fs.writeFileSync(dbPath, buffer)
   }
+}
+
+export function getDatabasePath(): string {
+  return dbPath
+}
+
+export function exportDatabaseSnapshot(targetPath: string): void {
+  if (!db) {
+    throw new Error('Database not initialized')
+  }
+  const data = db.export()
+  fs.writeFileSync(targetPath, Buffer.from(data))
+}
+
+export function importDatabaseSnapshot(sourcePath: string): void {
+  if (!SQLModule) {
+    throw new Error('Database engine not initialized')
+  }
+  if (!fs.existsSync(sourcePath)) {
+    throw new Error('Backup file not found')
+  }
+  const fileBuffer = fs.readFileSync(sourcePath)
+  if (db) {
+    try { db.close() } catch {}
+  }
+  db = new SQLModule.Database(fileBuffer)
+  runMigrations()
+  saveDatabase()
 }
 
 function runMigrations(): void {
@@ -112,6 +142,11 @@ function runMigrations(): void {
   applyMigrationIfNeeded('012_backfill_missing_variant_labels_on_products_v2', applyMigration011)
   applyMigrationIfNeeded('013_backfill_missing_business_rows_for_variants', applyMigration011)
   applyMigrationIfNeeded('014_allow_oversell', applyMigration014)
+  applyMigrationIfNeeded('015_customer_system_v3_phase1', applyMigration015)
+  applyMigrationIfNeeded('016_payments_system_v3_phase2', applyMigration016)
+  applyMigrationIfNeeded('017_recompute_customer_balances_phase2', applyMigration017)
+  applyMigrationIfNeeded('018_dedupe_customers_and_lock_name_uniqueness_phase2', applyMigration018)
+  applyMigrationIfNeeded('019_returns_audit_backup_devices_phase4to7', applyMigration019)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -239,9 +274,48 @@ function applyInitialSchema(): void {
       business_id TEXT NOT NULL,
       name TEXT NOT NULL,
       phone TEXT,
+      business_name TEXT,
+      address TEXT,
+      is_active INTEGER DEFAULT 1,
+      is_blocked INTEGER DEFAULT 0,
+      credit_limit REAL DEFAULT 0,
+      credit_balance REAL DEFAULT 0,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (business_id) REFERENCES businesses(id),
       UNIQUE(business_id, name)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS customer_ledger (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      entry_type TEXT NOT NULL CHECK(entry_type IN ('purchase','payment','return','adjustment')),
+      amount REAL DEFAULT 0,
+      balance_delta REAL DEFAULT 0,
+      balance_after REAL DEFAULT 0,
+      reference_type TEXT,
+      reference_id TEXT,
+      note TEXT,
+      created_by TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (customer_id) REFERENCES customers(id),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS payments (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      amount REAL NOT NULL,
+      payment_method TEXT NOT NULL,
+      note TEXT,
+      recorded_by TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (customer_id) REFERENCES customers(id),
+      FOREIGN KEY (recorded_by) REFERENCES users(id)
     )`,
 
     `CREATE TABLE IF NOT EXISTS sales (
@@ -277,6 +351,69 @@ function applyInitialSchema(): void {
       FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE,
       FOREIGN KEY (product_id) REFERENCES products(id),
       FOREIGN KEY (set_id) REFERENCES sets(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS sale_returns (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      sale_id TEXT NOT NULL,
+      customer_id TEXT,
+      return_type TEXT NOT NULL CHECK(return_type IN ('refund', 'void')) DEFAULT 'refund',
+      total_refund REAL DEFAULT 0,
+      note TEXT,
+      created_by TEXT,
+      created_by_name TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (sale_id) REFERENCES sales(id),
+      FOREIGN KEY (customer_id) REFERENCES customers(id),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS sale_return_items (
+      id TEXT PRIMARY KEY,
+      return_id TEXT NOT NULL,
+      sale_item_id TEXT,
+      product_id TEXT,
+      set_id TEXT,
+      variant_id TEXT,
+      quantity INTEGER NOT NULL,
+      unit_price REAL NOT NULL,
+      subtotal REAL NOT NULL,
+      cost_total REAL DEFAULT 0,
+      item_name TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (return_id) REFERENCES sale_returns(id) ON DELETE CASCADE,
+      FOREIGN KEY (sale_item_id) REFERENCES sale_items(id),
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (set_id) REFERENCES sets(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      entity_type TEXT,
+      entity_id TEXT,
+      payload_json TEXT,
+      created_by TEXT,
+      created_by_name TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS device_registry_local (
+      device_id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      user_id TEXT,
+      device_name TEXT,
+      last_seen_at TEXT,
+      is_revoked INTEGER DEFAULT 0,
+      revoked_at TEXT,
+      revoked_by TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id)
     )`,
 
     `CREATE TABLE IF NOT EXISTS inventory_batches (
@@ -325,10 +462,20 @@ function applyInitialSchema(): void {
     'CREATE INDEX IF NOT EXISTS idx_sales_created_by ON sales(created_by)',
     'CREATE INDEX IF NOT EXISTS idx_inventory_logs_product ON inventory_logs(product_id)',
     'CREATE INDEX IF NOT EXISTS idx_customers_business ON customers(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_customer_ledger_business ON customer_ledger(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_customer_ledger_customer ON customer_ledger(customer_id)',
+    'CREATE INDEX IF NOT EXISTS idx_customer_ledger_ref ON customer_ledger(reference_type, reference_id)',
+    'CREATE INDEX IF NOT EXISTS idx_payments_business ON payments(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_payments_customer ON payments(customer_id)',
     'CREATE INDEX IF NOT EXISTS idx_invoices_business ON invoices(business_id)',
     'CREATE INDEX IF NOT EXISTS idx_invoices_sale ON invoices(sale_id)',
     'CREATE INDEX IF NOT EXISTS idx_batches_product ON inventory_batches(product_id)',
     'CREATE INDEX IF NOT EXISTS idx_batches_business ON inventory_batches(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_sale_returns_business ON sale_returns(business_id)',
+    'CREATE INDEX IF NOT EXISTS idx_sale_returns_sale ON sale_returns(sale_id)',
+    'CREATE INDEX IF NOT EXISTS idx_sale_return_items_return ON sale_return_items(return_id)',
+    'CREATE INDEX IF NOT EXISTS idx_audit_logs_business_created ON audit_logs(business_id, created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_device_registry_local_business ON device_registry_local(business_id)',
   ]
 
   for (const stmt of statements) {
@@ -904,6 +1051,292 @@ function applyMigration014(): void {
   if (!columnExists('businesses', 'allow_oversell')) {
     db.run('ALTER TABLE businesses ADD COLUMN allow_oversell INTEGER DEFAULT 0')
   }
+}
+
+function applyMigration015(): void {
+  if (!db) return
+
+  if (!columnExists('customers', 'business_name')) {
+    db.run('ALTER TABLE customers ADD COLUMN business_name TEXT')
+  }
+  if (!columnExists('customers', 'address')) {
+    db.run('ALTER TABLE customers ADD COLUMN address TEXT')
+  }
+  if (!columnExists('customers', 'is_active')) {
+    db.run('ALTER TABLE customers ADD COLUMN is_active INTEGER DEFAULT 1')
+  }
+  if (!columnExists('customers', 'is_blocked')) {
+    db.run('ALTER TABLE customers ADD COLUMN is_blocked INTEGER DEFAULT 0')
+  }
+  if (!columnExists('customers', 'credit_limit')) {
+    db.run('ALTER TABLE customers ADD COLUMN credit_limit REAL DEFAULT 0')
+  }
+  if (!columnExists('customers', 'credit_balance')) {
+    db.run('ALTER TABLE customers ADD COLUMN credit_balance REAL DEFAULT 0')
+  }
+  if (!columnExists('customers', 'updated_at')) {
+    db.run('ALTER TABLE customers ADD COLUMN updated_at TEXT DEFAULT CURRENT_TIMESTAMP')
+  }
+
+  db.run('UPDATE customers SET is_active = 1 WHERE is_active IS NULL')
+  db.run('UPDATE customers SET is_blocked = 0 WHERE is_blocked IS NULL')
+  db.run('UPDATE customers SET credit_limit = 0 WHERE credit_limit IS NULL')
+  db.run('UPDATE customers SET credit_balance = 0 WHERE credit_balance IS NULL')
+  db.run('UPDATE customers SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL OR TRIM(updated_at) = \'\'')
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS customer_ledger (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      entry_type TEXT NOT NULL CHECK(entry_type IN ('purchase','payment','return','adjustment')),
+      amount REAL DEFAULT 0,
+      balance_delta REAL DEFAULT 0,
+      balance_after REAL DEFAULT 0,
+      reference_type TEXT,
+      reference_id TEXT,
+      note TEXT,
+      created_by TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (customer_id) REFERENCES customers(id),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    )
+  `)
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_customer_ledger_business ON customer_ledger(business_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_customer_ledger_customer ON customer_ledger(customer_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_customer_ledger_ref ON customer_ledger(reference_type, reference_id)')
+
+  // Backfill missing customer records from legacy sales that had only customer_name.
+  db.run(`
+    INSERT OR IGNORE INTO customers
+      (id, business_id, name, phone, business_name, address, is_active, is_blocked, credit_limit, credit_balance, created_at, updated_at)
+    SELECT
+      hex(randomblob(16)),
+      s.business_id,
+      TRIM(s.customer_name),
+      NULL,
+      NULL,
+      NULL,
+      1,
+      0,
+      0,
+      0,
+      COALESCE(s.created_at, CURRENT_TIMESTAMP),
+      CURRENT_TIMESTAMP
+    FROM sales s
+    WHERE s.customer_name IS NOT NULL
+      AND TRIM(s.customer_name) <> ''
+  `)
+
+  db.run(`
+    UPDATE sales
+    SET customer_id = (
+      SELECT c.id
+      FROM customers c
+      WHERE c.business_id = sales.business_id
+        AND LOWER(TRIM(c.name)) = LOWER(TRIM(sales.customer_name))
+      LIMIT 1
+    )
+    WHERE (customer_id IS NULL OR TRIM(customer_id) = '')
+      AND customer_name IS NOT NULL
+      AND TRIM(customer_name) <> ''
+  `)
+}
+
+function applyMigration016(): void {
+  if (!db) return
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS payments (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      amount REAL NOT NULL,
+      payment_method TEXT NOT NULL,
+      note TEXT,
+      recorded_by TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (customer_id) REFERENCES customers(id),
+      FOREIGN KEY (recorded_by) REFERENCES users(id)
+    )
+  `)
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_payments_business ON payments(business_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_payments_customer ON payments(customer_id)')
+}
+
+function applyMigration017(): void {
+  if (!db) return
+  db.run(`
+    UPDATE customers
+    SET credit_balance = COALESCE(
+      (
+        SELECT cl.balance_after
+        FROM customer_ledger cl
+        WHERE cl.business_id = customers.business_id
+          AND cl.customer_id = customers.id
+        ORDER BY datetime(COALESCE(cl.created_at, CURRENT_TIMESTAMP)) DESC, cl.id DESC
+        LIMIT 1
+      ),
+      (
+        SELECT COALESCE(SUM(cl2.balance_delta), 0)
+        FROM customer_ledger cl2
+        WHERE cl2.business_id = customers.business_id
+          AND cl2.customer_id = customers.id
+      ),
+      0
+    ),
+    updated_at = COALESCE(updated_at, CURRENT_TIMESTAMP)
+  `)
+}
+
+function applyMigration018(): void {
+  if (!db) return
+
+  const duplicateGroups = db.exec(`
+    SELECT business_id, LOWER(TRIM(name)) AS normalized_name, COUNT(*) AS cnt
+    FROM customers
+    WHERE name IS NOT NULL AND TRIM(name) <> ''
+    GROUP BY business_id, LOWER(TRIM(name))
+    HAVING COUNT(*) > 1
+  `)
+
+  const groups = duplicateGroups.length > 0 ? duplicateGroups[0].values : []
+  for (const group of groups) {
+    const businessId = String(group[0] || '')
+    const normalizedName = String(group[1] || '')
+    if (!businessId || !normalizedName) continue
+
+    const rows = db.exec(
+      `SELECT id
+       FROM customers
+       WHERE business_id = ? AND LOWER(TRIM(name)) = ?
+       ORDER BY
+         CASE WHEN COALESCE(is_blocked, 0) = 0 THEN 0 ELSE 1 END,
+         COALESCE(credit_balance, 0) DESC,
+         datetime(COALESCE(created_at, CURRENT_TIMESTAMP)) ASC,
+         id ASC`,
+      [businessId, normalizedName]
+    )
+    const ids = rows.length > 0 ? rows[0].values.map((row: any[]) => String(row[0])) : []
+    const canonicalId = ids[0]
+    if (!canonicalId) continue
+
+    for (const duplicateId of ids.slice(1)) {
+      db.run('UPDATE sales SET customer_id = ? WHERE customer_id = ?', [canonicalId, duplicateId])
+      db.run('UPDATE customer_ledger SET customer_id = ? WHERE customer_id = ?', [canonicalId, duplicateId])
+      db.run('UPDATE payments SET customer_id = ? WHERE customer_id = ?', [canonicalId, duplicateId])
+      db.run('DELETE FROM customers WHERE id = ?', [duplicateId])
+    }
+  }
+
+  db.run(`
+    UPDATE customers
+    SET credit_balance = COALESCE(
+      (
+        SELECT cl.balance_after
+        FROM customer_ledger cl
+        WHERE cl.business_id = customers.business_id
+          AND cl.customer_id = customers.id
+        ORDER BY datetime(COALESCE(cl.created_at, CURRENT_TIMESTAMP)) DESC, cl.id DESC
+        LIMIT 1
+      ),
+      (
+        SELECT COALESCE(SUM(cl2.balance_delta), 0)
+        FROM customer_ledger cl2
+        WHERE cl2.business_id = customers.business_id
+          AND cl2.customer_id = customers.id
+      ),
+      0
+    ),
+    updated_at = COALESCE(updated_at, CURRENT_TIMESTAMP)
+  `)
+
+  db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_business_name_norm ON customers(business_id, LOWER(TRIM(name)))')
+}
+
+function applyMigration019(): void {
+  if (!db) return
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sale_returns (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      sale_id TEXT NOT NULL,
+      customer_id TEXT,
+      return_type TEXT NOT NULL CHECK(return_type IN ('refund', 'void')) DEFAULT 'refund',
+      total_refund REAL DEFAULT 0,
+      note TEXT,
+      created_by TEXT,
+      created_by_name TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (sale_id) REFERENCES sales(id),
+      FOREIGN KEY (customer_id) REFERENCES customers(id),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sale_return_items (
+      id TEXT PRIMARY KEY,
+      return_id TEXT NOT NULL,
+      sale_item_id TEXT,
+      product_id TEXT,
+      set_id TEXT,
+      variant_id TEXT,
+      quantity INTEGER NOT NULL,
+      unit_price REAL NOT NULL,
+      subtotal REAL NOT NULL,
+      cost_total REAL DEFAULT 0,
+      item_name TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (return_id) REFERENCES sale_returns(id) ON DELETE CASCADE,
+      FOREIGN KEY (sale_item_id) REFERENCES sale_items(id),
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (set_id) REFERENCES sets(id)
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      entity_type TEXT,
+      entity_id TEXT,
+      payload_json TEXT,
+      created_by TEXT,
+      created_by_name TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS device_registry_local (
+      device_id TEXT PRIMARY KEY,
+      business_id TEXT NOT NULL,
+      user_id TEXT,
+      device_name TEXT,
+      last_seen_at TEXT,
+      is_revoked INTEGER DEFAULT 0,
+      revoked_at TEXT,
+      revoked_by TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (business_id) REFERENCES businesses(id)
+    )
+  `)
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_sale_returns_business ON sale_returns(business_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_sale_returns_sale ON sale_returns(sale_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_sale_return_items_return ON sale_return_items(return_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_audit_logs_business_created ON audit_logs(business_id, created_at)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_device_registry_local_business ON device_registry_local(business_id)')
 }
 
 function ensureAllProductsHaveBusinessVariants(): void {

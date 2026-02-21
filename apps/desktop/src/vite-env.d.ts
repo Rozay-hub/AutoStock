@@ -12,8 +12,13 @@ interface Window {
     exportPdf: (options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
     printInvoice: (html: string) => Promise<{ success: boolean; error?: string }>
     exportInvoicePdf: (html: string, options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
+    backup: {
+      export: (defaultPath?: string) => Promise<{ success: boolean; data?: { filePath: string }; canceled?: boolean; error?: string }>
+      restore: (sourcePath?: string) => Promise<{ success: boolean; data?: { sourcePath: string; requiresRestart: boolean }; canceled?: boolean; error?: string }>
+    }
     getAppVersion: () => Promise<{ success: boolean; data?: string; error?: string }>
     getServerUrl: () => Promise<{ success: boolean; data?: string; error?: string }>
+    restartApp: () => Promise<{ success: boolean; error?: string }>
     sync: {
       now: () => Promise<{ success: boolean; error?: string }>
       status: () => Promise<{ success: boolean; data?: { pendingCount: number; failedCount: number; lastSyncAt: string | null; cursor: string; isOnline: boolean; isSyncing: boolean }; error?: string }>
@@ -37,6 +42,10 @@ interface Window {
     invites: {
       generateOnline: () => Promise<{ success: boolean; data?: any; error?: string }>
       validateOnline: (code: string) => Promise<{ success: boolean; data?: any; error?: string }>
+    }
+    devices: {
+      listOnline: () => Promise<{ success: boolean; data?: any[]; error?: string }>
+      revokeOnline: (deviceId: string, reason?: string) => Promise<{ success: boolean; data?: any; error?: string }>
     }
   }
 }

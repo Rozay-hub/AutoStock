@@ -1,7 +1,7 @@
 import { Injectable, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { EventLogEntity, DeviceRegistryEntity, UserEntity } from '../entities';
+import { EventLogEntity, DeviceRegistryEntity, RefreshTokenEntity, UserEntity } from '../entities';
 import { SyncEventDto } from './sync.dto';
 
 @Injectable()
@@ -11,6 +11,8 @@ export class SyncService {
     private readonly eventLogRepo: Repository<EventLogEntity>,
     @InjectRepository(DeviceRegistryEntity)
     private readonly deviceRepo: Repository<DeviceRegistryEntity>,
+    @InjectRepository(RefreshTokenEntity)
+    private readonly refreshTokenRepo: Repository<RefreshTokenEntity>,
     @InjectRepository(UserEntity)
     private readonly userRepo: Repository<UserEntity>,
   ) {}
@@ -21,11 +23,34 @@ export class SyncService {
     cursor: string | undefined,
     events: SyncEventDto[],
     userBusinessId: string,
+    userId: string,
     userRole: string,
   ) {
     // Business isolation: ensure device belongs to same business as user
     if (businessId !== userBusinessId) {
       throw new ForbiddenException('Business mismatch');
+    }
+
+    const existingDevice = await this.deviceRepo.findOne({
+      where: { device_id: deviceId },
+    });
+    if (existingDevice && existingDevice.business_id !== businessId) {
+      throw new ForbiddenException('Device not registered for this business');
+    }
+    if (existingDevice?.is_revoked) {
+      throw new ForbiddenException('Device revoked');
+    }
+    if (!existingDevice) {
+      await this.deviceRepo.save(
+        this.deviceRepo.create({
+          device_id: deviceId,
+          business_id: businessId,
+          user_id: userId,
+          is_revoked: false,
+          revoked_at: null,
+          revoked_by: null,
+        }),
+      );
     }
 
     // Ingest events idempotently
@@ -65,7 +90,7 @@ export class SyncService {
       });
 
       await this.eventLogRepo.save(entry);
-      await this.applyServerSideMutations(businessId, event.event_type, payloadObj as any, userRole);
+      await this.applyServerSideMutations(businessId, event.event_type, payloadObj as any, userRole, userId);
       lastSeqAccepted = Math.max(lastSeqAccepted, event.seq);
     }
 
@@ -127,7 +152,37 @@ export class SyncService {
     eventType: string,
     payload: any,
     userRole: string,
+    userId: string,
   ): Promise<void> {
+    if (eventType === 'DEVICE_REVOKED') {
+      if (userRole !== 'owner') {
+        throw new ForbiddenException('Only owners can revoke devices');
+      }
+
+      const deviceId = String(payload?.device_id || '').trim();
+      if (!deviceId) return;
+
+      const revokedAt = payload?.revoked_at ? new Date(payload.revoked_at) : new Date();
+      const device = await this.deviceRepo.findOne({
+        where: { device_id: deviceId, business_id: businessId },
+      });
+      if (device) {
+        device.is_revoked = true;
+        device.revoked_at = revokedAt;
+        device.revoked_by = userId;
+        await this.deviceRepo.save(device);
+      }
+
+      await this.refreshTokenRepo
+        .createQueryBuilder()
+        .delete()
+        .from(RefreshTokenEntity)
+        .where('device_id = :deviceId', { deviceId })
+        .execute();
+
+      return;
+    }
+
     if (eventType !== 'EMPLOYEE_DEACTIVATED' && eventType !== 'EMPLOYEE_REACTIVATED') {
       return;
     }
@@ -136,12 +191,12 @@ export class SyncService {
       throw new ForbiddenException('Only owners can modify employee status');
     }
 
-    const userId = String(payload?.user_id || '').trim();
-    if (!userId) return;
+    const targetUserId = String(payload?.user_id || '').trim();
+    if (!targetUserId) return;
 
     const nextActive = eventType === 'EMPLOYEE_REACTIVATED';
     await this.userRepo.update(
-      { id: userId, business_id: businessId, role: 'employee' },
+      { id: targetUserId, business_id: businessId, role: 'employee' },
       { is_active: nextActive },
     );
   }

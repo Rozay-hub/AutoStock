@@ -1,13 +1,13 @@
-import React, { useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, ScrollView, Modal,
-  useWindowDimensions, KeyboardAvoidingView, Platform,
+  useWindowDimensions, KeyboardAvoidingView, Platform, Keyboard,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { query, transact, generateUUID, ensureProductVariantsForProduct } from '../lib/db';
 import { formatNaira } from '../lib/currency';
-import { emitSaleCreated, emitInventoryMovement } from '../lib/sync-events';
+import { emitSaleCreated, emitInventoryMovement, emitCustomerCreated } from '../lib/sync-events';
 
 interface Product {
   id: string;
@@ -15,6 +15,17 @@ interface Product {
   price: number;
   cost_price: number;
   quantity: number;
+}
+
+interface Customer {
+  id: string;
+  name: string;
+  phone?: string | null;
+  business_name?: string | null;
+  address?: string | null;
+  is_blocked?: number;
+  credit_limit?: number;
+  credit_balance?: number;
 }
 
 interface ProductVariant {
@@ -65,6 +76,7 @@ export function NewSaleScreen({ navigation }: any) {
   const { businessId, user } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [sets, setSets] = useState<SetRow[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerName, setCustomerName] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
@@ -85,6 +97,24 @@ export function NewSaleScreen({ navigation }: any) {
   const [pickerQtyText, setPickerQtyText] = useState('1');
   const [editingCartQty, setEditingCartQty] = useState<Record<string, string>>({});
   const [activeQtyInputId, setActiveQtyInputId] = useState<string | null>(null);
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const onShow = Keyboard.addListener(showEvent, (event: any) => {
+      setKeyboardOffset(event?.endCoordinates?.height ?? 0);
+    });
+    const onHide = Keyboard.addListener(hideEvent, () => {
+      setKeyboardOffset(0);
+    });
+
+    return () => {
+      onShow.remove();
+      onHide.remove();
+    };
+  }, []);
 
   const loadData = useCallback(() => {
     if (!businessId) return;
@@ -118,12 +148,28 @@ export function NewSaleScreen({ navigation }: any) {
       return { ...s, items };
     });
     setSets(hydratedSets);
+
+    const customerRows = query<Customer>(
+      `SELECT id, name, phone, business_name, address, is_blocked, credit_limit, credit_balance
+       FROM customers
+       WHERE business_id = ? AND is_active = 1
+       ORDER BY name`,
+      [businessId]
+    );
+    setCustomers(customerRows);
   }, [businessId]);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
   const filteredProducts = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
   const filteredSets = sets.filter((s) => s.name.toLowerCase().includes(search.toLowerCase()));
+  const customerSuggestions = useMemo(() => {
+    const q = customerName.trim().toLowerCase();
+    if (!q) return [] as Customer[];
+    return customers
+      .filter((c) => c.is_blocked !== 1 && c.name.toLowerCase().includes(q))
+      .slice(0, 5);
+  }, [customerName, customers]);
 
   const openProductPicker = (product: Product) => {
     if (!businessId) return;
@@ -329,12 +375,70 @@ export function NewSaleScreen({ navigation }: any) {
       const now = new Date().toISOString();
       const total = cart.reduce((sum, item) => sum + item.subtotal, 0);
       const queries: { sql: string; params?: any[] }[] = [];
+      const trimmedCustomerName = customerName.trim();
+      const isCreditSale = paymentMethod.toLowerCase() === 'credit';
+      let customerId: string | null = null;
+      let customerBalanceBefore = 0;
+      let createdCustomerForSync: {
+        customerId: string;
+        name: string;
+        phone?: string | null;
+        businessName?: string | null;
+        address?: string | null;
+        createdAt: string;
+      } | null = null;
+
+      if (trimmedCustomerName) {
+        const existing = query<Customer>(
+          `SELECT id, name, phone, business_name, address, is_blocked, credit_limit, credit_balance
+           FROM customers
+           WHERE business_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+           ORDER BY created_at ASC
+           LIMIT 1`,
+          [businessId, trimmedCustomerName]
+        )[0];
+
+        if (existing) {
+          if (existing.is_blocked === 1) {
+            Alert.alert('Customer Blocked', `${existing.name} is blocked and cannot be used for sales.`);
+            setCompleting(false);
+            return;
+          }
+          customerId = existing.id;
+          customerBalanceBefore = Number(existing.credit_balance ?? 0);
+          if (isCreditSale) {
+            const limit = Number(existing.credit_limit ?? 0);
+            const projected = customerBalanceBefore + total;
+            if (limit > 0 && projected - limit > 0.0001) {
+              Alert.alert(
+                'Credit Limit Exceeded',
+                `${existing.name} credit limit is ${formatNaira(limit)}, current balance is ${formatNaira(customerBalanceBefore)}.`
+              );
+              setCompleting(false);
+              return;
+            }
+          }
+        } else {
+          customerId = generateUUID();
+          queries.push({
+            sql: `INSERT INTO customers
+              (id, business_id, name, phone, business_name, address, is_active, is_blocked, credit_limit, credit_balance, created_at, updated_at)
+              VALUES (?, ?, ?, NULL, NULL, NULL, 1, 0, 0, 0, ?, ?)`,
+            params: [customerId, businessId, trimmedCustomerName, now, now],
+          });
+          createdCustomerForSync = {
+            customerId,
+            name: trimmedCustomerName,
+            createdAt: now,
+          };
+        }
+      }
 
       queries.push({
         sql: `INSERT INTO sales
-          (id, business_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [saleId, businessId, customerName.trim() || null, total, total, paymentMethod, user.id, user.full_name, user.role, now],
+          (id, business_id, customer_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [saleId, businessId, customerId, trimmedCustomerName || null, total, total, paymentMethod, user.id, user.full_name, user.role, now],
       });
 
       const inventoryDeductions: Array<{
@@ -344,60 +448,39 @@ export function NewSaleScreen({ navigation }: any) {
         qty: number;
       }> = [];
 
-      const emittedItems: Array<{
-        productId?: string;
-        setId?: string;
-        variantId?: string | null;
-        variantLabel?: string | null;
+      const pendingSaleItems: Array<{
+        lineKey: string;
+        productId: string;
+        setId: string | null;
+        variantId: string | null;
+        variantLabel: string | null;
         name: string;
         qty: number;
         unitPrice: number;
         lineTotal: number;
-        costTotal?: number;
-        profitTotal?: number;
-        type: string;
+        type: 'product' | 'set';
       }> = [];
 
       for (const item of cart) {
         if (item.type === 'product' && item.productId) {
-          const product = products.find((p) => p.id === item.productId);
-          const cost = (product?.cost_price ?? 0) * item.quantity;
-          const profit = item.subtotal - cost;
-          queries.push({
-            sql: `INSERT INTO sale_items
-              (id, sale_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
-              VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            params: [
-              generateUUID(),
-              saleId,
-              item.productId,
-              item.variantId ?? null,
-              item.quantity,
-              item.unitPrice,
-              item.subtotal,
-              cost,
-              profit,
-              `${item.name} (${item.variantLabel})`,
-              now,
-            ],
+          const lineName = `${item.name} (${item.variantLabel ?? 'STD'})`;
+          pendingSaleItems.push({
+            lineKey: generateUUID(),
+            productId: item.productId,
+            setId: null,
+            variantId: item.variantId ?? null,
+            variantLabel: item.variantLabel ?? 'STD',
+            name: lineName,
+            qty: item.quantity,
+            unitPrice: item.unitPrice,
+            lineTotal: item.subtotal,
+            type: 'product',
           });
           inventoryDeductions.push({
             productId: item.productId,
             variantId: item.variantId ?? null,
             variantLabel: item.variantLabel ?? 'STD',
-            qty: item.quantity
-          });
-          emittedItems.push({
-            productId: item.productId,
-            variantId: item.variantId ?? null,
-            variantLabel: item.variantLabel,
-            name: `${item.name} (${item.variantLabel})`,
             qty: item.quantity,
-            unitPrice: item.unitPrice,
-            lineTotal: item.subtotal,
-            costTotal: cost,
-            profitTotal: profit,
-            type: 'product',
           });
           continue;
         }
@@ -409,28 +492,18 @@ export function NewSaleScreen({ navigation }: any) {
             const qty = item.quantity * (component.qty_required || 1);
             const share = (component.qty_required || 1) / totalUnits;
             const lineTotal = Number((item.subtotal * share).toFixed(2));
-            const product = products.find((p) => p.id === component.product_id);
-            const cost = (product?.cost_price ?? 0) * qty;
-            const profit = lineTotal - cost;
-
-            queries.push({
-              sql: `INSERT INTO sale_items
-                (id, sale_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              params: [
-                generateUUID(),
-                saleId,
-                component.product_id,
-                item.setId,
-                variant?.variant_id ?? null,
-                qty,
-                Number((item.unitPrice * share).toFixed(2)),
-                lineTotal,
-                cost,
-                profit,
-                `${item.name}`,
-                now,
-              ],
+            const lineUnitPrice = Number((item.unitPrice * share).toFixed(2));
+            pendingSaleItems.push({
+              lineKey: generateUUID(),
+              productId: component.product_id,
+              setId: item.setId,
+              variantId: variant?.variant_id ?? null,
+              variantLabel: item.variantLabel ?? variant?.label ?? 'STD',
+              name: `${item.name}`,
+              qty,
+              unitPrice: lineUnitPrice,
+              lineTotal,
+              type: 'set',
             });
 
             inventoryDeductions.push({
@@ -438,19 +511,6 @@ export function NewSaleScreen({ navigation }: any) {
               variantId: variant?.variant_id ?? null,
               variantLabel: item.variantLabel ?? variant?.label ?? 'STD',
               qty,
-            });
-            emittedItems.push({
-              productId: component.product_id,
-              setId: item.setId,
-              variantId: variant?.variant_id ?? null,
-              variantLabel: item.variantLabel,
-              name: `${item.name}`,
-              qty,
-              unitPrice: Number((item.unitPrice * share).toFixed(2)),
-              lineTotal,
-              costTotal: cost,
-              profitTotal: profit,
-              type: 'set',
             });
           }
         }
@@ -495,6 +555,112 @@ export function NewSaleScreen({ navigation }: any) {
         }
       }
 
+      const productCostById = new Map(products.map((product) => [product.id, Number(product.cost_price ?? 0)]));
+      const costByLine = new Map<string, number>();
+      const batchUpdates = new Map<string, number>();
+      const consumptionRequests = new Map<string, Array<{ lineKey: string; qty: number }>>();
+
+      for (const line of pendingSaleItems) {
+        const existing = consumptionRequests.get(line.productId);
+        if (existing) {
+          existing.push({ lineKey: line.lineKey, qty: line.qty });
+        } else {
+          consumptionRequests.set(line.productId, [{ lineKey: line.lineKey, qty: line.qty }]);
+        }
+      }
+
+      for (const [productId, requests] of consumptionRequests.entries()) {
+        const batches = query<{ id: string; qty_remaining: number; unit_cost: number }>(
+          `SELECT id, qty_remaining, unit_cost
+           FROM inventory_batches
+           WHERE product_id = ? AND qty_remaining > 0
+           ORDER BY datetime(COALESCE(created_at, CURRENT_TIMESTAMP)) ASC, id ASC`,
+          [productId]
+        );
+        let batchIndex = 0;
+
+        for (const request of requests) {
+          let remainingQty = request.qty;
+          let lineCost = 0;
+
+          while (remainingQty > 0 && batchIndex < batches.length) {
+            const batch = batches[batchIndex];
+            const batchRemaining = Number(batch.qty_remaining || 0);
+            if (batchRemaining <= 0) {
+              batchIndex += 1;
+              continue;
+            }
+            const takeQty = Math.min(remainingQty, batchRemaining);
+            lineCost += takeQty * Number(batch.unit_cost || 0);
+            const nextRemaining = batchRemaining - takeQty;
+            batch.qty_remaining = nextRemaining;
+            batchUpdates.set(batch.id, nextRemaining);
+            remainingQty -= takeQty;
+            if (nextRemaining <= 0) {
+              batchIndex += 1;
+            }
+          }
+
+          if (remainingQty > 0) {
+            lineCost += remainingQty * (productCostById.get(productId) ?? 0);
+          }
+
+          const currentLineCost = costByLine.get(request.lineKey) ?? 0;
+          costByLine.set(request.lineKey, currentLineCost + lineCost);
+        }
+      }
+
+      const emittedItems: Array<{
+        productId?: string;
+        setId?: string;
+        variantId?: string | null;
+        variantLabel?: string | null;
+        name: string;
+        qty: number;
+        unitPrice: number;
+        lineTotal: number;
+        costTotal?: number;
+        profitTotal?: number;
+        type: string;
+      }> = [];
+
+      for (const line of pendingSaleItems) {
+        const lineCost = costByLine.get(line.lineKey) ?? 0;
+        const lineProfit = line.lineTotal - lineCost;
+        queries.push({
+          sql: `INSERT INTO sale_items
+            (id, sale_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          params: [
+            generateUUID(),
+            saleId,
+            line.productId,
+            line.setId,
+            line.variantId,
+            line.qty,
+            line.unitPrice,
+            line.lineTotal,
+            lineCost,
+            lineProfit,
+            line.name,
+            now,
+          ],
+        });
+        emittedItems.push({
+          productId: line.productId,
+          setId: line.setId ?? undefined,
+          variantId: line.variantId,
+          variantLabel: line.variantLabel,
+          name: line.name,
+          qty: line.qty,
+          unitPrice: line.unitPrice,
+          lineTotal: line.lineTotal,
+          costTotal: lineCost,
+          profitTotal: lineProfit,
+          type: line.type,
+        });
+      }
+
       for (const [, deduction] of groupedDeductions) {
         if (deduction.variantId) {
           queries.push({
@@ -530,6 +696,39 @@ export function NewSaleScreen({ navigation }: any) {
         });
       }
 
+      for (const [batchId, qtyRemaining] of batchUpdates.entries()) {
+        queries.push({
+          sql: 'UPDATE inventory_batches SET qty_remaining = ? WHERE id = ?',
+          params: [qtyRemaining, batchId],
+        });
+      }
+
+      if (customerId) {
+        const debtDelta = isCreditSale ? total : 0;
+        const nextBalance = customerBalanceBefore + debtDelta;
+        queries.push({
+          sql: 'UPDATE customers SET credit_balance = ?, updated_at = ? WHERE id = ?',
+          params: [nextBalance, now, customerId],
+        });
+        queries.push({
+          sql: `INSERT INTO customer_ledger
+            (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+            VALUES (?, ?, ?, 'purchase', ?, ?, ?, 'sale', ?, ?, ?, ?)`,
+          params: [
+            generateUUID(),
+            businessId,
+            customerId,
+            total,
+            debtDelta,
+            nextBalance,
+            saleId,
+            `Sale #${saleId.slice(0, 8)}`,
+            user.id,
+            now,
+          ],
+        });
+      }
+
       queries.push({
         sql: `INSERT INTO invoices (id, business_id, sale_id, invoice_number)
               SELECT ?, ?, ?, COALESCE(MAX(invoice_number), 0) + 1 FROM invoices WHERE business_id = ?`,
@@ -538,34 +737,54 @@ export function NewSaleScreen({ navigation }: any) {
 
       transact(queries);
 
-      emitSaleCreated({
-        saleId,
-        businessId,
-        soldByUserId: user.id,
-        soldByRole: user.role,
-        soldByName: user.full_name || 'Unknown user',
-        customerName: customerName.trim() || null,
-        createdAt: now,
-        paymentMethod,
-        subtotal: total,
-        discount: 0,
-        total,
-        items: emittedItems,
-      });
+      let syncEmitError: string | null = null;
+      try {
+        if (createdCustomerForSync) {
+          emitCustomerCreated({
+            businessId,
+            customerId: createdCustomerForSync.customerId,
+            name: createdCustomerForSync.name,
+            phone: createdCustomerForSync.phone ?? null,
+            businessName: createdCustomerForSync.businessName ?? null,
+            address: createdCustomerForSync.address ?? null,
+            createdAt: createdCustomerForSync.createdAt,
+            updatedAt: createdCustomerForSync.createdAt,
+          });
+        }
 
-      for (const [, deduction] of groupedDeductions) {
-        emitInventoryMovement({
+        emitSaleCreated({
+          saleId,
           businessId,
-          movementId: generateUUID(),
-          productId: deduction.productId,
-          variantId: deduction.variantId,
-          variantLabel: deduction.variantLabel,
-          qtyDelta: -deduction.qty,
-          reason: 'stock_out_sale',
-          note: `Sale #${saleId.slice(0, 8)}`,
-          performedByUserId: user.id,
+          soldByUserId: user.id,
+          soldByRole: user.role,
+          soldByName: user.full_name || 'Unknown user',
+          customerId,
+          customerName: trimmedCustomerName || null,
           createdAt: now,
+          paymentMethod,
+          subtotal: total,
+          discount: 0,
+          total,
+          items: emittedItems,
         });
+
+        for (const [, deduction] of groupedDeductions) {
+          emitInventoryMovement({
+            businessId,
+            movementId: generateUUID(),
+            productId: deduction.productId,
+            variantId: deduction.variantId,
+            variantLabel: deduction.variantLabel,
+            qtyDelta: -deduction.qty,
+            reason: 'stock_out_sale',
+            note: `Sale #${saleId.slice(0, 8)}`,
+            performedByUserId: user.id,
+            createdAt: now,
+          });
+        }
+      } catch (emitErr: any) {
+        console.warn('Sale saved locally but sync event emission failed:', emitErr);
+        syncEmitError = emitErr?.message || 'Sync event emission failed';
       }
 
       setCart([]);
@@ -578,6 +797,9 @@ export function NewSaleScreen({ navigation }: any) {
         { text: 'Receipt', onPress: () => navigation.navigate('SaleDetail', { saleId }) },
         { text: 'OK' },
       ]);
+      if (syncEmitError) {
+        Alert.alert('Sync Pending', `Sale was saved locally. Sync will retry automatically. (${syncEmitError})`);
+      }
     } catch (error: any) {
       Alert.alert('Error', error?.message || 'Failed to complete sale');
     } finally {
@@ -630,7 +852,7 @@ export function NewSaleScreen({ navigation }: any) {
         </View>
       </ScrollView>
 
-      <View style={styles.cart}>
+      <View style={[styles.cart, keyboardOffset > 0 && { bottom: keyboardOffset }]}>
         <Text style={styles.cartTitle}>Current Sale ({cart.length})</Text>
         <ScrollView style={{ maxHeight: 160 }} keyboardShouldPersistTaps="handled">
           {cart.map((item) => (
@@ -674,6 +896,37 @@ export function NewSaleScreen({ navigation }: any) {
           value={customerName}
           onChangeText={setCustomerName}
         />
+        {customerSuggestions.length > 0 && (
+          <View style={styles.customerSuggestions}>
+            {customerSuggestions.map((customer) => (
+              <TouchableOpacity
+                key={customer.id}
+                style={styles.customerSuggestionItem}
+                onPress={() => setCustomerName(customer.name)}
+              >
+                <Text style={styles.customerSuggestionName}>{customer.name}</Text>
+                {(customer.phone || customer.business_name) && (
+                  <Text style={styles.customerSuggestionMeta}>
+                    {[customer.phone, customer.business_name].filter(Boolean).join(' • ')}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+        <View style={styles.paymentMethodsRow}>
+          {(['Cash', 'Transfer', 'POS', 'Credit', 'Other'] as const).map((method) => (
+            <TouchableOpacity
+              key={method}
+              style={[styles.paymentMethodChip, paymentMethod === method && styles.paymentMethodChipActive]}
+              onPress={() => setPaymentMethod(method)}
+            >
+              <Text style={[styles.paymentMethodChipText, paymentMethod === method && styles.paymentMethodChipTextActive]}>
+                {method}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
         <View style={styles.footer}>
           <View>
             <Text style={styles.totalLabel}>Total</Text>
@@ -840,6 +1093,15 @@ const styles = StyleSheet.create({
   qtyInput: { width: 52, textAlign: 'center', fontSize: 14, fontWeight: '700', color: '#0f172a', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: '#fff' },
   qtyInputActive: { borderColor: '#0b6ef9', backgroundColor: '#eff6ff' },
   customerInput: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginTop: 8 },
+  customerSuggestions: { marginTop: 6, borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 10, backgroundColor: '#fff', overflow: 'hidden' },
+  customerSuggestionItem: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eef2f7' },
+  customerSuggestionName: { fontSize: 13, fontWeight: '700', color: '#0f172a' },
+  customerSuggestionMeta: { fontSize: 11, color: '#64748b', marginTop: 2 },
+  paymentMethodsRow: { marginTop: 8, marginBottom: 8, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  paymentMethodChip: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#fff' },
+  paymentMethodChipActive: { borderColor: '#0b6ef9', backgroundColor: '#eaf2ff' },
+  paymentMethodChipText: { fontSize: 12, color: '#475569', fontWeight: '600' },
+  paymentMethodChipTextActive: { color: '#0b6ef9' },
   footer: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   totalLabel: { fontSize: 11, color: '#64748b' },
   totalValue: { fontSize: 22, fontWeight: '800', color: '#0f172a' },

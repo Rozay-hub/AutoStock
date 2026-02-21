@@ -6,6 +6,7 @@ import { useAuthStore } from '@/store/authStore'
 import type { Sale } from '@/types'
 import { useNavigate } from 'react-router-dom'
 import { getRangeBounds, RangeKey } from '@/lib/analytics'
+import { parseAppDate } from '@/lib/datetime'
 
 export function SalesHistoryPage() {
   const { business, user } = useAuthStore()
@@ -27,7 +28,7 @@ export function SalesHistoryPage() {
          WHERE business_id = ?
            AND datetime(created_at) >= datetime(?)
            AND datetime(created_at) <= datetime(?)
-         ORDER BY created_at DESC LIMIT 300`,
+         ORDER BY datetime(created_at) DESC, created_at DESC LIMIT 300`,
         [business.id, start, end]
       )
       setSales(data)
@@ -93,10 +94,10 @@ export function SalesHistoryPage() {
                     onClick={() => navigate(`/sales/${sale.id}`)}
                   >
                     <td className="py-3 px-4 text-gray-500">
-                      {new Date(sale.created_at).toLocaleDateString('en-NG', { month: 'short', year: 'numeric' })}
+                      {parseAppDate(sale.created_at).toLocaleDateString('en-NG', { month: 'short', year: 'numeric' })}
                     </td>
                     <td className="py-3 px-4">
-                      {new Date(sale.created_at).toLocaleDateString('en-NG', {
+                      {parseAppDate(sale.created_at).toLocaleDateString('en-NG', {
                         dateStyle: 'medium',
                       })}
                     </td>

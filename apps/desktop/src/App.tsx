@@ -25,7 +25,10 @@ import { BusinessSettingsPage } from '@/pages/settings/BusinessSettingsPage'
 import { PaymentSettingsPage } from '@/pages/settings/PaymentSettingsPage'
 import { EmployeesPage } from '@/pages/settings/EmployeesPage'
 import { VariantLabelsPage } from '@/pages/settings/VariantLabelsPage'
+import { CustomersPage } from '@/pages/settings/CustomersPage'
 import { ResetPage } from '@/pages/settings/ResetPage'
+import { DevicesPage } from '@/pages/settings/DevicesPage'
+import { BackupRestorePage } from '@/pages/settings/BackupRestorePage'
 
 // Reports
 import { ReportsPage } from '@/pages/reports/ReportsPage'
@@ -124,7 +127,11 @@ export default function App() {
               <Route path="/settings/business" element={<BusinessSettingsPage />} />
               <Route path="/settings/payment" element={<PaymentSettingsPage />} />
               <Route path="/settings/employees" element={<EmployeesPage />} />
+              <Route path="/customers" element={<CustomersPage />} />
+              <Route path="/settings/customers" element={<Navigate to="/customers" replace />} />
               <Route path="/settings/variant-labels" element={<VariantLabelsPage />} />
+              <Route path="/settings/devices" element={<DevicesPage />} />
+              <Route path="/settings/backup" element={<BackupRestorePage />} />
               <Route path="/settings/reset" element={<ResetPage />} />
             </Route>
           </Route>

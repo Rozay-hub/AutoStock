@@ -230,6 +230,7 @@ export function ProductsScreen() {
         businessId,
         movementId: logId, productId: showStock.id, variantId: variant.variant_id, qtyDelta: qty,
         variantLabel: stockVariantLabel,
+        unitCost: cost,
         reason: 'stock_in', note: 'Stock added', performedByUserId: user.id, createdAt: now,
       });
     }

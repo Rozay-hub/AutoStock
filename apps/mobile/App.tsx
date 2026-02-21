@@ -24,6 +24,7 @@ import { ReconciliationScreen } from './src/screens/ReconciliationScreen';
 import { BusinessSettingsScreen } from './src/screens/BusinessSettingsScreen';
 import { EmployeesScreen } from './src/screens/EmployeesScreen';
 import { VariantLabelsScreen } from './src/screens/VariantLabelsScreen';
+import { CustomersScreen } from './src/screens/CustomersScreen';
 import { getApiUrl } from './src/lib/api';
 
 const Stack = createNativeStackNavigator();
@@ -116,6 +117,17 @@ function MainTabs() {
           tabBarIcon: ({ focused }) => <TabIcon icon="📋" focused={focused} />,
         }}
       />
+      {user?.role === 'owner' && (
+        <Tab.Screen
+          name="Customers"
+          component={CustomersScreen}
+          options={{
+            title: 'Customers',
+            tabBarLabel: 'Customers',
+            tabBarIcon: ({ focused }) => <TabIcon icon="👥" focused={focused} />,
+          }}
+        />
+      )}
       <Tab.Screen
         name="Settings"
         component={SettingsScreen}
@@ -194,5 +206,6 @@ export default function App() {
     </SafeAreaProvider>
   );
 }
+
 
 

@@ -1,9 +1,10 @@
-import { Controller, Post, Body } from '@nestjs/common';
+import { Controller, Post, Body, Get, UseGuards, Request } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuthService } from './auth.service';
-import { LoginDto, RefreshDto, RegisterDto, OwnerRegisterDto } from './auth.dto';
+import { LoginDto, RefreshDto, RegisterDto, OwnerRegisterDto, RevokeDeviceDto } from './auth.dto';
 import { InviteCodeEntity } from '../entities';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 
 @Controller('auth')
 export class AuthController {
@@ -46,5 +47,24 @@ export class AuthController {
       dto.password,
       dto.device_id,
     );
+  }
+
+  @Get('devices')
+  @UseGuards(JwtAuthGuard)
+  async listDevices(@Request() req: any) {
+    return this.authService.listDevices(req.user.business_id, req.user.role);
+  }
+
+  @Post('devices/revoke')
+  @UseGuards(JwtAuthGuard)
+  async revokeDevice(@Body() dto: RevokeDeviceDto, @Request() req: any) {
+    return this.authService.revokeDevice({
+      businessId: req.user.business_id,
+      role: req.user.role,
+      revokedByUserId: req.user.id,
+      targetDeviceId: dto.device_id,
+      reason: dto.reason,
+      requesterDeviceId: dto.requester_device_id,
+    });
   }
 }

@@ -48,6 +48,7 @@ async function emitEvent(eventType: string, payload: any): Promise<void> {
 export async function emitSaleCreated(params: {
   saleId: string
   businessId: string
+  customerId?: string | null
   soldByUserId: string
   soldByRole: 'owner' | 'employee'
   soldByName: string
@@ -74,6 +75,7 @@ export async function emitSaleCreated(params: {
   await emitEvent('SALE_CREATED', {
     sale_id: params.saleId,
     business_id: params.businessId,
+    customer_id: params.customerId ?? null,
     sold_by_user_id: params.soldByUserId,
     sold_by_role: params.soldByRole,
     sold_by_name: params.soldByName,
@@ -101,6 +103,240 @@ export async function emitSaleCreated(params: {
   })
 }
 
+export async function emitSaleReturned(params: {
+  returnId: string
+  businessId: string
+  saleId: string
+  customerId?: string | null
+  customerName?: string | null
+  returnType?: 'refund' | 'void'
+  note?: string | null
+  createdByUserId: string
+  createdByName?: string | null
+  createdAt: string
+  totalRefund: number
+  items: Array<{
+    saleItemId?: string | null
+    productId?: string | null
+    setId?: string | null
+    variantId?: string | null
+    variantLabel?: string | null
+    name: string
+    qty: number
+    unitPrice: number
+    lineTotal: number
+    costTotal?: number | null
+  }>
+}): Promise<void> {
+  await emitEvent('SALE_RETURNED', {
+    return_id: params.returnId,
+    business_id: params.businessId,
+    sale_id: params.saleId,
+    customer_id: params.customerId ?? null,
+    customer_name: params.customerName ?? null,
+    return_type: params.returnType || 'refund',
+    note: params.note ?? null,
+    created_by_user_id: params.createdByUserId,
+    created_by_name: params.createdByName ?? null,
+    created_at: params.createdAt,
+    total_refund: params.totalRefund,
+    items: params.items.map((i) => ({
+      sale_item_id: i.saleItemId ?? null,
+      product_id: i.productId ?? null,
+      set_id: i.setId ?? null,
+      variant_id: i.variantId ?? null,
+      variant_label: i.variantLabel ?? null,
+      name: i.name,
+      qty: i.qty,
+      unit_price: i.unitPrice,
+      line_total: i.lineTotal,
+      cost_total: i.costTotal ?? null,
+    })),
+  })
+}
+
+export async function emitSaleVoided(params: {
+  voidId: string
+  businessId: string
+  saleId: string
+  customerId?: string | null
+  customerName?: string | null
+  reason?: string | null
+  createdByUserId: string
+  createdByName?: string | null
+  createdAt: string
+  items: Array<{
+    saleItemId?: string | null
+    productId?: string | null
+    setId?: string | null
+    variantId?: string | null
+    variantLabel?: string | null
+    name: string
+    qty: number
+    unitPrice: number
+    lineTotal: number
+    costTotal?: number | null
+  }>
+}): Promise<void> {
+  await emitEvent('SALE_VOIDED', {
+    void_id: params.voidId,
+    business_id: params.businessId,
+    sale_id: params.saleId,
+    customer_id: params.customerId ?? null,
+    customer_name: params.customerName ?? null,
+    reason: params.reason ?? null,
+    created_by_user_id: params.createdByUserId,
+    created_by_name: params.createdByName ?? null,
+    created_at: params.createdAt,
+    items: params.items.map((i) => ({
+      sale_item_id: i.saleItemId ?? null,
+      product_id: i.productId ?? null,
+      set_id: i.setId ?? null,
+      variant_id: i.variantId ?? null,
+      variant_label: i.variantLabel ?? null,
+      name: i.name,
+      qty: i.qty,
+      unit_price: i.unitPrice,
+      line_total: i.lineTotal,
+      cost_total: i.costTotal ?? null,
+    })),
+  })
+}
+
+export async function emitCorrectionRecorded(params: {
+  correctionId: string
+  businessId: string
+  entityType: string
+  entityId: string
+  correctionType: string
+  note?: string | null
+  dataJson?: Record<string, any> | null
+  createdByUserId: string
+  createdByName?: string | null
+  createdAt: string
+}): Promise<void> {
+  await emitEvent('CORRECTION_RECORDED', {
+    correction_id: params.correctionId,
+    business_id: params.businessId,
+    entity_type: params.entityType,
+    entity_id: params.entityId,
+    correction_type: params.correctionType,
+    note: params.note ?? null,
+    data_json: params.dataJson ?? null,
+    created_by_user_id: params.createdByUserId,
+    created_by_name: params.createdByName ?? null,
+    created_at: params.createdAt,
+  })
+}
+
+export async function emitDeviceRevoked(params: {
+  businessId: string
+  deviceId: string
+  revokedByUserId: string
+  reason?: string | null
+  revokedAt: string
+}): Promise<void> {
+  await emitEvent('DEVICE_REVOKED', {
+    business_id: params.businessId,
+    device_id: params.deviceId,
+    revoked_by_user_id: params.revokedByUserId,
+    reason: params.reason ?? null,
+    revoked_at: params.revokedAt,
+  })
+}
+
+export async function emitCustomerCreated(params: {
+  customerId: string
+  businessId: string
+  name: string
+  phone?: string | null
+  businessName?: string | null
+  address?: string | null
+  creditLimit?: number | null
+  isActive?: boolean
+  isBlocked?: boolean
+  createdAt?: string
+}): Promise<void> {
+  await emitEvent('CUSTOMER_CREATED', {
+    customer_id: params.customerId,
+    business_id: params.businessId,
+    name: params.name,
+    phone: params.phone ?? null,
+    business_name: params.businessName ?? null,
+    address: params.address ?? null,
+    credit_limit: params.creditLimit ?? 0,
+    is_active: params.isActive ?? true,
+    is_blocked: params.isBlocked ?? false,
+    created_at: params.createdAt || new Date().toISOString(),
+  })
+}
+
+export async function emitCustomerUpdated(params: {
+  customerId: string
+  businessId: string
+  name?: string
+  phone?: string | null
+  businessName?: string | null
+  address?: string | null
+  creditLimit?: number | null
+  creditBalance?: number | null
+  isActive?: boolean
+  isBlocked?: boolean
+  updatedAt?: string
+}): Promise<void> {
+  await emitEvent('CUSTOMER_UPDATED', {
+    customer_id: params.customerId,
+    business_id: params.businessId,
+    name: params.name,
+    phone: params.phone ?? null,
+    business_name: params.businessName ?? null,
+    address: params.address ?? null,
+    credit_limit: params.creditLimit ?? null,
+    credit_balance: params.creditBalance ?? null,
+    is_active: params.isActive,
+    is_blocked: params.isBlocked,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  })
+}
+
+export async function emitCustomerBlocked(params: {
+  customerId: string
+  businessId: string
+  isBlocked: boolean
+  updatedAt?: string
+}): Promise<void> {
+  await emitEvent('CUSTOMER_BLOCKED', {
+    customer_id: params.customerId,
+    business_id: params.businessId,
+    is_blocked: params.isBlocked,
+    updated_at: params.updatedAt || new Date().toISOString(),
+  })
+}
+
+export async function emitPaymentRecorded(params: {
+  paymentId: string
+  businessId: string
+  customerId: string
+  customerName?: string | null
+  amount: number
+  paymentMethod: string
+  note?: string | null
+  recordedByUserId: string
+  createdAt?: string
+}): Promise<void> {
+  await emitEvent('PAYMENT_RECORDED', {
+    payment_id: params.paymentId,
+    business_id: params.businessId,
+    customer_id: params.customerId,
+    customer_name: params.customerName ?? null,
+    amount: params.amount,
+    payment_method: params.paymentMethod,
+    note: params.note ?? null,
+    recorded_by_user_id: params.recordedByUserId,
+    created_at: params.createdAt || new Date().toISOString(),
+  })
+}
+
 // ============================================
 // Inventory Movement Events
 // ============================================
@@ -112,6 +348,7 @@ export async function emitInventoryMovement(params: {
   variantId?: string | null
   variantLabel?: string | null
   qtyDelta: number
+  unitCost?: number | null
   reason: 'stock_in' | 'stock_out_sale' | 'adjustment' | 'stock_count'
   note: string | null
   performedByUserId: string
@@ -124,6 +361,7 @@ export async function emitInventoryMovement(params: {
     variant_id: params.variantId ?? null,
     variant_label: params.variantLabel ?? null,
     qty_delta: params.qtyDelta,
+    unit_cost: params.unitCost ?? null,
     reason: params.reason,
     note: params.note,
     performed_by_user_id: params.performedByUserId,

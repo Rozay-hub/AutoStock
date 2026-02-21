@@ -602,8 +602,10 @@ function InventoryModal({
       )
       const updatedQty = (await query<{ quantity: number }>('SELECT quantity FROM products WHERE id = ?', [product.id]))[0]?.quantity ?? product.quantity
 
+      let movementUnitCost: number | null = null
       if (action === 'add') {
         const unitCost = costPrice.trim() !== '' ? (parseFloat(costPrice) || 0) : (product.cost_price ?? 0)
+        movementUnitCost = unitCost
         await run(
           `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost)
            VALUES (?, ?, ?, ?, ?, ?)`,
@@ -638,6 +640,7 @@ function InventoryModal({
         variantId: activeVariant.variant_id,
         variantLabel,
         qtyDelta: action === 'add' ? qty : -qty,
+        unitCost: movementUnitCost,
         reason: action === 'add' ? 'stock_in' : 'adjustment',
         note: note || null,
         performedByUserId: userId,

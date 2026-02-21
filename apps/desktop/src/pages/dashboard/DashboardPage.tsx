@@ -46,6 +46,7 @@ export function DashboardPage() {
   const [unsyncedCount, setUnsyncedCount] = useState(0)
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
   const [employeeBreakdown, setEmployeeBreakdown] = useState<{ name: string; salesCount: number; revenue: number }[]>([])
+  const [outstandingCreditCustomers, setOutstandingCreditCustomers] = useState(0)
 
   const loadDashboardData = useCallback(async () => {
     if (!business) return
@@ -99,6 +100,14 @@ export function DashboardPage() {
         [business.id]
       )
       setNegativeStockCount(negativeRows[0]?.count || 0)
+
+      const outstandingRows = await query<{ count: number }>(
+        `SELECT COUNT(*) as count
+         FROM customers
+         WHERE business_id = ? AND is_active = 1 AND COALESCE(credit_balance, 0) > 0`,
+        [business.id]
+      )
+      setOutstandingCreditCustomers(outstandingRows[0]?.count || 0)
 
       // Load sync status
       try {
@@ -244,7 +253,7 @@ export function DashboardPage() {
         </Link>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
         <Card>
           <div className="space-y-2">
             <p className="text-xs uppercase tracking-widest text-gray-500">Week Revenue</p>
@@ -281,7 +290,20 @@ export function DashboardPage() {
           </div>
         </Card>
 
-        <Card className="lg:col-span-2">
+        <Link to="/customers?filter=outstanding-credit">
+          <Card className="hover:border-primary-200 transition-colors">
+            <div className="space-y-2">
+              <p className="text-xs uppercase tracking-widest text-gray-500">Credit</p>
+              <p className="text-2xl font-semibold text-gray-900">{outstandingCreditCustomers}</p>
+              <p className="text-xs text-gray-500">Customers With Outstanding Credit</p>
+            </div>
+          </Card>
+        </Link>
+
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <Card>
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="text-lg font-semibold text-gray-900">Top Revenue Products (Week)</h2>
@@ -309,7 +331,7 @@ export function DashboardPage() {
           )}
         </Card>
 
-        <Card className="lg:col-span-2">
+        <Card>
           <div className="mb-4">
             <h2 className="text-lg font-semibold text-gray-900">Low Stock</h2>
             <p className="text-sm text-gray-500">Items below 50 units</p>

@@ -1,10 +1,13 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 import { Button, Input, Card } from '@/components/ui'
 
 export function LoginPage() {
   const { login, isLoading, error, clearError } = useAuthStore()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const sessionMessage = (location.state as { message?: string } | null)?.message || null
 
   const [formData, setFormData] = useState({
     emailOrPhone: '',
@@ -22,6 +25,9 @@ export function LoginPage() {
     // Clear field error on change
     if (formErrors[name]) {
       setFormErrors((prev) => ({ ...prev, [name]: '' }))
+    }
+    if (sessionMessage) {
+      navigate('/login', { replace: true })
     }
     clearError()
   }
@@ -102,6 +108,12 @@ export function LoginPage() {
                 Remember me
               </label>
             </div>
+
+            {sessionMessage && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                <p className="text-sm text-amber-700">{sessionMessage}</p>
+              </div>
+            )}
 
             {error && (
               <div className="p-3 bg-danger-50 border border-danger-200 rounded-lg">

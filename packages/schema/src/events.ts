@@ -3,7 +3,14 @@
 // ============================================
 
 export type SyncEventType =
+  | 'CUSTOMER_CREATED'
+  | 'CUSTOMER_UPDATED'
+  | 'CUSTOMER_BLOCKED'
+  | 'PAYMENT_RECORDED'
   | 'SALE_CREATED'
+  | 'SALE_RETURNED'
+  | 'SALE_VOIDED'
+  | 'CORRECTION_RECORDED'
   | 'INVENTORY_MOVEMENT_CREATED'
   | 'PRODUCT_CREATED'
   | 'PRODUCT_UPDATED'
@@ -23,6 +30,7 @@ export type SyncEventType =
   | 'VARIANT_LABEL_DEACTIVATED'
   | 'INVENTORY_RESET_ALL'
   | 'INVENTORY_RESET_APPLIED'
+  | 'DEVICE_REVOKED'
   | 'SETTINGS_UPDATED';
 
 // ============================================
@@ -32,6 +40,7 @@ export type SyncEventType =
 export interface SaleCreatedPayload {
   sale_id: string;
   business_id: string;
+  customer_id?: string | null;
   sold_by_user_id: string;
   sold_by_role: 'owner' | 'employee';
   customer_name: string | null;
@@ -57,6 +66,60 @@ export interface SaleCreatedItem {
   type: 'product' | 'set';
 }
 
+export interface SaleReturnItem {
+  sale_item_id?: string | null;
+  product_id?: string | null;
+  set_id?: string | null;
+  variant_id?: string | null;
+  variant_label?: string | null;
+  name: string;
+  qty: number;
+  unit_price: number;
+  line_total: number;
+  cost_total?: number | null;
+}
+
+export interface SaleReturnedPayload {
+  return_id: string;
+  business_id: string;
+  sale_id: string;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  return_type: 'refund' | 'void';
+  note?: string | null;
+  created_by_user_id: string;
+  created_by_name?: string | null;
+  created_at: string;
+  total_refund: number;
+  items: SaleReturnItem[];
+}
+
+export interface SaleVoidedPayload {
+  void_id: string;
+  business_id: string;
+  sale_id: string;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  reason?: string | null;
+  created_by_user_id: string;
+  created_by_name?: string | null;
+  created_at: string;
+  items: SaleReturnItem[];
+}
+
+export interface CorrectionRecordedPayload {
+  correction_id: string;
+  business_id: string;
+  entity_type: string;
+  entity_id: string;
+  correction_type: string;
+  note?: string | null;
+  data_json?: Record<string, any> | null;
+  created_by_user_id: string;
+  created_by_name?: string | null;
+  created_at: string;
+}
+
 export type InventoryMovementReason =
   | 'stock_in'
   | 'stock_out_sale'
@@ -69,6 +132,7 @@ export interface InventoryMovementCreatedPayload {
   variant_id?: string | null;
   variant_label?: string | null;
   qty_delta: number;
+  unit_cost?: number | null;
   reason: InventoryMovementReason;
   note: string | null;
   performed_by_user_id: string;
@@ -210,6 +274,60 @@ export interface SettingsUpdatedPayload {
   business_id: string;
   allow_oversell?: boolean;
   updated_at: string;
+}
+
+export interface CustomerCreatedPayload {
+  customer_id: string;
+  business_id: string;
+  name: string;
+  phone?: string | null;
+  business_name?: string | null;
+  address?: string | null;
+  credit_limit?: number | null;
+  is_active?: boolean;
+  is_blocked?: boolean;
+  created_at: string;
+}
+
+export interface CustomerUpdatedPayload {
+  customer_id: string;
+  business_id: string;
+  name?: string;
+  phone?: string | null;
+  business_name?: string | null;
+  address?: string | null;
+  credit_limit?: number | null;
+  credit_balance?: number | null;
+  is_active?: boolean;
+  is_blocked?: boolean;
+  updated_at: string;
+}
+
+export interface CustomerBlockedPayload {
+  customer_id: string;
+  business_id: string;
+  is_blocked: boolean;
+  updated_at: string;
+}
+
+export interface PaymentRecordedPayload {
+  payment_id: string;
+  business_id: string;
+  customer_id: string;
+  customer_name?: string | null;
+  amount: number;
+  payment_method: string;
+  note?: string | null;
+  recorded_by_user_id: string;
+  created_at: string;
+}
+
+export interface DeviceRevokedPayload {
+  business_id: string;
+  device_id: string;
+  revoked_by_user_id: string;
+  reason?: string | null;
+  revoked_at: string;
 }
 
 // ============================================

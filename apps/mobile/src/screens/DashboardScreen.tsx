@@ -16,6 +16,7 @@ export function DashboardScreen({ navigation }: any) {
   const [lowStock, setLowStock] = useState(0);
   const [todayProfit, setTodayProfit] = useState(0);
   const [negativeStock, setNegativeStock] = useState(0);
+  const [outstandingCreditCustomers, setOutstandingCreditCustomers] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [employeeBreakdown, setEmployeeBreakdown] = useState<{ name: string; salesCount: number; revenue: number }[]>([]);
@@ -52,6 +53,12 @@ export function DashboardScreen({ navigation }: any) {
       [businessId]
     );
     setNegativeStock(nsRow?.c ?? 0);
+
+    const outstandingRow = getOne<{ c: number }>(
+      'SELECT COUNT(*) as c FROM customers WHERE business_id = ? AND is_active = 1 AND COALESCE(credit_balance, 0) > 0',
+      [businessId]
+    );
+    setOutstandingCreditCustomers(outstandingRow?.c ?? 0);
 
     // Employee sales breakdown (owner only)
     if (user?.role === 'owner') {
@@ -147,6 +154,15 @@ export function DashboardScreen({ navigation }: any) {
           <Text style={styles.alertArrow}>→</Text>
         </TouchableOpacity>
       )}
+
+      <TouchableOpacity
+        style={styles.creditCard}
+        onPress={() => navigation.navigate('Customers', { filter: 'outstanding-credit' })}
+        activeOpacity={0.7}
+      >
+        <Text style={styles.creditLabel}>Customers With Outstanding Credit</Text>
+        <Text style={styles.creditValue}>{outstandingCreditCustomers}</Text>
+      </TouchableOpacity>
 
       {/* Quick Actions */}
       <Text style={styles.sectionTitle}>Quick Actions</Text>
@@ -274,6 +290,25 @@ const styles = StyleSheet.create({
   alertTitle: { fontSize: 14, fontWeight: '700', color: '#0c1220' },
   alertSub: { fontSize: 12, color: '#6b7280', marginTop: 2 },
   alertArrow: { fontSize: 18, color: '#9ca3af' },
+  creditCard: {
+    marginTop: 12,
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#dbeafe',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  creditLabel: { fontSize: 13, color: '#1e293b', fontWeight: '600' },
+  creditValue: { fontSize: 22, color: '#0b6ef9', fontWeight: '800' },
   sectionTitle: {
     fontSize: 16, fontWeight: '700', color: '#0c1220', marginTop: 24, marginBottom: 12,
   },

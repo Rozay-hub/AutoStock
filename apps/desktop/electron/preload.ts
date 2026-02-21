@@ -31,9 +31,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportInvoicePdf: (html: string, options?: { defaultPath?: string }) =>
     ipcRenderer.invoke('print:invoice-pdf', { html, options }),
 
+  backup: {
+    export: (defaultPath?: string) => ipcRenderer.invoke('backup:export', { defaultPath }),
+    restore: (sourcePath?: string) => ipcRenderer.invoke('backup:restore', { sourcePath }),
+  },
+
   // App info
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   getServerUrl: () => ipcRenderer.invoke('app:get-server-url'),
+  restartApp: () => ipcRenderer.invoke('app:restart'),
 
   // Sync operations
   sync: {
@@ -93,6 +99,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     generateOnline: () => ipcRenderer.invoke('invites:generate-online'),
     validateOnline: (code: string) => ipcRenderer.invoke('invites:validate-online', { code }),
   },
+
+  devices: {
+    listOnline: () => ipcRenderer.invoke('devices:list-online'),
+    revokeOnline: (deviceId: string, reason?: string) => ipcRenderer.invoke('devices:revoke-online', { deviceId, reason }),
+  },
 })
 
 // TypeScript type declarations
@@ -109,7 +120,12 @@ declare global {
       exportPdf: (options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
       printInvoice: (html: string) => Promise<{ success: boolean; error?: string }>
       exportInvoicePdf: (html: string, options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
+      backup: {
+        export: (defaultPath?: string) => Promise<{ success: boolean; data?: { filePath: string }; canceled?: boolean; error?: string }>
+        restore: (sourcePath?: string) => Promise<{ success: boolean; data?: { sourcePath: string; requiresRestart: boolean }; canceled?: boolean; error?: string }>
+      }
       getServerUrl: () => Promise<{ success: boolean; data?: string; error?: string }>
+      restartApp: () => Promise<{ success: boolean; error?: string }>
       sync: {
         now: () => Promise<{ success: boolean; error?: string }>
         status: () => Promise<{ success: boolean; data?: { pendingCount: number; failedCount: number; lastSyncAt: string | null; cursor: string; isOnline: boolean; isSyncing: boolean }; error?: string }>
@@ -133,6 +149,10 @@ declare global {
       invites: {
         generateOnline: () => Promise<{ success: boolean; data?: any; error?: string }>
         validateOnline: (code: string) => Promise<{ success: boolean; data?: any; error?: string }>
+      }
+      devices: {
+        listOnline: () => Promise<{ success: boolean; data?: any[]; error?: string }>
+        revokeOnline: (deviceId: string, reason?: string) => Promise<{ success: boolean; data?: any; error?: string }>
       }
     }
   }

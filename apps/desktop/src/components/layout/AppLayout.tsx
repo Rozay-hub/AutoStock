@@ -59,6 +59,12 @@ const ReconcileIcon = () => (
   </svg>
 )
 
+const CustomersIcon = () => (
+  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5V4H2v16h5m10 0v-2a4 4 0 00-4-4H9a4 4 0 00-4 4v2m12 0H7m8-12a3 3 0 11-6 0 3 3 0 016 0z" />
+  </svg>
+)
+
 interface NavItemProps {
   to: string
   icon: React.ReactNode
@@ -130,11 +136,12 @@ interface SyncStatus {
   isOnline: boolean
 }
 
-function SyncStatusBar({ onSessionExpired }: { onSessionExpired: () => Promise<void> | void }) {
+function SyncStatusBar({ onSessionExpired }: { onSessionExpired: (reason?: string) => Promise<void> | void }) {
   const [status, setStatus] = useState<SyncStatus>({
     pendingCount: 0, failedCount: 0, lastSyncAt: null, isSyncing: false, isOnline: false,
   })
   const [syncing, setSyncing] = useState(false)
+  const [syncError, setSyncError] = useState<string | null>(null)
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -161,14 +168,15 @@ function SyncStatusBar({ onSessionExpired }: { onSessionExpired: () => Promise<v
 
   const handleSync = async () => {
     setSyncing(true)
+    setSyncError(null)
     try {
       const result = await window.electronAPI.sync.now()
       if (!result.success) {
         const message = result.error || 'Sync failed'
         if (message === 'Authentication expired') {
-          await onSessionExpired()
+          await onSessionExpired('Session expired. Please log in online again.')
         } else {
-          window.alert(message)
+          setSyncError(message)
         }
       }
       await refreshStatus()
@@ -207,6 +215,9 @@ function SyncStatusBar({ onSessionExpired }: { onSessionExpired: () => Promise<v
       >
         {syncing || status.isSyncing ? 'Syncing...' : 'Sync Now'}
       </button>
+      {syncError && (
+        <p className="mt-2 text-xs text-danger-600">{syncError}</p>
+      )}
     </div>
   )
 }
@@ -218,22 +229,21 @@ export function AppLayout() {
   const location = useLocation()
   const [sidebarOpen, setSidebarOpen] = useState(true)
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async (reason?: string) => {
     await logout()
-    navigate('/login')
-  }
+    navigate('/login', reason ? { replace: true, state: { message: reason } } : { replace: true })
+  }, [logout, navigate])
 
   useEffect(() => {
     const onInvalidated = async (data: any) => {
-      window.alert(data?.reason || 'Session expired. Please log in online again.')
-      await handleLogout()
+      await handleLogout(data?.reason || 'Session expired. Please log in online again.')
     }
 
     window.electronAPI.sync.onSessionInvalidated(onInvalidated)
     return () => {
       window.electronAPI.sync.removeSessionInvalidatedListener()
     }
-  }, [])
+  }, [handleLogout])
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -326,12 +336,15 @@ export function AppLayout() {
               <>
                 <NavItem to="/reconciliation" icon={<ReconcileIcon />} label="Reconciliation" onClick={closeSidebar} />
                 <NavItem to="/reports" icon={<ReportsIcon />} label="Reports" onClick={closeSidebar} />
+                <NavItem to="/customers" icon={<CustomersIcon />} label="Customers" onClick={closeSidebar} />
 
                 <NavGroup icon={<SettingsIcon />} label="Settings">
                   <NavItem to="/settings/business" icon={<span className="w-5" />} label="Business" onClick={closeSidebar} />
                   <NavItem to="/settings/payment" icon={<span className="w-5" />} label="Payment" onClick={closeSidebar} />
                   <NavItem to="/settings/variant-labels" icon={<span className="w-5" />} label="Variant Labels" onClick={closeSidebar} />
                   <NavItem to="/settings/employees" icon={<span className="w-5" />} label="Employees" onClick={closeSidebar} />
+                  <NavItem to="/settings/devices" icon={<span className="w-5" />} label="Devices" onClick={closeSidebar} />
+                  <NavItem to="/settings/backup" icon={<span className="w-5" />} label="Backup" onClick={closeSidebar} />
                   <NavItem to="/settings/reset" icon={<span className="w-5" />} label="Reset" onClick={closeSidebar} />
                 </NavGroup>
               </>
@@ -359,7 +372,9 @@ export function AppLayout() {
             <Button
               variant="ghost"
               fullWidth
-              onClick={handleLogout}
+              onClick={() => {
+                void handleLogout()
+              }}
               className="mt-2 justify-start text-danger-600 hover:bg-danger-50"
             >
               <LogoutIcon />

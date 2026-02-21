@@ -34,7 +34,7 @@ guardStreamErrors(process.stdout as NodeJS.WriteStream | undefined)
 guardStreamErrors(process.stderr as NodeJS.WriteStream | undefined)
 installSafeConsole()
 
-import { initDatabase, getDatabase, saveDatabase } from './database'
+import { initDatabase, getDatabase, saveDatabase, exportDatabaseSnapshot, importDatabaseSnapshot } from './database'
 import {
   syncNow,
   getSyncStatus,
@@ -47,6 +47,8 @@ import {
   registerEmployeeOnline,
   generateInviteOnline,
   validateInviteOnline,
+  listRegisteredDevicesOnline,
+  revokeDeviceOnline,
   getCachedAuth,
   restoreSession,
   startAutoSync,
@@ -280,6 +282,62 @@ ipcMain.handle('db:transaction', async (_event: any, { queries }: { queries: { s
     } catch {}
     return { success: false, error: error.message }
   }
+})
+
+// ============================================
+// IPC Handlers - Backup / Restore
+// ============================================
+
+ipcMain.handle('backup:export', async (_event: any, { defaultPath }: { defaultPath?: string }) => {
+  try {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const suggested = defaultPath || `autostock-backup-${timestamp}.db`
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: 'Export AutoStock Backup',
+      defaultPath: suggested,
+      filters: [{ name: 'AutoStock Backup', extensions: ['db', 'sqlite', 'bak'] }],
+    })
+    if (canceled || !filePath) {
+      return { success: false, canceled: true }
+    }
+
+    saveDatabase()
+    exportDatabaseSnapshot(filePath)
+    return { success: true, data: { filePath } }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('backup:restore', async (_event: any, { sourcePath }: { sourcePath?: string }) => {
+  try {
+    let selectedPath = sourcePath
+    if (!selectedPath) {
+      const picked = await dialog.showOpenDialog({
+        title: 'Restore AutoStock Backup',
+        properties: ['openFile'],
+        filters: [{ name: 'AutoStock Backup', extensions: ['db', 'sqlite', 'bak'] }],
+      })
+      if (picked.canceled || !picked.filePaths.length) {
+        return { success: false, canceled: true }
+      }
+      selectedPath = picked.filePaths[0]
+    }
+    if (!selectedPath) {
+      return { success: false, error: 'Backup file path is required' }
+    }
+
+    importDatabaseSnapshot(selectedPath)
+    return { success: true, data: { sourcePath: selectedPath, requiresRestart: true } }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('app:restart', async () => {
+  app.relaunch()
+  app.exit(0)
+  return { success: true }
 })
 
 // ============================================
@@ -576,6 +634,24 @@ ipcMain.handle('invites:generate-online', async () => {
 ipcMain.handle('invites:validate-online', async (_event: any, { code }: { code: string }) => {
   try {
     const result = await validateInviteOnline(code)
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('devices:list-online', async () => {
+  try {
+    const result = await listRegisteredDevicesOnline()
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('devices:revoke-online', async (_event: any, { deviceId, reason }: { deviceId: string; reason?: string }) => {
+  try {
+    const result = await revokeDeviceOnline(deviceId, reason)
     return { success: true, data: result }
   } catch (error: any) {
     return { success: false, error: error.message }

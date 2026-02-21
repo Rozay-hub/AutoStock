@@ -75,3 +75,17 @@ export class OwnerRegisterDto {
   @IsNotEmpty()
   device_id!: string;
 }
+
+export class RevokeDeviceDto {
+  @IsString()
+  @IsNotEmpty()
+  device_id!: string;
+
+  @IsString()
+  @IsOptional()
+  reason?: string;
+
+  @IsString()
+  @IsOptional()
+  requester_device_id?: string;
+}

@@ -16,6 +16,15 @@ export class DeviceRegistryEntity {
   @Column('varchar', { length: 255, nullable: true })
   device_name!: string | null;
 
+  @Column('boolean', { default: false })
+  is_revoked!: boolean;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  revoked_at!: Date | null;
+
+  @Column('uuid', { nullable: true })
+  revoked_by!: string | null;
+
   @Column({ type: 'timestamptz', default: () => 'NOW()' })
   last_seen_at!: Date;
 

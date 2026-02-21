@@ -9,11 +9,17 @@ const REMOTE_PAGE_SIZE = 500
 const MAX_REMOTE_PAGES = 20
 const SYNC_INTERVAL_MS = 60 * 1000
 const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500
+const SYNC_REQUEST_TIMEOUT_MS = 60000
 const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_16_v5'
 const FULL_STATE_PUSH_MARKER = '__desktop_full_state_push_2026_02_19_v1'
+const PAYMENT_REPLAY_PUSH_MARKER = '__desktop_payment_replay_push_2026_02_20_v1'
 const EVENT_APPLY_ORDER: Record<string, number> = {
   BUSINESS_UPDATED: 5,
   PAYMENT_DETAILS_UPDATED: 5,
+  CUSTOMER_CREATED: 8,
+  CUSTOMER_UPDATED: 8,
+  CUSTOMER_BLOCKED: 8,
+  PAYMENT_RECORDED: 9,
   VARIANT_LABEL_CREATED: 6,
   VARIANT_LABEL_DEACTIVATED: 7,
   USER_CREATED: 6,
@@ -29,7 +35,11 @@ const EVENT_APPLY_ORDER: Record<string, number> = {
   EMPLOYEE_DEACTIVATED: 35,
   EMPLOYEE_REACTIVATED: 36,
   SALE_CREATED: 40,
+  SALE_RETURNED: 41,
+  SALE_VOIDED: 42,
+  CORRECTION_RECORDED: 43,
   INVENTORY_MOVEMENT_CREATED: 50,
+  DEVICE_REVOKED: 4,
   SETTINGS_UPDATED: 6,
   INVENTORY_RESET_ALL: 99,
   INVENTORY_RESET_APPLIED: 99,
@@ -436,6 +446,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     const businessId = authResult[0].values[0][0] as string
     ensureOneTimeVariantResyncRepair()
     ensureOneTimeFullStatePush(businessId, deviceId)
+    ensureOneTimePaymentReplayPush(businessId, deviceId)
 
     // Get pending events
     const pendingResult = db.exec(
@@ -481,7 +492,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
           'Authorization': `Bearer ${token}`,
         },
         body: JSON.stringify(syncPayload),
-      })
+      }, SYNC_REQUEST_TIMEOUT_MS)
 
       if (response.status === 401) {
         const refreshed = await tryRefreshToken()
@@ -498,7 +509,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
             'Authorization': `Bearer ${token}`,
           },
           body: JSON.stringify(syncPayload),
-        })
+        }, SYNC_REQUEST_TIMEOUT_MS)
       }
 
       if (!response.ok) {
@@ -709,6 +720,53 @@ function ensureOneTimeFullStatePush(businessId: string, deviceId: string): void 
   safeLog('log', `[AutoStock Desktop] One-time full state push queued ${queued} events`)
 }
 
+function ensureOneTimePaymentReplayPush(businessId: string, deviceId: string): void {
+  const db = getDatabase()
+  const marker = db.exec('SELECT event_id FROM applied_events WHERE event_id = ?', [PAYMENT_REPLAY_PUSH_MARKER])
+  if (marker.length > 0 && marker[0].values.length > 0) return
+
+  const rows = db.exec(
+    `SELECT p.id, p.customer_id, p.amount, p.payment_method, p.note, p.recorded_by, p.created_at,
+            c.name as customer_name
+     FROM payments p
+     LEFT JOIN customers c ON c.id = p.customer_id AND c.business_id = p.business_id
+     WHERE p.business_id = ?
+     ORDER BY datetime(COALESCE(p.created_at, CURRENT_TIMESTAMP)) ASC, p.id ASC`,
+    [businessId]
+  )
+  const payments = rows.length > 0 ? rows[0].values : []
+
+  let nextSeq = getNextSeq()
+  const crypto = require('crypto')
+  for (const row of payments) {
+    const payload = {
+      payment_id: String(row[0]),
+      business_id: businessId,
+      customer_id: String(row[1]),
+      customer_name: row[7] ? String(row[7]) : null,
+      amount: Number(row[2] || 0),
+      payment_method: String(row[3] || 'Cash'),
+      note: row[4] ? String(row[4]) : null,
+      recorded_by_user_id: row[5] ? String(row[5]) : null,
+      created_at: String(row[6] || new Date().toISOString()),
+    }
+    db.run(
+      `INSERT INTO sync_outbox (event_id, business_id, device_id, seq, event_type, payload_json, created_at, status, retry_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
+      [crypto.randomUUID(), businessId, deviceId, nextSeq++, 'PAYMENT_RECORDED', JSON.stringify(payload), payload.created_at]
+    )
+  }
+
+  db.run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [
+    PAYMENT_REPLAY_PUSH_MARKER,
+    new Date().toISOString(),
+  ])
+  saveDatabase()
+  if (payments.length > 0) {
+    safeLog('log', `[AutoStock Desktop] Repair: queued ${payments.length} payment replay event(s)`)
+  }
+}
+
 // ============================================
 // Apply Remote Events
 // ============================================
@@ -727,6 +785,18 @@ async function applyRemoteEvent(event: any): Promise<void> {
     : event.payload_json
 
   switch (event.event_type) {
+    case 'CUSTOMER_CREATED':
+      applyCustomerCreated(payload)
+      break
+    case 'CUSTOMER_UPDATED':
+      applyCustomerUpdated(payload)
+      break
+    case 'CUSTOMER_BLOCKED':
+      applyCustomerBlocked(payload)
+      break
+    case 'PAYMENT_RECORDED':
+      applyPaymentRecorded(payload)
+      break
     case 'BUSINESS_UPDATED':
       applyBusinessUpdated(payload)
       break
@@ -745,8 +815,20 @@ async function applyRemoteEvent(event: any): Promise<void> {
     case 'SALE_CREATED':
       applySaleCreated(payload)
       break
+    case 'SALE_RETURNED':
+      applySaleReturned(payload)
+      break
+    case 'SALE_VOIDED':
+      applySaleVoided(payload)
+      break
+    case 'CORRECTION_RECORDED':
+      applyCorrectionRecorded(payload)
+      break
     case 'INVENTORY_MOVEMENT_CREATED':
       applyInventoryMovement(payload, event.business_id)
+      break
+    case 'DEVICE_REVOKED':
+      applyDeviceRevoked(payload)
       break
     case 'EMPLOYEE_DEACTIVATED':
       applyEmployeeDeactivated(payload)
@@ -997,9 +1079,282 @@ function ensureUserExists(userId: string | null | undefined, businessId: string,
   )
 }
 
+function applyCustomerCreated(p: any): string {
+  if (!p?.customer_id || !p?.business_id || !p?.name) return ''
+  const db = getDatabase()
+  const existingByName = db.exec(
+    `SELECT id
+     FROM customers
+     WHERE business_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+     ORDER BY
+       CASE WHEN COALESCE(is_blocked, 0) = 0 THEN 0 ELSE 1 END,
+       COALESCE(credit_balance, 0) DESC,
+       datetime(COALESCE(created_at, CURRENT_TIMESTAMP)) ASC,
+       id ASC
+     LIMIT 1`,
+    [p.business_id, p.name]
+  )
+  const resolvedCustomerId =
+    existingByName.length > 0 && existingByName[0].values.length > 0
+      ? String(existingByName[0].values[0][0])
+      : String(p.customer_id)
+
+  if (resolvedCustomerId !== String(p.customer_id)) {
+    db.run('UPDATE sales SET customer_id = ? WHERE customer_id = ?', [resolvedCustomerId, p.customer_id])
+    db.run('UPDATE customer_ledger SET customer_id = ? WHERE customer_id = ?', [resolvedCustomerId, p.customer_id])
+  }
+
+  db.run(
+    `INSERT OR IGNORE INTO customers
+      (id, business_id, name, phone, business_name, address, is_active, is_blocked, credit_limit, credit_balance, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT credit_balance FROM customers WHERE id = ?), 0), ?, ?)`,
+    [
+      resolvedCustomerId,
+      p.business_id,
+      p.name,
+      p.phone ?? null,
+      p.business_name ?? null,
+      p.address ?? null,
+      p.is_active === false ? 0 : 1,
+      p.is_blocked ? 1 : 0,
+      Number(p.credit_limit ?? 0) || 0,
+      resolvedCustomerId,
+      p.created_at || new Date().toISOString(),
+      p.created_at || new Date().toISOString(),
+    ]
+  )
+
+  db.run(
+    `UPDATE customers
+     SET name = COALESCE(NULLIF(?, ''), name),
+         phone = COALESCE(?, phone),
+         business_name = COALESCE(?, business_name),
+         address = COALESCE(?, address),
+         is_active = COALESCE(?, is_active),
+         is_blocked = COALESCE(?, is_blocked),
+         credit_limit = COALESCE(?, credit_limit),
+         updated_at = COALESCE(?, updated_at)
+     WHERE id = ? AND business_id = ?`,
+    [
+      p.name,
+      p.phone ?? null,
+      p.business_name ?? null,
+      p.address ?? null,
+      typeof p.is_active === 'boolean' ? (p.is_active ? 1 : 0) : null,
+      typeof p.is_blocked === 'boolean' ? (p.is_blocked ? 1 : 0) : null,
+      typeof p.credit_limit === 'number' ? p.credit_limit : null,
+      p.created_at || new Date().toISOString(),
+      resolvedCustomerId,
+      p.business_id,
+    ]
+  )
+  return resolvedCustomerId
+}
+
+function applyCustomerUpdated(p: any): void {
+  if (!p?.customer_id || !p?.business_id) return
+  const db = getDatabase()
+  db.run(
+    `UPDATE customers
+     SET name = COALESCE(NULLIF(?, ''), name),
+         phone = COALESCE(?, phone),
+         business_name = COALESCE(?, business_name),
+         address = COALESCE(?, address),
+         is_active = COALESCE(?, is_active),
+         is_blocked = COALESCE(?, is_blocked),
+         credit_limit = COALESCE(?, credit_limit),
+         credit_balance = COALESCE(?, credit_balance),
+         updated_at = COALESCE(?, CURRENT_TIMESTAMP)
+     WHERE id = ? AND business_id = ?`,
+    [
+      p.name ?? '',
+      p.phone ?? null,
+      p.business_name ?? null,
+      p.address ?? null,
+      typeof p.is_active === 'boolean' ? (p.is_active ? 1 : 0) : null,
+      typeof p.is_blocked === 'boolean' ? (p.is_blocked ? 1 : 0) : null,
+      typeof p.credit_limit === 'number' ? p.credit_limit : null,
+      typeof p.credit_balance === 'number' ? p.credit_balance : null,
+      p.updated_at || new Date().toISOString(),
+      p.customer_id,
+      p.business_id,
+    ]
+  )
+}
+
+function applyCustomerBlocked(p: any): void {
+  if (!p?.customer_id || !p?.business_id) return
+  const db = getDatabase()
+  db.run(
+    `UPDATE customers
+     SET is_blocked = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP)
+     WHERE id = ? AND business_id = ?`,
+    [p.is_blocked ? 1 : 0, p.updated_at || new Date().toISOString(), p.customer_id, p.business_id]
+  )
+}
+
+function applyPaymentRecorded(p: any): void {
+  if (!p?.payment_id || !p?.business_id || !p?.customer_id) return
+  const db = getDatabase()
+  const amount = Math.max(0, Number(p.amount || 0))
+  if (amount <= 0) return
+
+  const exists = db.exec('SELECT 1 FROM payments WHERE id = ? LIMIT 1', [p.payment_id])
+  if (exists.length > 0 && exists[0].values.length > 0) return
+
+  let resolvedCustomerId = String(p.customer_id)
+  let customerRow = db.exec(
+    'SELECT id, COALESCE(credit_balance, 0), COALESCE(is_blocked, 0) FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
+    [resolvedCustomerId, p.business_id]
+  )
+  const hasCustomerRow = customerRow.length > 0 && customerRow[0].values.length > 0
+  const initialBalance = hasCustomerRow ? Number(customerRow[0].values[0][1]) || 0 : 0
+  if (p.customer_name && (!hasCustomerRow || initialBalance <= 0)) {
+    const byName = db.exec(
+      `SELECT id, COALESCE(credit_balance, 0), COALESCE(is_blocked, 0)
+       FROM customers
+       WHERE business_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+       ORDER BY
+         CASE WHEN COALESCE(is_blocked, 0) = 0 THEN 0 ELSE 1 END,
+         COALESCE(credit_balance, 0) DESC,
+         datetime(COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)) DESC,
+         id ASC
+       LIMIT 1`,
+      [p.business_id, p.customer_name]
+    )
+    if (byName.length > 0 && byName[0].values.length > 0) {
+      resolvedCustomerId = String(byName[0].values[0][0])
+      customerRow = db.exec(
+        'SELECT id, COALESCE(credit_balance, 0), COALESCE(is_blocked, 0) FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
+        [resolvedCustomerId, p.business_id]
+      )
+    }
+  }
+  if (!(customerRow.length > 0 && customerRow[0].values.length > 0)) return
+  if (Number(customerRow[0].values[0][2]) === 1) return
+
+  const previousBalance = Number(customerRow[0].values[0][1]) || 0
+  const nextBalance = Math.max(0, previousBalance - amount)
+  const appliedAmount = previousBalance - nextBalance
+  if (appliedAmount <= 0) return
+
+  db.run(
+    `INSERT OR IGNORE INTO payments (id, business_id, customer_id, amount, payment_method, note, recorded_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      p.payment_id,
+      p.business_id,
+      resolvedCustomerId,
+      appliedAmount,
+      p.payment_method || 'Cash',
+      p.note || null,
+      p.recorded_by_user_id || null,
+      p.created_at || new Date().toISOString(),
+    ]
+  )
+
+  const ledgerExists = db.exec(
+    "SELECT 1 FROM customer_ledger WHERE business_id = ? AND customer_id = ? AND reference_type = 'payment' AND reference_id = ? LIMIT 1",
+    [p.business_id, resolvedCustomerId, p.payment_id]
+  )
+  if (!(ledgerExists.length > 0 && ledgerExists[0].values.length > 0)) {
+    db.run(
+      `INSERT INTO customer_ledger
+        (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+       VALUES (?, ?, ?, 'payment', ?, ?, ?, 'payment', ?, ?, ?, ?)`,
+      [
+        require('crypto').randomUUID(),
+        p.business_id,
+        resolvedCustomerId,
+        appliedAmount,
+        -appliedAmount,
+        nextBalance,
+        p.payment_id,
+        p.note || 'Payment received',
+        p.recorded_by_user_id || null,
+        p.created_at || new Date().toISOString(),
+      ]
+    )
+  }
+
+  db.run(
+    'UPDATE customers SET credit_balance = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ? AND business_id = ?',
+    [nextBalance, p.created_at || new Date().toISOString(), resolvedCustomerId, p.business_id]
+  )
+}
+
+function appendCustomerLedgerForSale(p: any): void {
+  const customerId = p?.customer_id ? String(p.customer_id) : ''
+  if (!customerId) return
+  const db = getDatabase()
+  const customer = db.exec(
+    'SELECT id, credit_balance, is_blocked FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
+    [customerId, p.business_id]
+  )
+  if (!(customer.length > 0 && customer[0].values.length > 0)) {
+    if (p.customer_name && String(p.customer_name).trim()) {
+      applyCustomerCreated({
+        customer_id: customerId,
+        business_id: p.business_id,
+        name: String(p.customer_name).trim(),
+        created_at: p.created_at,
+      })
+    } else {
+      return
+    }
+  }
+  const blockedRow = db.exec('SELECT is_blocked FROM customers WHERE id = ? AND business_id = ?', [customerId, p.business_id])
+  if (blockedRow.length > 0 && blockedRow[0].values.length > 0 && Number(blockedRow[0].values[0][0]) === 1) {
+    return
+  }
+  const existingEntry = db.exec(
+    "SELECT 1 FROM customer_ledger WHERE business_id = ? AND customer_id = ? AND reference_type = 'sale' AND reference_id = ? LIMIT 1",
+    [p.business_id, customerId, p.sale_id]
+  )
+  if (existingEntry.length > 0 && existingEntry[0].values.length > 0) return
+  const paymentMethod = String(p.payment_method || '').toLowerCase()
+  const total = Number(p.totals?.total ?? p.total ?? 0) || 0
+  const delta = paymentMethod === 'credit' ? total : 0
+  const balanceResult = db.exec('SELECT COALESCE(credit_balance, 0) FROM customers WHERE id = ?', [customerId])
+  const previousBalance = balanceResult.length > 0 && balanceResult[0].values.length > 0
+    ? Number(balanceResult[0].values[0][0]) || 0
+    : 0
+  const nextBalance = previousBalance + delta
+  db.run(
+    `INSERT INTO customer_ledger
+      (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+     VALUES (?, ?, ?, 'purchase', ?, ?, ?, 'sale', ?, ?, ?, ?)`,
+    [
+      require('crypto').randomUUID(),
+      p.business_id,
+      customerId,
+      total,
+      delta,
+      nextBalance,
+      p.sale_id,
+      paymentMethod === 'credit' ? 'Credit sale' : 'Sale',
+      p.sold_by_user_id || null,
+      p.created_at || new Date().toISOString(),
+    ]
+  )
+  db.run(
+    'UPDATE customers SET credit_balance = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ?',
+    [nextBalance, p.created_at || new Date().toISOString(), customerId]
+  )
+}
+
 function applySaleCreated(p: any): void {
   const db = getDatabase()
   ensureUserExists(p.sold_by_user_id, p.business_id, p.sold_by_role, p.sold_by_name || p.created_by_name)
+  let resolvedCustomerId: string | null = p.customer_id || null
+  if (p.customer_id && p.customer_name) {
+    resolvedCustomerId = applyCustomerCreated({
+      customer_id: p.customer_id,
+      business_id: p.business_id,
+      name: p.customer_name,
+      created_at: p.created_at,
+    })
+  }
 
   const saleExists = db.exec('SELECT 1 FROM sales WHERE id = ?', [p.sale_id]).length > 0
     && db.exec('SELECT 1 FROM sales WHERE id = ?', [p.sale_id])[0].values.length > 0
@@ -1008,11 +1363,12 @@ function applySaleCreated(p: any): void {
 
   if (!saleExists) {
     db.run(
-      `INSERT INTO sales (id, business_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sales (id, business_id, customer_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         p.sale_id,
         p.business_id,
+        resolvedCustomerId || null,
         p.customer_name || null,
         p.totals?.subtotal ?? p.total ?? 0,
         p.totals?.total ?? p.total ?? p.totals?.subtotal ?? 0,
@@ -1025,7 +1381,10 @@ function applySaleCreated(p: any): void {
     )
   }
 
-  if (existingItemCount > 0) return
+  if (existingItemCount > 0) {
+    appendCustomerLedgerForSale({ ...p, customer_id: resolvedCustomerId })
+    return
+  }
 
   for (const item of (p.items || [])) {
     const itemId = require('crypto').randomUUID()
@@ -1090,6 +1449,332 @@ function applySaleCreated(p: any): void {
        FROM invoices WHERE business_id = ?`,
       [p.business_id, p.sale_id, p.created_at || new Date().toISOString(), p.business_id]
     )
+  }
+
+  appendCustomerLedgerForSale({ ...p, customer_id: resolvedCustomerId })
+}
+
+function applySaleReversalCommon(params: {
+  reversalId: string
+  businessId: string
+  saleId: string
+  customerId?: string | null
+  customerName?: string | null
+  returnType: 'refund' | 'void'
+  note?: string | null
+  createdByUserId: string
+  createdByName?: string | null
+  createdAt: string
+  totalRefund: number
+  items: any[]
+}): void {
+  const db = getDatabase()
+  const existing = db.exec('SELECT 1 FROM sale_returns WHERE id = ? LIMIT 1', [params.reversalId])
+  if (existing.length > 0 && existing[0].values.length > 0) return
+  const existingSaleReversal = db.exec('SELECT 1 FROM sale_returns WHERE sale_id = ? LIMIT 1', [params.saleId])
+  if (existingSaleReversal.length > 0 && existingSaleReversal[0].values.length > 0) return
+
+  const sale = db.exec(
+    'SELECT customer_id, customer_name, total, payment_method FROM sales WHERE id = ? AND business_id = ? LIMIT 1',
+    [params.saleId, params.businessId]
+  )
+  if (!(sale.length > 0 && sale[0].values.length > 0)) {
+    throw new Error(`dependency_missing:sale:${params.saleId}`)
+  }
+
+  ensureUserExists(params.createdByUserId, params.businessId, 'employee', params.createdByName || undefined)
+  const saleCustomerId = sale[0].values[0][0] ? String(sale[0].values[0][0]) : null
+  const saleCustomerName = sale[0].values[0][1] ? String(sale[0].values[0][1]) : null
+  const resolvedCustomerId = params.customerId || saleCustomerId
+  const resolvedCustomerName = params.customerName || saleCustomerName
+
+  if (resolvedCustomerId && resolvedCustomerName) {
+    applyCustomerCreated({
+      customer_id: resolvedCustomerId,
+      business_id: params.businessId,
+      name: resolvedCustomerName,
+      created_at: params.createdAt,
+    })
+  }
+
+  db.run(
+    `INSERT INTO sale_returns
+      (id, business_id, sale_id, customer_id, return_type, total_refund, note, created_by, created_by_name, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      params.reversalId,
+      params.businessId,
+      params.saleId,
+      resolvedCustomerId || null,
+      params.returnType,
+      Number(params.totalRefund || 0),
+      params.note || null,
+      params.createdByUserId,
+      params.createdByName || null,
+      params.createdAt,
+    ]
+  )
+
+  let computedRefund = 0
+  for (const item of params.items || []) {
+    const qty = Math.max(0, Number(item.qty || 0))
+    if (qty <= 0) continue
+    const lineTotal = Number(item.line_total ?? item.lineTotal ?? 0) || 0
+    const costTotal = Number(item.cost_total ?? item.costTotal ?? 0) || 0
+    computedRefund += lineTotal
+
+    db.run(
+      `INSERT INTO sale_return_items
+        (id, return_id, sale_item_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, item_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        require('crypto').randomUUID(),
+        params.reversalId,
+        item.sale_item_id ?? null,
+        item.product_id ?? null,
+        item.set_id ?? null,
+        item.variant_id ?? null,
+        qty,
+        Number(item.unit_price ?? item.unitPrice ?? 0) || 0,
+        lineTotal,
+        costTotal,
+        String(item.name || 'Returned Item'),
+        params.createdAt,
+      ]
+    )
+
+    const productId = item.product_id ? String(item.product_id) : null
+    if (!productId) continue
+
+    const prevQtyResult = db.exec('SELECT COALESCE(quantity, 0) FROM products WHERE id = ? LIMIT 1', [productId])
+    const prevQty = prevQtyResult.length > 0 && prevQtyResult[0].values.length > 0
+      ? Number(prevQtyResult[0].values[0][0]) || 0
+      : 0
+
+    let variantId: string | null = item.variant_id ? String(item.variant_id) : null
+    if (!variantId && item.variant_label) {
+      const byLabel = db.exec(
+        'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
+        [productId, params.businessId, String(item.variant_label)]
+      )
+      if (byLabel.length > 0 && byLabel[0].values.length > 0) {
+        variantId = String(byLabel[0].values[0][0])
+      }
+    }
+
+    if (variantId) {
+      db.run(
+        'UPDATE product_variants SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+        [qty, variantId]
+      )
+    } else {
+      const std = db.exec(
+        'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
+        [productId, params.businessId, 'STD']
+      )
+      if (std.length > 0 && std[0].values.length > 0) {
+        variantId = String(std[0].values[0][0])
+        db.run(
+          'UPDATE product_variants SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+          [qty, variantId]
+        )
+      }
+    }
+
+    const aggregatedResult = db.exec(
+      'SELECT COALESCE(SUM(quantity), 0) FROM product_variants WHERE product_id = ? AND is_active = 1',
+      [productId]
+    )
+    const nextQty = aggregatedResult.length > 0 && aggregatedResult[0].values.length > 0
+      ? Number(aggregatedResult[0].values[0][0]) || (prevQty + qty)
+      : (prevQty + qty)
+    db.run('UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [nextQty, productId])
+
+    db.run(
+      `INSERT INTO inventory_logs
+        (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+       VALUES (?, ?, 'added', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        require('crypto').randomUUID(),
+        productId,
+        qty,
+        prevQty,
+        nextQty,
+        params.createdByUserId,
+        params.createdByName || '',
+        `${params.returnType === 'void' ? 'Sale void' : 'Sale return'} #${params.saleId.slice(0, 8)}`,
+        variantId,
+        params.createdAt,
+      ]
+    )
+
+    const unitCost = qty > 0 ? (costTotal / qty) : 0
+    db.run(
+      `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        require('crypto').randomUUID(),
+        params.businessId,
+        productId,
+        qty,
+        qty,
+        Number.isFinite(unitCost) ? unitCost : 0,
+        params.createdAt,
+      ]
+    )
+  }
+
+  const effectiveRefund = Number(params.totalRefund || 0) > 0 ? Number(params.totalRefund || 0) : computedRefund
+  if (resolvedCustomerId) {
+    const customerResult = db.exec(
+      'SELECT COALESCE(credit_balance, 0) FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
+      [resolvedCustomerId, params.businessId]
+    )
+    const currentBalance = customerResult.length > 0 && customerResult[0].values.length > 0
+      ? Number(customerResult[0].values[0][0]) || 0
+      : 0
+    const nextBalance = Math.max(0, currentBalance - effectiveRefund)
+    const delta = nextBalance - currentBalance
+
+    const ledgerExists = db.exec(
+      "SELECT 1 FROM customer_ledger WHERE business_id = ? AND customer_id = ? AND reference_type = ? AND reference_id = ? LIMIT 1",
+      [params.businessId, resolvedCustomerId, params.returnType, params.reversalId]
+    )
+    if (!(ledgerExists.length > 0 && ledgerExists[0].values.length > 0)) {
+      db.run(
+        `INSERT INTO customer_ledger
+          (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+         VALUES (?, ?, ?, 'return', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          require('crypto').randomUUID(),
+          params.businessId,
+          resolvedCustomerId,
+          effectiveRefund,
+          delta,
+          nextBalance,
+          params.returnType,
+          params.reversalId,
+          params.note || (params.returnType === 'void' ? 'Sale void' : 'Sale return'),
+          params.createdByUserId,
+          params.createdAt,
+        ]
+      )
+    }
+
+    db.run(
+      'UPDATE customers SET credit_balance = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ? AND business_id = ?',
+      [nextBalance, params.createdAt, resolvedCustomerId, params.businessId]
+    )
+  }
+
+  const auditPayload = JSON.stringify({
+    sale_id: params.saleId,
+    return_type: params.returnType,
+    total_refund: effectiveRefund,
+    item_count: (params.items || []).length,
+    note: params.note || null,
+  })
+  db.run(
+    `INSERT OR IGNORE INTO audit_logs
+      (id, business_id, event_type, entity_type, entity_id, payload_json, created_by, created_by_name, created_at)
+     VALUES (?, ?, ?, 'sale', ?, ?, ?, ?, ?)`,
+    [
+      params.reversalId,
+      params.businessId,
+      params.returnType === 'void' ? 'SALE_VOIDED' : 'SALE_RETURNED',
+      params.saleId,
+      auditPayload,
+      params.createdByUserId,
+      params.createdByName || null,
+      params.createdAt,
+    ]
+  )
+}
+
+function applySaleReturned(p: any): void {
+  if (!p?.return_id || !p?.business_id || !p?.sale_id) return
+  applySaleReversalCommon({
+    reversalId: String(p.return_id),
+    businessId: String(p.business_id),
+    saleId: String(p.sale_id),
+    customerId: p.customer_id ?? null,
+    customerName: p.customer_name ?? null,
+    returnType: p.return_type === 'void' ? 'void' : 'refund',
+    note: p.note ?? null,
+    createdByUserId: String(p.created_by_user_id || ''),
+    createdByName: p.created_by_name ?? null,
+    createdAt: p.created_at || new Date().toISOString(),
+    totalRefund: Number(p.total_refund || 0) || 0,
+    items: Array.isArray(p.items) ? p.items : [],
+  })
+}
+
+function applySaleVoided(p: any): void {
+  if (!p?.void_id || !p?.business_id || !p?.sale_id) return
+  const items = Array.isArray(p.items) ? p.items : []
+  const totalRefund = items.reduce((sum: number, item: any) => sum + (Number(item.line_total ?? item.lineTotal ?? 0) || 0), 0)
+  applySaleReversalCommon({
+    reversalId: String(p.void_id),
+    businessId: String(p.business_id),
+    saleId: String(p.sale_id),
+    customerId: p.customer_id ?? null,
+    customerName: p.customer_name ?? null,
+    returnType: 'void',
+    note: p.reason ?? null,
+    createdByUserId: String(p.created_by_user_id || ''),
+    createdByName: p.created_by_name ?? null,
+    createdAt: p.created_at || new Date().toISOString(),
+    totalRefund,
+    items,
+  })
+}
+
+function applyCorrectionRecorded(p: any): void {
+  if (!p?.correction_id || !p?.business_id) return
+  const db = getDatabase()
+  db.run(
+    `INSERT OR IGNORE INTO audit_logs
+      (id, business_id, event_type, entity_type, entity_id, payload_json, created_by, created_by_name, created_at)
+     VALUES (?, ?, 'CORRECTION_RECORDED', ?, ?, ?, ?, ?, ?)`,
+    [
+      p.correction_id,
+      p.business_id,
+      p.entity_type || null,
+      p.entity_id || null,
+      JSON.stringify(p.data_json ?? { correction_type: p.correction_type, note: p.note ?? null }),
+      p.created_by_user_id || null,
+      p.created_by_name || null,
+      p.created_at || new Date().toISOString(),
+    ]
+  )
+}
+
+function applyDeviceRevoked(p: any): void {
+  if (!p?.business_id || !p?.device_id) return
+  const db = getDatabase()
+  db.run(
+    `INSERT INTO device_registry_local
+      (device_id, business_id, user_id, device_name, last_seen_at, is_revoked, revoked_at, revoked_by, created_at)
+     VALUES (?, ?, NULL, NULL, COALESCE(?, CURRENT_TIMESTAMP), 1, COALESCE(?, CURRENT_TIMESTAMP), ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(device_id) DO UPDATE SET
+      business_id = excluded.business_id,
+      is_revoked = 1,
+      revoked_at = COALESCE(excluded.revoked_at, device_registry_local.revoked_at),
+      revoked_by = COALESCE(excluded.revoked_by, device_registry_local.revoked_by),
+      last_seen_at = COALESCE(excluded.last_seen_at, device_registry_local.last_seen_at)`,
+    [
+      p.device_id,
+      p.business_id,
+      p.revoked_at || null,
+      p.revoked_at || null,
+      p.revoked_by_user_id || null,
+    ]
+  )
+
+  const currentDeviceId = getDeviceId()
+  if (String(currentDeviceId) === String(p.device_id)) {
+    clearTokens()
+    notifySessionInvalidated('This device has been revoked by the business owner.')
   }
 }
 
@@ -1164,6 +1849,45 @@ function applyInventoryMovement(p: any, fallbackBusinessId?: string): void {
 
   db.run('UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [newQty, p.product_id])
 
+  // Keep inventory batches in sync so FIFO valuation converges across devices.
+  const movementQtyDelta = Number(p.qty_delta || 0)
+  const movementCreatedAt = p.created_at || new Date().toISOString()
+  if (movementQtyDelta > 0) {
+    const resolvedUnitCost = typeof p.unit_cost === 'number'
+      ? Number(p.unit_cost)
+      : (() => {
+          const costResult = db.exec('SELECT COALESCE(cost_price, 0) FROM products WHERE id = ?', [p.product_id])
+          return costResult.length > 0 && costResult[0].values.length > 0
+            ? Number(costResult[0].values[0][0]) || 0
+            : 0
+        })()
+    db.run(
+      `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [require('crypto').randomUUID(), businessId, p.product_id, movementQtyDelta, movementQtyDelta, resolvedUnitCost, movementCreatedAt]
+    )
+  } else if (movementQtyDelta < 0) {
+    let remainingToConsume = Math.abs(movementQtyDelta)
+    const batchRows = db.exec(
+      `SELECT id, qty_remaining
+       FROM inventory_batches
+       WHERE product_id = ? AND qty_remaining > 0
+       ORDER BY datetime(COALESCE(created_at, CURRENT_TIMESTAMP)) ASC, id ASC`,
+      [p.product_id]
+    )
+    const batches = batchRows.length > 0 ? batchRows[0].values : []
+    for (const row of batches) {
+      if (remainingToConsume <= 0) break
+      const batchId = String(row[0])
+      const currentRemaining = Number(row[1]) || 0
+      if (currentRemaining <= 0) continue
+      const take = Math.min(remainingToConsume, currentRemaining)
+      const nextRemaining = currentRemaining - take
+      db.run('UPDATE inventory_batches SET qty_remaining = ? WHERE id = ?', [nextRemaining, batchId])
+      remainingToConsume -= take
+    }
+  }
+
   // Create inventory log
   const action = p.qty_delta >= 0 ? 'added' : (p.reason === 'stock_out_sale' ? 'sold' : 'removed')
   db.run(
@@ -1226,6 +1950,21 @@ function applyProductCreated(p: any): void {
     [p.product_id, p.business_id, p.engine_type_id, p.name, p.type,
      p.price, p.cost_price, p.quantity, p.is_active ? 1 : 0, p.created_at]
   )
+  if (Number(p.quantity || 0) > 0) {
+    db.run(
+      `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        require('crypto').randomUUID(),
+        p.business_id,
+        p.product_id,
+        Number(p.quantity || 0),
+        Number(p.quantity || 0),
+        Number(p.cost_price || 0),
+        p.created_at || new Date().toISOString(),
+      ]
+    )
+  }
   const labelRows = db.exec(
     'SELECT label, numeric_value, is_active FROM business_variant_labels WHERE business_id = ?',
     [p.business_id]
@@ -1787,6 +2526,112 @@ export async function validateInviteOnline(code: string): Promise<any> {
   }
 
   return response.json()
+}
+
+async function fetchWithAuthRefresh(path: string, init: RequestInit, timeoutMs: number = 15000): Promise<Response> {
+  if (!accessToken) {
+    hydrateTokensFromCache()
+  }
+  if (!accessToken) {
+    throw new Error('Not authenticated')
+  }
+
+  const buildHeaders = (token: string) => ({
+    ...(init.headers as Record<string, string> | undefined),
+    Authorization: `Bearer ${token}`,
+  })
+
+  let token = accessToken
+  let response = await fetchWithBaseFallback(path, { ...init, headers: buildHeaders(token) }, timeoutMs)
+  if (response.status === 401) {
+    const refreshed = await tryRefreshToken()
+    if (!refreshed || !accessToken) {
+      throw new Error('Authentication expired')
+    }
+    token = accessToken
+    response = await fetchWithBaseFallback(path, { ...init, headers: buildHeaders(token) }, timeoutMs)
+  }
+  return response
+}
+
+export async function listRegisteredDevicesOnline(): Promise<any[]> {
+  const response = await fetchWithAuthRefresh('/auth/devices', {
+    method: 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+  })
+
+  if (!response.ok) {
+    const err: any = await response.json().catch(() => ({ message: 'Failed to load devices' }))
+    throw new Error(err.message || 'Failed to load devices')
+  }
+
+  const data: any = await response.json()
+  const rows = Array.isArray(data) ? data : []
+  const db = getDatabase()
+  for (const row of rows) {
+    db.run(
+      `INSERT INTO device_registry_local
+        (device_id, business_id, user_id, device_name, last_seen_at, is_revoked, revoked_at, revoked_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+       ON CONFLICT(device_id) DO UPDATE SET
+        business_id = excluded.business_id,
+        user_id = excluded.user_id,
+        device_name = COALESCE(excluded.device_name, device_registry_local.device_name),
+        last_seen_at = COALESCE(excluded.last_seen_at, device_registry_local.last_seen_at),
+        is_revoked = COALESCE(excluded.is_revoked, device_registry_local.is_revoked),
+        revoked_at = COALESCE(excluded.revoked_at, device_registry_local.revoked_at),
+        revoked_by = COALESCE(excluded.revoked_by, device_registry_local.revoked_by)`,
+      [
+        row.device_id,
+        row.business_id,
+        row.user_id || null,
+        row.device_name || null,
+        row.last_seen_at || null,
+        row.is_revoked ? 1 : 0,
+        row.revoked_at || null,
+        row.revoked_by || null,
+        row.created_at || null,
+      ]
+    )
+  }
+  saveDatabase()
+  return rows
+}
+
+export async function revokeDeviceOnline(targetDeviceId: string, reason?: string): Promise<any> {
+  if (!targetDeviceId) {
+    throw new Error('Device ID is required')
+  }
+  const requesterDeviceId = getDeviceId()
+  const response = await fetchWithAuthRefresh('/auth/devices/revoke', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      device_id: targetDeviceId,
+      reason: reason || null,
+      requester_device_id: requesterDeviceId,
+    }),
+  })
+
+  if (!response.ok) {
+    const err: any = await response.json().catch(() => ({ message: 'Failed to revoke device' }))
+    throw new Error(err.message || 'Failed to revoke device')
+  }
+
+  const data: any = await response.json()
+  applyDeviceRevoked({
+    business_id: data?.business_id || null,
+    device_id: targetDeviceId,
+    revoked_by_user_id: data?.revoked_by_user_id || null,
+    reason: reason || null,
+    revoked_at: data?.revoked_at || new Date().toISOString(),
+  })
+  saveDatabase()
+  return data
 }
 
 export function loginOffline(emailOrPhone: string, password: string): any {

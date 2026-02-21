@@ -6,7 +6,7 @@ import { useAuthStore } from '@/store/authStore'
 import type { Product, CartItem, Customer, ProductSet, SetItem } from '@/types'
 import { v4 as uuid } from 'uuid'
 import { useNavigate } from 'react-router-dom'
-import { emitSaleCreated, emitInventoryMovement } from '@/lib/sync-events'
+import { emitSaleCreated, emitInventoryMovement, emitCustomerCreated } from '@/lib/sync-events'
 
 type SetWithStock = ProductSet & { available_stock: number }
 type BatchRow = { id: string; qty_remaining: number; unit_cost: number }
@@ -508,16 +508,41 @@ export function NewSalePage() {
       const saleSubtotal = total
       const saleTotal = total
 
-      // Create customer if new
+      // Resolve customer directly from DB (not just stale page state)
       let customerId = null
+      let resolvedCustomer: Customer | null = null
+      let createdCustomer: { id: string; name: string } | null = null
       if (customerName.trim()) {
-        const existing = customers.find(
+        const [existingFromDb] = await query<Customer>(
+          `SELECT * FROM customers
+           WHERE business_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+           ORDER BY created_at ASC
+           LIMIT 1`,
+          [business.id, customerName.trim()]
+        )
+        const existing = existingFromDb || customers.find(
           (c) => c.name.toLowerCase() === customerName.trim().toLowerCase()
         )
         if (existing) {
+          resolvedCustomer = existing
+          if ((existing.is_blocked as unknown as number) === 1 || existing.is_blocked === true) {
+            alert('This customer is blocked and cannot be used for new sales.')
+            setCompleting(false)
+            return
+          }
+          if (
+            (paymentMethod || '').toLowerCase() === 'credit' &&
+            (existing.credit_limit ?? 0) > 0 &&
+            ((existing.credit_balance ?? 0) + saleTotal) > (existing.credit_limit ?? 0)
+          ) {
+            alert(`Credit limit exceeded for ${existing.name}.`)
+            setCompleting(false)
+            return
+          }
           customerId = existing.id
         } else {
           customerId = uuid()
+          createdCustomer = { id: customerId, name: customerName.trim() }
         }
       }
 
@@ -666,7 +691,9 @@ export function NewSalePage() {
 
       if (customerId && !customers.find((c) => c.id === customerId)) {
         queries.push({
-          sql: 'INSERT INTO customers (id, business_id, name) VALUES (?, ?, ?)',
+          sql: `INSERT INTO customers
+                (id, business_id, name, phone, business_name, address, is_active, is_blocked, credit_limit, credit_balance, created_at, updated_at)
+                VALUES (?, ?, ?, NULL, NULL, NULL, 1, 0, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
           params: [customerId, business.id, customerName.trim()],
         })
       }
@@ -687,6 +714,37 @@ export function NewSalePage() {
           user.role,
         ],
       })
+
+      if (customerId) {
+        const existingCustomer = resolvedCustomer || customers.find((c) => c.id === customerId) || null
+        const currentBalance = existingCustomer?.credit_balance ?? 0
+        const creditDelta = (paymentMethod || '').toLowerCase() === 'credit' ? saleTotal : 0
+        const nextBalance = currentBalance + creditDelta
+        queries.push({
+          sql: `UPDATE customers
+                SET credit_balance = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?`,
+          params: [nextBalance, customerId],
+        })
+        queries.push({
+          sql: `INSERT OR IGNORE INTO customer_ledger
+                (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+                VALUES (?, ?, ?, 'purchase', ?, ?, ?, 'sale', ?, ?, ?, ?)`,
+          params: [
+            uuid(),
+            business.id,
+            customerId,
+            saleTotal,
+            creditDelta,
+            nextBalance,
+            saleId,
+            creditDelta > 0 ? 'Credit sale' : 'Sale',
+            user.id,
+            new Date().toISOString(),
+          ],
+        })
+      }
 
       for (const item of cart) {
         const itemCost = costByCartItem.get(item.id) || 0
@@ -761,49 +819,64 @@ export function NewSalePage() {
 
       await transaction(queries)
 
-      // Emit sync events
-      const now = new Date().toISOString()
-      await emitSaleCreated({
-        saleId,
-        businessId: business.id,
-        soldByUserId: user.id,
-        soldByRole: user.role as 'owner' | 'employee',
-        soldByName: user.full_name,
-        customerName: customerName.trim() || null,
-        createdAt: now,
-        paymentMethod: paymentMethod || 'Cash',
-        subtotal: saleSubtotal,
-        discount: 0,
-        total: saleTotal,
-        items: cart.map((item) => ({
-          productId: item.type === 'product' ? item.product_id : undefined,
-          setId: item.type === 'set' ? item.set_id : undefined,
-          variantId: item.variant_id || null,
-          variantLabel: item.variant_label || null,
-          name: item.name,
-          qty: item.quantity,
-          unitPrice: item.unit_price,
-          lineTotal: item.subtotal,
-          costTotal: costByCartItem.get(item.id) || 0,
-          profitTotal: item.subtotal - (costByCartItem.get(item.id) || 0),
-          type: item.type,
-        })),
-      })
-
-      // Emit inventory movements for each product consumed
-      for (const [, required] of requiredProducts.entries()) {
-        await emitInventoryMovement({
+      let syncEmitError: string | null = null
+      try {
+        // Emit sync events
+        const now = new Date().toISOString()
+        if (createdCustomer) {
+          await emitCustomerCreated({
+            customerId: createdCustomer.id,
+            businessId: business.id,
+            name: createdCustomer.name,
+            createdAt: now,
+          })
+        }
+        await emitSaleCreated({
+          saleId,
           businessId: business.id,
-          movementId: uuid(),
-          productId: required.productId,
-          variantId: required.variantId,
-          variantLabel: required.variantLabel,
-          qtyDelta: -required.qty,
-          reason: 'stock_out_sale',
-          note: `Sale #${saleId.slice(0, 8)}`,
-          performedByUserId: user.id,
+          customerId,
+          soldByUserId: user.id,
+          soldByRole: user.role as 'owner' | 'employee',
+          soldByName: user.full_name,
+          customerName: customerName.trim() || null,
           createdAt: now,
+          paymentMethod: paymentMethod || 'Cash',
+          subtotal: saleSubtotal,
+          discount: 0,
+          total: saleTotal,
+          items: cart.map((item) => ({
+            productId: item.type === 'product' ? item.product_id : undefined,
+            setId: item.type === 'set' ? item.set_id : undefined,
+            variantId: item.variant_id || null,
+            variantLabel: item.variant_label || null,
+            name: item.name,
+            qty: item.quantity,
+            unitPrice: item.unit_price,
+            lineTotal: item.subtotal,
+            costTotal: costByCartItem.get(item.id) || 0,
+            profitTotal: item.subtotal - (costByCartItem.get(item.id) || 0),
+            type: item.type,
+          })),
         })
+
+        // Emit inventory movements for each product consumed
+        for (const [, required] of requiredProducts.entries()) {
+          await emitInventoryMovement({
+            businessId: business.id,
+            movementId: uuid(),
+            productId: required.productId,
+            variantId: required.variantId,
+            variantLabel: required.variantLabel,
+            qtyDelta: -required.qty,
+            reason: 'stock_out_sale',
+            note: `Sale #${saleId.slice(0, 8)}`,
+            performedByUserId: user.id,
+            createdAt: now,
+          })
+        }
+      } catch (emitErr: any) {
+        console.warn('Sale saved locally but sync event emission failed:', emitErr)
+        syncEmitError = emitErr?.message || 'Sync event emission failed'
       }
 
       // Reset cart
@@ -813,9 +886,12 @@ export function NewSalePage() {
       await loadData()
       setCompletedSaleId(saleId)
       setShowSuccessModal(true)
-    } catch (error) {
+      if (syncEmitError) {
+        alert(`Sale saved locally. Sync will retry automatically. (${syncEmitError})`)
+      }
+    } catch (error: any) {
       console.error('Failed to complete sale:', error)
-      alert('Failed to complete sale. Please try again.')
+      alert(`Failed to complete sale. ${error?.message || 'Please try again.'}`)
     } finally {
       setCompleting(false)
     }
@@ -933,6 +1009,7 @@ export function NewSalePage() {
                 { value: 'Cash', label: 'Cash' },
                 { value: 'Transfer', label: 'Transfer' },
                 { value: 'POS', label: 'POS' },
+                { value: 'Credit', label: 'Credit' },
                 { value: 'Other', label: 'Other' },
               ]}
             />

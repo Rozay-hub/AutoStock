@@ -116,6 +116,9 @@ CREATE TABLE IF NOT EXISTS device_registry (
   business_id UUID NOT NULL REFERENCES businesses(id),
   user_id UUID NOT NULL REFERENCES users(id),
   device_name VARCHAR(255),
+  is_revoked BOOLEAN DEFAULT FALSE,
+  revoked_at TIMESTAMPTZ,
+  revoked_by UUID REFERENCES users(id),
   last_seen_at TIMESTAMPTZ DEFAULT NOW(),
   created_at TIMESTAMPTZ DEFAULT NOW()
 );

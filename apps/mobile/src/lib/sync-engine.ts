@@ -8,6 +8,7 @@ const MAX_REMOTE_PAGES = 20;
 const SYNC_INTERVAL_MS = 60 * 1000;
 const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500;
 const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_16_v5';
+const PAYMENT_REPLAY_PUSH_MARKER = '__payment_replay_push_2026_02_20_v1';
 
 let syncTimer: ReturnType<typeof setInterval> | null = null;
 let immediateSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -18,6 +19,10 @@ let onSessionInvalidated: ((reason: string) => void) | null = null;
 const EVENT_APPLY_ORDER: Record<string, number> = {
   BUSINESS_UPDATED: 5,
   PAYMENT_DETAILS_UPDATED: 5,
+  CUSTOMER_CREATED: 8,
+  CUSTOMER_UPDATED: 8,
+  CUSTOMER_BLOCKED: 8,
+  PAYMENT_RECORDED: 9,
   VARIANT_LABEL_CREATED: 6,
   VARIANT_LABEL_DEACTIVATED: 7,
   USER_CREATED: 6,
@@ -33,7 +38,11 @@ const EVENT_APPLY_ORDER: Record<string, number> = {
   EMPLOYEE_DEACTIVATED: 35,
   EMPLOYEE_REACTIVATED: 36,
   SALE_CREATED: 40,
+  SALE_RETURNED: 41,
+  SALE_VOIDED: 42,
+  CORRECTION_RECORDED: 43,
   INVENTORY_MOVEMENT_CREATED: 50,
+  DEVICE_REVOKED: 4,
   SETTINGS_UPDATED: 6,
   INVENTORY_RESET_ALL: 99,
   INVENTORY_RESET_APPLIED: 99,
@@ -272,6 +281,7 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
     }
     ensureBusinessExists(businessId, businessNameFallback);
     ensureOneTimeVariantResyncRepair();
+    ensureOneTimePaymentReplayPush(businessId, deviceId);
 
     const pendingEvents = query<any>(
       `SELECT event_id, business_id, device_id, seq, event_type, payload_json, created_at
@@ -396,13 +406,21 @@ function applyRemoteEvent(event: any): void {
   }
 
   switch (event.event_type) {
+    case 'CUSTOMER_CREATED': applyCustomerCreated(payload); break;
+    case 'CUSTOMER_UPDATED': applyCustomerUpdated(payload); break;
+    case 'CUSTOMER_BLOCKED': applyCustomerBlocked(payload); break;
+    case 'PAYMENT_RECORDED': applyPaymentRecorded(payload); break;
     case 'BUSINESS_UPDATED': applyBusinessUpdated(payload); break;
     case 'PAYMENT_DETAILS_UPDATED': applyPaymentDetailsUpdated(payload); break;
     case 'USER_CREATED': applyUserCreated(payload); break;
     case 'VARIANT_LABEL_CREATED': applyVariantLabelCreated(payload); break;
     case 'VARIANT_LABEL_DEACTIVATED': applyVariantLabelDeactivated(payload); break;
     case 'SALE_CREATED': applySaleCreated(payload); break;
+    case 'SALE_RETURNED': applySaleReturned(payload); break;
+    case 'SALE_VOIDED': applySaleVoided(payload); break;
+    case 'CORRECTION_RECORDED': applyCorrectionRecorded(payload); break;
     case 'INVENTORY_MOVEMENT_CREATED': applyInventoryMovement(payload, remoteBusinessId); break;
+    case 'DEVICE_REVOKED': applyDeviceRevoked(payload); break;
     case 'PRODUCT_CREATED': applyProductCreated(payload); break;
     case 'PRODUCT_UPDATED': applyProductUpdated(payload); break;
     case 'PRODUCT_VARIANT_CREATED': applyProductVariantCreated(payload); break;
@@ -613,6 +631,260 @@ function ensureUserExists(userId: string | null | undefined, businessId: string,
   );
 }
 
+function applyCustomerCreated(p: any): string {
+  if (!p?.customer_id || !p?.business_id || !p?.name) return '';
+  const existingByName = getOne<{ id: string }>(
+    `SELECT id
+     FROM customers
+     WHERE business_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+     ORDER BY
+       CASE WHEN COALESCE(is_blocked, 0) = 0 THEN 0 ELSE 1 END,
+       COALESCE(credit_balance, 0) DESC,
+       datetime(COALESCE(created_at, CURRENT_TIMESTAMP)) ASC,
+       id ASC
+     LIMIT 1`,
+    [p.business_id, p.name]
+  );
+  const resolvedCustomerId = existingByName?.id || String(p.customer_id);
+
+  if (existingByName?.id && existingByName.id !== p.customer_id) {
+    run('UPDATE sales SET customer_id = ? WHERE customer_id = ?', [resolvedCustomerId, p.customer_id]);
+    run('UPDATE customer_ledger SET customer_id = ? WHERE customer_id = ?', [resolvedCustomerId, p.customer_id]);
+  }
+
+  run(
+    `INSERT OR IGNORE INTO customers
+      (id, business_id, name, phone, business_name, address, is_active, is_blocked, credit_limit, credit_balance, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT credit_balance FROM customers WHERE id = ?), 0), ?, ?)`,
+    [
+      resolvedCustomerId,
+      p.business_id,
+      p.name,
+      p.phone ?? null,
+      p.business_name ?? null,
+      p.address ?? null,
+      p.is_active === false ? 0 : 1,
+      p.is_blocked ? 1 : 0,
+      Number(p.credit_limit ?? 0) || 0,
+      resolvedCustomerId,
+      p.created_at || new Date().toISOString(),
+      p.created_at || new Date().toISOString(),
+    ]
+  );
+  run(
+    `UPDATE customers
+     SET name = COALESCE(NULLIF(?, ''), name),
+         phone = COALESCE(?, phone),
+         business_name = COALESCE(?, business_name),
+         address = COALESCE(?, address),
+         is_active = COALESCE(?, is_active),
+         is_blocked = COALESCE(?, is_blocked),
+         credit_limit = COALESCE(?, credit_limit),
+         updated_at = COALESCE(?, updated_at)
+     WHERE id = ? AND business_id = ?`,
+    [
+      p.name,
+      p.phone ?? null,
+      p.business_name ?? null,
+      p.address ?? null,
+      typeof p.is_active === 'boolean' ? (p.is_active ? 1 : 0) : null,
+      typeof p.is_blocked === 'boolean' ? (p.is_blocked ? 1 : 0) : null,
+      typeof p.credit_limit === 'number' ? p.credit_limit : null,
+      p.created_at || new Date().toISOString(),
+      resolvedCustomerId,
+      p.business_id,
+    ]
+  );
+  return resolvedCustomerId;
+}
+
+function applyCustomerUpdated(p: any): void {
+  if (!p?.customer_id || !p?.business_id) return;
+  run(
+    `UPDATE customers
+     SET name = COALESCE(NULLIF(?, ''), name),
+         phone = COALESCE(?, phone),
+         business_name = COALESCE(?, business_name),
+         address = COALESCE(?, address),
+         is_active = COALESCE(?, is_active),
+         is_blocked = COALESCE(?, is_blocked),
+         credit_limit = COALESCE(?, credit_limit),
+         credit_balance = COALESCE(?, credit_balance),
+         updated_at = COALESCE(?, CURRENT_TIMESTAMP)
+     WHERE id = ? AND business_id = ?`,
+    [
+      p.name ?? '',
+      p.phone ?? null,
+      p.business_name ?? null,
+      p.address ?? null,
+      typeof p.is_active === 'boolean' ? (p.is_active ? 1 : 0) : null,
+      typeof p.is_blocked === 'boolean' ? (p.is_blocked ? 1 : 0) : null,
+      typeof p.credit_limit === 'number' ? p.credit_limit : null,
+      typeof p.credit_balance === 'number' ? p.credit_balance : null,
+      p.updated_at || new Date().toISOString(),
+      p.customer_id,
+      p.business_id,
+    ]
+  );
+}
+
+function applyCustomerBlocked(p: any): void {
+  if (!p?.customer_id || !p?.business_id) return;
+  run(
+    `UPDATE customers
+     SET is_blocked = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP)
+     WHERE id = ? AND business_id = ?`,
+    [p.is_blocked ? 1 : 0, p.updated_at || new Date().toISOString(), p.customer_id, p.business_id]
+  );
+}
+
+function applyPaymentRecorded(p: any): void {
+  if (!p?.payment_id || !p?.business_id || !p?.customer_id) return;
+  const amount = Math.max(0, Number(p.amount || 0));
+  if (amount <= 0) return;
+
+  const exists = getOne<{ id: string }>('SELECT id FROM payments WHERE id = ? LIMIT 1', [p.payment_id]);
+  if (exists) return;
+
+  let resolvedCustomerId = String(p.customer_id);
+  let customer = getOne<{ id: string; credit_balance: number; is_blocked: number }>(
+    'SELECT id, COALESCE(credit_balance, 0) AS credit_balance, COALESCE(is_blocked, 0) AS is_blocked FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
+    [resolvedCustomerId, p.business_id]
+  );
+  const initialBalance = Number(customer?.credit_balance || 0);
+  if (p.customer_name && (!customer || initialBalance <= 0)) {
+    const byName = getOne<{ id: string }>(
+      `SELECT id
+       FROM customers
+       WHERE business_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+       ORDER BY
+         CASE WHEN COALESCE(is_blocked, 0) = 0 THEN 0 ELSE 1 END,
+         COALESCE(credit_balance, 0) DESC,
+         datetime(COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)) DESC,
+         id ASC
+       LIMIT 1`,
+      [p.business_id, p.customer_name]
+    );
+    if (byName?.id) {
+      resolvedCustomerId = String(byName.id);
+      customer = getOne<{ id: string; credit_balance: number; is_blocked: number }>(
+        'SELECT id, COALESCE(credit_balance, 0) AS credit_balance, COALESCE(is_blocked, 0) AS is_blocked FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
+        [resolvedCustomerId, p.business_id]
+      );
+    }
+  }
+  if (!customer || Number(customer.is_blocked || 0) === 1) return;
+
+  const previousBalance = Number(customer.credit_balance || 0);
+  const nextBalance = Math.max(0, previousBalance - amount);
+  const appliedAmount = previousBalance - nextBalance;
+  if (appliedAmount <= 0) return;
+
+  run(
+    `INSERT OR IGNORE INTO payments (id, business_id, customer_id, amount, payment_method, note, recorded_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      p.payment_id,
+      p.business_id,
+      resolvedCustomerId,
+      appliedAmount,
+      p.payment_method || 'Cash',
+      p.note || null,
+      p.recorded_by_user_id || null,
+      p.created_at || new Date().toISOString(),
+    ]
+  );
+
+  const ledgerExists = getOne<{ id: string }>(
+    "SELECT id FROM customer_ledger WHERE business_id = ? AND customer_id = ? AND reference_type = 'payment' AND reference_id = ? LIMIT 1",
+    [p.business_id, resolvedCustomerId, p.payment_id]
+  );
+  if (!ledgerExists) {
+    run(
+      `INSERT INTO customer_ledger
+        (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+       VALUES (?, ?, ?, 'payment', ?, ?, ?, 'payment', ?, ?, ?, ?)`,
+      [
+        generateUUID(),
+        p.business_id,
+        resolvedCustomerId,
+        appliedAmount,
+        -appliedAmount,
+        nextBalance,
+        p.payment_id,
+        p.note || 'Payment received',
+        p.recorded_by_user_id || null,
+        p.created_at || new Date().toISOString(),
+      ]
+    );
+  }
+
+  run(
+    'UPDATE customers SET credit_balance = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ? AND business_id = ?',
+    [nextBalance, p.created_at || new Date().toISOString(), resolvedCustomerId, p.business_id]
+  );
+}
+
+function appendCustomerLedgerForSale(p: any): void {
+  const customerId = p?.customer_id ? String(p.customer_id) : '';
+  if (!customerId) return;
+  const customer = getOne<{ id: string; is_blocked: number; credit_balance: number }>(
+    'SELECT id, is_blocked, COALESCE(credit_balance, 0) as credit_balance FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
+    [customerId, p.business_id]
+  );
+  if (!customer) {
+    if (p.customer_name && String(p.customer_name).trim()) {
+      applyCustomerCreated({
+        customer_id: customerId,
+        business_id: p.business_id,
+        name: String(p.customer_name).trim(),
+        created_at: p.created_at,
+      });
+    } else {
+      return;
+    }
+  }
+  const blocked = getOne<{ is_blocked: number }>('SELECT is_blocked FROM customers WHERE id = ? AND business_id = ?', [customerId, p.business_id]);
+  if ((blocked?.is_blocked ?? 0) === 1) return;
+
+  const existingEntry = getOne<{ id: string }>(
+    "SELECT id FROM customer_ledger WHERE business_id = ? AND customer_id = ? AND reference_type = 'sale' AND reference_id = ? LIMIT 1",
+    [p.business_id, customerId, p.sale_id]
+  );
+  if (existingEntry) return;
+
+  const paymentMethod = String(p.payment_method || '').toLowerCase();
+  const total = Number(p.totals?.total ?? p.total ?? 0) || 0;
+  const delta = paymentMethod === 'credit' ? total : 0;
+  const currentBalance = getOne<{ credit_balance: number }>(
+    'SELECT COALESCE(credit_balance, 0) as credit_balance FROM customers WHERE id = ?',
+    [customerId]
+  )?.credit_balance ?? 0;
+  const nextBalance = currentBalance + delta;
+
+  run(
+    `INSERT INTO customer_ledger
+      (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+     VALUES (?, ?, ?, 'purchase', ?, ?, ?, 'sale', ?, ?, ?, ?)`,
+    [
+      generateUUID(),
+      p.business_id,
+      customerId,
+      total,
+      delta,
+      nextBalance,
+      p.sale_id,
+      paymentMethod === 'credit' ? 'Credit sale' : 'Sale',
+      p.sold_by_user_id || null,
+      p.created_at || new Date().toISOString(),
+    ]
+  );
+  run(
+    'UPDATE customers SET credit_balance = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ?',
+    [nextBalance, p.created_at || new Date().toISOString(), customerId]
+  );
+}
+
 function applySaleCreated(p: any): void {
   const saleExists = !!getOne('SELECT 1 FROM sales WHERE id = ?', [p.sale_id]);
   const itemsExist = !!getOne('SELECT 1 FROM sale_items WHERE sale_id = ?', [p.sale_id]);
@@ -620,17 +892,29 @@ function applySaleCreated(p: any): void {
 
   ensureBusinessExists(p.business_id);
   ensureUserExists(p.sold_by_user_id, p.business_id, p.sold_by_role, p.created_by_name || p.sold_by_name);
+  let resolvedCustomerId: string | null = p.customer_id ?? null;
+  if (p.customer_id && p.customer_name) {
+    resolvedCustomerId = applyCustomerCreated({
+      customer_id: p.customer_id,
+      business_id: p.business_id,
+      name: p.customer_name,
+      created_at: p.created_at,
+    });
+  }
 
   if (!saleExists) {
-    run(`INSERT INTO sales (id, business_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [p.sale_id, p.business_id, p.customer_name ?? null,
+    run(`INSERT INTO sales (id, business_id, customer_id, customer_name, subtotal, total, payment_method, created_by, created_by_name, created_by_role, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [p.sale_id, p.business_id, resolvedCustomerId ?? null, p.customer_name ?? null,
        p.totals?.subtotal ?? p.total ?? 0,
        p.totals?.total ?? p.total ?? p.totals?.subtotal ?? 0,
        p.payment_method ?? null, p.sold_by_user_id, p.sold_by_name || '', p.sold_by_role, p.created_at]);
   }
 
-  if (itemsExist) return;
+  if (itemsExist) {
+    appendCustomerLedgerForSale({ ...p, customer_id: resolvedCustomerId });
+    return;
+  }
   for (const item of (p.items || [])) {
     const productId = item.product_id && rowExists('SELECT 1 FROM products WHERE id = ?', [item.product_id]) ? item.product_id : null;
     const setId = item.set_id && rowExists('SELECT 1 FROM sets WHERE id = ?', [item.set_id]) ? item.set_id : null;
@@ -679,6 +963,307 @@ function applySaleCreated(p: any): void {
        FROM invoices WHERE business_id = ?`,
       [generateUUID(), p.business_id, p.sale_id, p.created_at || new Date().toISOString(), p.business_id]
     );
+  }
+
+  appendCustomerLedgerForSale({ ...p, customer_id: resolvedCustomerId });
+}
+
+function applySaleReversalCommon(params: {
+  reversalId: string;
+  businessId: string;
+  saleId: string;
+  customerId?: string | null;
+  customerName?: string | null;
+  returnType: 'refund' | 'void';
+  note?: string | null;
+  createdByUserId: string;
+  createdByName?: string | null;
+  createdAt: string;
+  totalRefund: number;
+  items: any[];
+}): void {
+  if (getOne('SELECT 1 FROM sale_returns WHERE id = ? LIMIT 1', [params.reversalId])) return;
+  if (getOne('SELECT 1 FROM sale_returns WHERE sale_id = ? LIMIT 1', [params.saleId])) return;
+
+  const sale = getOne<{ customer_id: string | null; customer_name: string | null; total: number; payment_method: string | null }>(
+    'SELECT customer_id, customer_name, total, payment_method FROM sales WHERE id = ? AND business_id = ? LIMIT 1',
+    [params.saleId, params.businessId]
+  );
+  if (!sale) {
+    throw new Error(`dependency_missing:sale:${params.saleId}`);
+  }
+
+  ensureUserExists(params.createdByUserId, params.businessId, 'employee', params.createdByName || undefined);
+  const resolvedCustomerId = params.customerId || sale.customer_id || null;
+  const resolvedCustomerName = params.customerName || sale.customer_name || null;
+  if (resolvedCustomerId && resolvedCustomerName) {
+    applyCustomerCreated({
+      customer_id: resolvedCustomerId,
+      business_id: params.businessId,
+      name: resolvedCustomerName,
+      created_at: params.createdAt,
+    });
+  }
+
+  run(
+    `INSERT INTO sale_returns
+      (id, business_id, sale_id, customer_id, return_type, total_refund, note, created_by, created_by_name, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      params.reversalId,
+      params.businessId,
+      params.saleId,
+      resolvedCustomerId || null,
+      params.returnType,
+      Number(params.totalRefund || 0),
+      params.note || null,
+      params.createdByUserId,
+      params.createdByName || null,
+      params.createdAt,
+    ]
+  );
+
+  let computedRefund = 0;
+  for (const item of params.items || []) {
+    const qty = Math.max(0, Number(item.qty || 0));
+    if (qty <= 0) continue;
+
+    const lineTotal = Number(item.line_total ?? item.lineTotal ?? 0) || 0;
+    const costTotal = Number(item.cost_total ?? item.costTotal ?? 0) || 0;
+    computedRefund += lineTotal;
+
+    run(
+      `INSERT INTO sale_return_items
+        (id, return_id, sale_item_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, item_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        generateUUID(),
+        params.reversalId,
+        item.sale_item_id ?? null,
+        item.product_id ?? null,
+        item.set_id ?? null,
+        item.variant_id ?? null,
+        qty,
+        Number(item.unit_price ?? item.unitPrice ?? 0) || 0,
+        lineTotal,
+        costTotal,
+        String(item.name || 'Returned Item'),
+        params.createdAt,
+      ]
+    );
+
+    const productId = item.product_id ? String(item.product_id) : null;
+    if (!productId) continue;
+
+    const prevQty = getOne<{ quantity: number }>('SELECT COALESCE(quantity, 0) as quantity FROM products WHERE id = ?', [productId])?.quantity ?? 0;
+    let variantId: string | null = item.variant_id ? String(item.variant_id) : null;
+    if (!variantId && item.variant_label) {
+      const byLabel = getOne<{ variant_id: string }>(
+        'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
+        [productId, params.businessId, String(item.variant_label)]
+      );
+      variantId = byLabel?.variant_id ? String(byLabel.variant_id) : null;
+    }
+    if (!variantId) {
+      const std = getOne<{ variant_id: string }>(
+        'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
+        [productId, params.businessId, 'STD']
+      );
+      variantId = std?.variant_id ? String(std.variant_id) : null;
+    }
+    if (variantId) {
+      run(
+        'UPDATE product_variants SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+        [qty, variantId]
+      );
+    }
+
+    const aggregatedQty = getOne<{ qty: number }>(
+      'SELECT COALESCE(SUM(quantity), 0) as qty FROM product_variants WHERE product_id = ? AND is_active = 1',
+      [productId]
+    )?.qty;
+    const nextQty = aggregatedQty ?? (Number(prevQty || 0) + qty);
+    run('UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [nextQty, productId]);
+
+    run(
+      `INSERT INTO inventory_logs
+        (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+       VALUES (?, ?, 'added', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        generateUUID(),
+        productId,
+        qty,
+        Number(prevQty || 0),
+        Number(nextQty || 0),
+        params.createdByUserId,
+        params.createdByName || '',
+        `${params.returnType === 'void' ? 'Sale void' : 'Sale return'} #${params.saleId.slice(0, 8)}`,
+        variantId,
+        params.createdAt,
+      ]
+    );
+
+    const unitCost = qty > 0 ? (costTotal / qty) : 0;
+    run(
+      `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        generateUUID(),
+        params.businessId,
+        productId,
+        qty,
+        qty,
+        Number.isFinite(unitCost) ? unitCost : 0,
+        params.createdAt,
+      ]
+    );
+  }
+
+  const effectiveRefund = Number(params.totalRefund || 0) > 0 ? Number(params.totalRefund || 0) : computedRefund;
+  if (resolvedCustomerId) {
+    const currentBalance = getOne<{ credit_balance: number }>(
+      'SELECT COALESCE(credit_balance, 0) as credit_balance FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
+      [resolvedCustomerId, params.businessId]
+    )?.credit_balance ?? 0;
+    const nextBalance = Math.max(0, Number(currentBalance || 0) - effectiveRefund);
+    const delta = nextBalance - Number(currentBalance || 0);
+
+    const ledgerExists = getOne<{ id: string }>(
+      "SELECT id FROM customer_ledger WHERE business_id = ? AND customer_id = ? AND reference_type = ? AND reference_id = ? LIMIT 1",
+      [params.businessId, resolvedCustomerId, params.returnType, params.reversalId]
+    );
+    if (!ledgerExists) {
+      run(
+        `INSERT INTO customer_ledger
+          (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+         VALUES (?, ?, ?, 'return', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          generateUUID(),
+          params.businessId,
+          resolvedCustomerId,
+          effectiveRefund,
+          delta,
+          nextBalance,
+          params.returnType,
+          params.reversalId,
+          params.note || (params.returnType === 'void' ? 'Sale void' : 'Sale return'),
+          params.createdByUserId,
+          params.createdAt,
+        ]
+      );
+    }
+
+    run(
+      'UPDATE customers SET credit_balance = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ? AND business_id = ?',
+      [nextBalance, params.createdAt, resolvedCustomerId, params.businessId]
+    );
+  }
+
+  run(
+    `INSERT OR IGNORE INTO audit_logs
+      (id, business_id, event_type, entity_type, entity_id, payload_json, created_by, created_by_name, created_at)
+     VALUES (?, ?, ?, 'sale', ?, ?, ?, ?, ?)`,
+    [
+      params.reversalId,
+      params.businessId,
+      params.returnType === 'void' ? 'SALE_VOIDED' : 'SALE_RETURNED',
+      params.saleId,
+      JSON.stringify({
+        sale_id: params.saleId,
+        return_type: params.returnType,
+        total_refund: effectiveRefund,
+        item_count: (params.items || []).length,
+        note: params.note || null,
+      }),
+      params.createdByUserId,
+      params.createdByName || null,
+      params.createdAt,
+    ]
+  );
+}
+
+function applySaleReturned(p: any): void {
+  if (!p?.return_id || !p?.business_id || !p?.sale_id) return;
+  applySaleReversalCommon({
+    reversalId: String(p.return_id),
+    businessId: String(p.business_id),
+    saleId: String(p.sale_id),
+    customerId: p.customer_id ?? null,
+    customerName: p.customer_name ?? null,
+    returnType: p.return_type === 'void' ? 'void' : 'refund',
+    note: p.note ?? null,
+    createdByUserId: String(p.created_by_user_id || ''),
+    createdByName: p.created_by_name ?? null,
+    createdAt: p.created_at || new Date().toISOString(),
+    totalRefund: Number(p.total_refund || 0) || 0,
+    items: Array.isArray(p.items) ? p.items : [],
+  });
+}
+
+function applySaleVoided(p: any): void {
+  if (!p?.void_id || !p?.business_id || !p?.sale_id) return;
+  const items = Array.isArray(p.items) ? p.items : [];
+  const totalRefund = items.reduce((sum: number, item: any) => sum + (Number(item.line_total ?? item.lineTotal ?? 0) || 0), 0);
+  applySaleReversalCommon({
+    reversalId: String(p.void_id),
+    businessId: String(p.business_id),
+    saleId: String(p.sale_id),
+    customerId: p.customer_id ?? null,
+    customerName: p.customer_name ?? null,
+    returnType: 'void',
+    note: p.reason ?? null,
+    createdByUserId: String(p.created_by_user_id || ''),
+    createdByName: p.created_by_name ?? null,
+    createdAt: p.created_at || new Date().toISOString(),
+    totalRefund,
+    items,
+  });
+}
+
+function applyCorrectionRecorded(p: any): void {
+  if (!p?.correction_id || !p?.business_id) return;
+  run(
+    `INSERT OR IGNORE INTO audit_logs
+      (id, business_id, event_type, entity_type, entity_id, payload_json, created_by, created_by_name, created_at)
+     VALUES (?, ?, 'CORRECTION_RECORDED', ?, ?, ?, ?, ?, ?)`,
+    [
+      p.correction_id,
+      p.business_id,
+      p.entity_type || null,
+      p.entity_id || null,
+      JSON.stringify(p.data_json ?? { correction_type: p.correction_type, note: p.note ?? null }),
+      p.created_by_user_id || null,
+      p.created_by_name || null,
+      p.created_at || new Date().toISOString(),
+    ]
+  );
+}
+
+function applyDeviceRevoked(p: any): void {
+  if (!p?.business_id || !p?.device_id) return;
+  run(
+    `INSERT INTO device_registry_local
+      (device_id, business_id, user_id, device_name, last_seen_at, is_revoked, revoked_at, revoked_by, created_at)
+     VALUES (?, ?, NULL, NULL, COALESCE(?, CURRENT_TIMESTAMP), 1, COALESCE(?, CURRENT_TIMESTAMP), ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(device_id) DO UPDATE SET
+      business_id = excluded.business_id,
+      is_revoked = 1,
+      revoked_at = COALESCE(excluded.revoked_at, device_registry_local.revoked_at),
+      revoked_by = COALESCE(excluded.revoked_by, device_registry_local.revoked_by),
+      last_seen_at = COALESCE(excluded.last_seen_at, device_registry_local.last_seen_at)`,
+    [
+      p.device_id,
+      p.business_id,
+      p.revoked_at || null,
+      p.revoked_at || null,
+      p.revoked_by_user_id || null,
+    ]
+  );
+
+  const currentDeviceId = getDeviceId();
+  if (String(currentDeviceId) === String(p.device_id)) {
+    void clearTokens();
+    notifySessionInvalidated('This device has been revoked by the business owner.');
   }
 }
 
@@ -764,6 +1349,38 @@ function applyInventoryMovement(p: any, fallbackBusinessId: string): void {
   )?.qty;
   const aggregatedQty = appliedVariantId ? (variantTotal ?? (product.quantity + p.qty_delta)) : (product.quantity + p.qty_delta);
   run('UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [aggregatedQty, p.product_id]);
+
+  // Keep inventory batches aligned across devices for FIFO valuation.
+  const movementQtyDelta = Number(p.qty_delta || 0);
+  const movementCreatedAt = p.created_at || new Date().toISOString();
+  if (movementQtyDelta > 0) {
+    const resolvedUnitCost = typeof p.unit_cost === 'number'
+      ? Number(p.unit_cost)
+      : (getOne<{ cost_price: number }>('SELECT COALESCE(cost_price, 0) as cost_price FROM products WHERE id = ?', [p.product_id])?.cost_price ?? 0);
+    run(
+      `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [generateUUID(), businessId, p.product_id, movementQtyDelta, movementQtyDelta, resolvedUnitCost, movementCreatedAt]
+    );
+  } else if (movementQtyDelta < 0) {
+    let remainingToConsume = Math.abs(movementQtyDelta);
+    const batches = query<{ id: string; qty_remaining: number }>(
+      `SELECT id, qty_remaining
+       FROM inventory_batches
+       WHERE product_id = ? AND qty_remaining > 0
+       ORDER BY datetime(COALESCE(created_at, CURRENT_TIMESTAMP)) ASC, id ASC`,
+      [p.product_id]
+    );
+    for (const batch of batches) {
+      if (remainingToConsume <= 0) break;
+      const currentRemaining = Number(batch.qty_remaining || 0);
+      if (currentRemaining <= 0) continue;
+      const take = Math.min(remainingToConsume, currentRemaining);
+      run('UPDATE inventory_batches SET qty_remaining = ? WHERE id = ?', [currentRemaining - take, batch.id]);
+      remainingToConsume -= take;
+    }
+  }
+
   const action = p.qty_delta >= 0 ? 'added' : (p.reason === 'stock_out_sale' ? 'sold' : 'removed');
   run(`INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
@@ -779,6 +1396,21 @@ function applyProductCreated(p: any): void {
   run(`INSERT INTO products (id, business_id, engine_type_id, name, type, price, cost_price, quantity, is_active, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [p.product_id, p.business_id, engineTypeId, p.name, p.type, p.price, p.cost_price, p.quantity, p.is_active ? 1 : 0, p.created_at]);
+  if (Number(p.quantity || 0) > 0) {
+    run(
+      `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        generateUUID(),
+        p.business_id,
+        p.product_id,
+        Number(p.quantity || 0),
+        Number(p.quantity || 0),
+        Number(p.cost_price || 0),
+        p.created_at || new Date().toISOString(),
+      ]
+    );
+  }
   const labelRows = query<{ label: string; numeric_value: number | null; is_active: number }>(
     'SELECT label, numeric_value, is_active FROM business_variant_labels WHERE business_id = ?',
     [p.business_id]
@@ -1121,4 +1753,57 @@ function ensureOneTimeVariantResyncRepair(): void {
   run("UPDATE sync_state SET cursor = '' WHERE id = 1");
   run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [VARIANT_RESYNC_REPAIR_MARKER, new Date().toISOString()]);
   console.log('[AutoStock Mobile] Repair: cursor reset for full re-sync (v5)');
+}
+
+function ensureOneTimePaymentReplayPush(businessId: string, deviceId: string): void {
+  const marker = getOne<{ event_id: string }>('SELECT event_id FROM applied_events WHERE event_id = ?', [PAYMENT_REPLAY_PUSH_MARKER]);
+  if (marker?.event_id) return;
+
+  const paymentRows = query<{
+    id: string;
+    customer_id: string;
+    amount: number;
+    payment_method: string;
+    note: string | null;
+    recorded_by: string | null;
+    created_at: string | null;
+    customer_name: string | null;
+  }>(
+    `SELECT p.id, p.customer_id, p.amount, p.payment_method, p.note, p.recorded_by, p.created_at,
+            c.name AS customer_name
+     FROM payments p
+     LEFT JOIN customers c ON c.id = p.customer_id AND c.business_id = p.business_id
+     WHERE p.business_id = ?
+     ORDER BY datetime(COALESCE(p.created_at, CURRENT_TIMESTAMP)) ASC, p.id ASC`,
+    [businessId]
+  );
+
+  let nextSeq = getNextSeq();
+  for (const row of paymentRows) {
+    const payload = {
+      payment_id: row.id,
+      business_id: businessId,
+      customer_id: row.customer_id,
+      customer_name: row.customer_name ?? null,
+      amount: Number(row.amount || 0),
+      payment_method: row.payment_method || 'Cash',
+      note: row.note ?? null,
+      recorded_by_user_id: row.recorded_by || null,
+      created_at: row.created_at || new Date().toISOString(),
+    };
+    createOutboxEvent(
+      generateUUID(),
+      businessId,
+      deviceId,
+      nextSeq++,
+      'PAYMENT_RECORDED',
+      JSON.stringify(payload),
+      payload.created_at
+    );
+  }
+
+  run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [PAYMENT_REPLAY_PUSH_MARKER, new Date().toISOString()]);
+  if (paymentRows.length > 0) {
+    console.log(`[AutoStock Mobile] Repair: queued ${paymentRows.length} payment replay event(s)`);
+  }
 }

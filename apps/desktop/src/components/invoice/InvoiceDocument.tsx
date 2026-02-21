@@ -1,5 +1,6 @@
 import type { Business, Invoice, PaymentDetails, Sale, SaleItem } from '@/types'
 import { formatNaira } from '@/lib/currency'
+import { parseAppDate } from '@/lib/datetime'
 
 function joinAddress(parts: Array<string | null | undefined>): string {
   return parts.filter((part) => !!part && part.trim()).join(', ')
@@ -59,7 +60,7 @@ export function InvoiceDocument({
             <p style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.12em', color: '#94a3b8', margin: 0 }}>Invoice</p>
             <p style={{ fontSize: 20, fontWeight: 600, margin: '6px 0 0' }}>#{invoice.invoice_number}</p>
             <p style={{ fontSize: 11, color: '#94a3b8', margin: '8px 0 0' }}>Date</p>
-            <p style={{ fontSize: 13, margin: '4px 0 0' }}>{new Date(sale.created_at).toLocaleString('en-NG')}</p>
+            <p style={{ fontSize: 13, margin: '4px 0 0' }}>{parseAppDate(sale.created_at).toLocaleString('en-NG')}</p>
           </div>
         </div>
 
