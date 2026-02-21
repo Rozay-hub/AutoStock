@@ -10,6 +10,7 @@ Thumbs.db
 # Expo
 .expo/
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
@@ -21,3 +22,28 @@ tsconfig.tsbuildinfo
 *.tsbuildinfo
 nul
 out/
+
+# Local Windows helper scripts (machine-specific)
+adb-devices.ps1
+check-adb.ps1
+fix-adb.ps1
+install-expo-pixel6.ps1
+kill-adb.ps1
+kill-electron.ps1
+kill-metro.ps1
+kill-metro2.ps1
+kill-metro3.ps1
+kill-port.ps1
+list-avd.ps1
+open-expo-local.ps1
+open-expo.ps1
+open-expo2.ps1
+open-pixel6.ps1
+reload-android.ps1
+reload-expo.ps1
+start-emu.ps1
+start-emulator.ps1
+wait-boot.ps1
+wait-emulator.ps1
+wait-pixel6.ps1
+apps/mobile/build-apk.ps1
