@@ -983,7 +983,6 @@ function applySaleReversalCommon(params: {
   items: any[];
 }): void {
   if (getOne('SELECT 1 FROM sale_returns WHERE id = ? LIMIT 1', [params.reversalId])) return;
-  if (getOne('SELECT 1 FROM sale_returns WHERE sale_id = ? LIMIT 1', [params.saleId])) return;
 
   const sale = getOne<{ customer_id: string | null; customer_name: string | null; total: number; payment_method: string | null }>(
     'SELECT customer_id, customer_name, total, payment_method FROM sales WHERE id = ? AND business_id = ? LIMIT 1',
@@ -993,8 +992,13 @@ function applySaleReversalCommon(params: {
     throw new Error(`dependency_missing:sale:${params.saleId}`);
   }
 
-  ensureUserExists(params.createdByUserId, params.businessId, 'employee', params.createdByName || undefined);
-  const resolvedCustomerId = params.customerId || sale.customer_id || null;
+  const createdByUserId = String(params.createdByUserId || '').trim();
+  if (createdByUserId) {
+    ensureUserExists(createdByUserId, params.businessId, 'employee', params.createdByName || undefined);
+  }
+
+  const candidateCustomerId = params.customerId || sale.customer_id || null;
+  let resolvedCustomerId = candidateCustomerId;
   const resolvedCustomerName = params.customerName || sale.customer_name || null;
   if (resolvedCustomerId && resolvedCustomerName) {
     applyCustomerCreated({
@@ -1003,6 +1007,9 @@ function applySaleReversalCommon(params: {
       name: resolvedCustomerName,
       created_at: params.createdAt,
     });
+  }
+  if (resolvedCustomerId && !rowExists('SELECT 1 FROM customers WHERE id = ? AND business_id = ?', [resolvedCustomerId, params.businessId])) {
+    resolvedCustomerId = null;
   }
 
   run(
@@ -1017,19 +1024,103 @@ function applySaleReversalCommon(params: {
       params.returnType,
       Number(params.totalRefund || 0),
       params.note || null,
-      params.createdByUserId,
+      createdByUserId || null,
       params.createdByName || null,
       params.createdAt,
     ]
   );
 
   let computedRefund = 0;
+  const soldQtyBySaleItem = new Map<string, number>();
+  const soldQtyRows = query<{ id: string; quantity: number }>(
+    'SELECT id, COALESCE(quantity, 0) as quantity FROM sale_items WHERE sale_id = ?',
+    [params.saleId]
+  );
+  for (const row of soldQtyRows) {
+    soldQtyBySaleItem.set(String(row.id), Number(row.quantity || 0));
+  }
+
+  const returnedQtyBySaleItem = new Map<string, number>();
+  const returnedQtyRows = query<{ sale_item_id: string; returned_qty: number }>(
+    `SELECT sri.sale_item_id, COALESCE(SUM(sri.quantity), 0) as returned_qty
+     FROM sale_return_items sri
+     JOIN sale_returns sr ON sr.id = sri.return_id
+     WHERE sr.sale_id = ?
+       AND sri.sale_item_id IS NOT NULL
+     GROUP BY sri.sale_item_id`,
+    [params.saleId]
+  );
+  for (const row of returnedQtyRows) {
+    if (row.sale_item_id) {
+      returnedQtyBySaleItem.set(String(row.sale_item_id), Number(row.returned_qty || 0));
+    }
+  }
+
+  const getVariantLabelFromName = (name?: string | null): string | null => {
+    const match = String(name || '').match(/\(([^()]+)\)\s*$/);
+    const label = match?.[1]?.trim();
+    return label || null;
+  };
+
   for (const item of params.items || []) {
-    const qty = Math.max(0, Number(item.qty || 0));
+    const requestedQty = Math.max(0, Number(item.qty || 0));
+    if (requestedQty <= 0) continue;
+
+    let qty = requestedQty;
+    const incomingSaleItemId = item.sale_item_id ? String(item.sale_item_id) : null;
+    const resolvedProductId = item.product_id && rowExists('SELECT 1 FROM products WHERE id = ?', [item.product_id]) ? String(item.product_id) : null;
+    const resolvedSetId = item.set_id && rowExists('SELECT 1 FROM sets WHERE id = ?', [item.set_id]) ? String(item.set_id) : null;
+    const resolvedVariantId = item.variant_id ? String(item.variant_id) : null;
+    let resolvedSaleItemId: string | null = null;
+
+    if (incomingSaleItemId && soldQtyBySaleItem.has(incomingSaleItemId)) {
+      resolvedSaleItemId = incomingSaleItemId;
+    } else {
+      const bySignature = query<{ id: string; quantity: number }>(
+        `SELECT id, COALESCE(quantity, 0) as quantity
+         FROM sale_items
+         WHERE sale_id = ?
+           AND COALESCE(product_id, '') = COALESCE(?, '')
+           AND COALESCE(set_id, '') = COALESCE(?, '')
+           AND COALESCE(variant_id, '') = COALESCE(?, '')
+           AND COALESCE(unit_price, 0) = COALESCE(?, 0)
+         ORDER BY datetime(created_at) ASC`,
+        [
+          params.saleId,
+          item.product_id ?? null,
+          item.set_id ?? null,
+          resolvedVariantId,
+          Number(item.unit_price ?? item.unitPrice ?? 0) || 0,
+        ]
+      );
+
+      for (const candidate of bySignature) {
+        const candidateId = String(candidate.id);
+        const sold = Number(soldQtyBySaleItem.get(candidateId) || 0);
+        const returned = Number(returnedQtyBySaleItem.get(candidateId) || 0);
+        const remaining = Math.max(0, sold - returned);
+        if (remaining > 0) {
+          resolvedSaleItemId = candidateId;
+          break;
+        }
+      }
+    }
+
+    if (resolvedSaleItemId) {
+      const sold = Number(soldQtyBySaleItem.get(resolvedSaleItemId) || 0);
+      const returned = Number(returnedQtyBySaleItem.get(resolvedSaleItemId) || 0);
+      const remaining = Math.max(0, sold - returned);
+      qty = Math.min(requestedQty, remaining);
+      returnedQtyBySaleItem.set(resolvedSaleItemId, returned + qty);
+    }
+
     if (qty <= 0) continue;
 
-    const lineTotal = Number(item.line_total ?? item.lineTotal ?? 0) || 0;
-    const costTotal = Number(item.cost_total ?? item.costTotal ?? 0) || 0;
+    const incomingLineTotal = Number(item.line_total ?? item.lineTotal ?? 0) || 0;
+    const incomingCostTotal = Number(item.cost_total ?? item.costTotal ?? 0) || 0;
+    const ratio = requestedQty > 0 ? (qty / requestedQty) : 1;
+    const lineTotal = incomingLineTotal * ratio;
+    const costTotal = incomingCostTotal * ratio;
     computedRefund += lineTotal;
 
     run(
@@ -1039,10 +1130,10 @@ function applySaleReversalCommon(params: {
       [
         generateUUID(),
         params.reversalId,
-        item.sale_item_id ?? null,
-        item.product_id ?? null,
-        item.set_id ?? null,
-        item.variant_id ?? null,
+        resolvedSaleItemId,
+        resolvedProductId,
+        resolvedSetId,
+        resolvedVariantId,
         qty,
         Number(item.unit_price ?? item.unitPrice ?? 0) || 0,
         lineTotal,
@@ -1052,15 +1143,16 @@ function applySaleReversalCommon(params: {
       ]
     );
 
-    const productId = item.product_id ? String(item.product_id) : null;
+    const productId = resolvedProductId;
     if (!productId) continue;
 
     const prevQty = getOne<{ quantity: number }>('SELECT COALESCE(quantity, 0) as quantity FROM products WHERE id = ?', [productId])?.quantity ?? 0;
     let variantId: string | null = item.variant_id ? String(item.variant_id) : null;
-    if (!variantId && item.variant_label) {
+    const variantLabel = item.variant_label ? String(item.variant_label) : getVariantLabelFromName(item.name);
+    if (!variantId && variantLabel) {
       const byLabel = getOne<{ variant_id: string }>(
         'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
-        [productId, params.businessId, String(item.variant_label)]
+        [productId, params.businessId, variantLabel]
       );
       variantId = byLabel?.variant_id ? String(byLabel.variant_id) : null;
     }
@@ -1095,7 +1187,7 @@ function applySaleReversalCommon(params: {
         qty,
         Number(prevQty || 0),
         Number(nextQty || 0),
-        params.createdByUserId,
+        createdByUserId || 'system-sync',
         params.createdByName || '',
         `${params.returnType === 'void' ? 'Sale void' : 'Sale return'} #${params.saleId.slice(0, 8)}`,
         variantId,
@@ -1147,7 +1239,7 @@ function applySaleReversalCommon(params: {
           params.returnType,
           params.reversalId,
           params.note || (params.returnType === 'void' ? 'Sale void' : 'Sale return'),
-          params.createdByUserId,
+          createdByUserId || null,
           params.createdAt,
         ]
       );
@@ -1175,7 +1267,7 @@ function applySaleReversalCommon(params: {
         item_count: (params.items || []).length,
         note: params.note || null,
       }),
-      params.createdByUserId,
+      createdByUserId || null,
       params.createdByName || null,
       params.createdAt,
     ]

@@ -16,10 +16,17 @@ interface SaleRow {
 }
 
 interface SaleItemRow {
+  id: string;
   item_name: string;
   quantity: number;
   unit_price: number;
   subtotal: number;
+}
+
+interface SaleReturnRow {
+  id: string;
+  return_type: string;
+  total_refund: number;
 }
 
 interface InvoiceRow {
@@ -61,9 +68,52 @@ export function generateReceiptHtml(saleId: string): string {
   if (!sale) throw new Error(`Sale not found: ${saleId}`);
 
   const items = query<SaleItemRow>(
-    'SELECT item_name, quantity, unit_price, subtotal FROM sale_items WHERE sale_id = ?',
+    'SELECT id, item_name, quantity, unit_price, subtotal FROM sale_items WHERE sale_id = ?',
     [saleId],
   );
+
+  const saleReturns = query<SaleReturnRow>(
+    `SELECT id, return_type, COALESCE(total_refund, 0) as total_refund
+     FROM sale_returns
+     WHERE sale_id = ?`,
+    [saleId]
+  );
+  const returnedRows = query<{ sale_item_id: string; returned_qty: number; returned_subtotal: number }>(
+    `SELECT sri.sale_item_id,
+            COALESCE(SUM(sri.quantity), 0) as returned_qty,
+            COALESCE(SUM(sri.subtotal), 0) as returned_subtotal
+     FROM sale_return_items sri
+     JOIN sale_returns sr ON sr.id = sri.return_id
+     WHERE sr.sale_id = ?
+       AND sri.sale_item_id IS NOT NULL
+     GROUP BY sri.sale_item_id`,
+    [saleId]
+  );
+  const returnedQtyBySaleItemId: Record<string, number> = {};
+  const returnedSubtotalBySaleItemId: Record<string, number> = {};
+  for (const row of returnedRows) {
+    if (!row.sale_item_id) continue;
+    returnedQtyBySaleItemId[row.sale_item_id] = Number(row.returned_qty || 0);
+    returnedSubtotalBySaleItemId[row.sale_item_id] = Number(row.returned_subtotal || 0);
+  }
+
+  const netItems = items
+    .map((item) => {
+      const remainingQty = Math.max(0, Number(item.quantity || 0) - Number(returnedQtyBySaleItemId[item.id] || 0));
+      const remainingSubtotal = Math.max(0, Number(item.subtotal || 0) - Number(returnedSubtotalBySaleItemId[item.id] || 0));
+      if (remainingQty <= 0 || remainingSubtotal <= 0) return null;
+      return {
+        ...item,
+        quantity: remainingQty,
+        subtotal: remainingSubtotal,
+      };
+    })
+    .filter((item): item is SaleItemRow => item !== null);
+
+  const totalRefund = saleReturns.reduce((sum, row) => sum + Number(row.total_refund || 0), 0);
+  const netSubtotal = netItems.reduce((sum, item) => sum + Number(item.subtotal || 0), 0);
+  const netTotal = Math.max(0, Number(sale.total || 0) - totalRefund);
+  const isVoided = saleReturns.some((row) => String(row.return_type).toLowerCase() === 'void') || String((sale as any).status || '').toUpperCase() === 'VOID';
 
   const invoice = getOne<InvoiceRow>(
     'SELECT invoice_number FROM invoices WHERE sale_id = ?',
@@ -109,7 +159,7 @@ export function generateReceiptHtml(saleId: string): string {
     paymentDetails?.notes
   );
 
-  const itemRows = items
+  const itemRows = netItems
     .map(
       (item) => `
       <tr style="border-top:1px solid #f1f5f9;">
@@ -258,10 +308,13 @@ export function generateReceiptHtml(saleId: string): string {
         <p style="margin:6px 0 0;font-size:14px;font-weight:700;">${sale.payment_method || 'Not specified'}</p>
       </div>
       <div class="totals">
-        <div class="row"><span>Subtotal</span><span>${formatNaira(sale.subtotal)}</span></div>
-        <div class="row grand"><span>Total</span><span>${formatNaira(sale.total)}</span></div>
+        <div class="row"><span>Subtotal</span><span>${formatNaira(netSubtotal)}</span></div>
+        ${totalRefund > 0 ? `<div class="row"><span>Returned</span><span>- ${formatNaira(totalRefund)}</span></div>` : ''}
+        <div class="row grand"><span>Total</span><span>${formatNaira(netTotal)}</span></div>
       </div>
     </div>
+
+    ${isVoided ? `<p class="muted" style="margin-top:8px;color:#b91c1c;font-weight:700;">Status: VOID</p>` : ''}
 
     ${hasPaymentDetails ? `
       <div class="payment-details">

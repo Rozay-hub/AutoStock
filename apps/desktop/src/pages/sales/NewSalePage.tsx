@@ -34,6 +34,11 @@ export function NewSalePage() {
   const [completedSaleId, setCompletedSaleId] = useState<string | null>(null)
   const [productVariantMap, setProductVariantMap] = useState<Record<string, VariantRow[]>>({})
   const [setVariantLabelsMap, setSetVariantLabelsMap] = useState<Record<string, string[]>>({})
+  const [showProductVariantPicker, setShowProductVariantPicker] = useState(false)
+  const [variantPickerProduct, setVariantPickerProduct] = useState<Product | null>(null)
+  const [variantPickerOptions, setVariantPickerOptions] = useState<VariantRow[]>([])
+  const [variantPickerVariantId, setVariantPickerVariantId] = useState<string | null>(null)
+  const [lastSelectedVariantByProductId, setLastSelectedVariantByProductId] = useState<Record<string, string>>({})
 
   useEffect(() => {
     loadData()
@@ -366,24 +371,30 @@ export function NewSalePage() {
     return seededRows
   }
 
-  const addToCart = async (product: Product) => {
-    const variants = await ensureVariantsForProduct(product)
-    const defaultVariant = variants[0]
-    const variantId = defaultVariant?.variant_id || null
-    const variantLabel = defaultVariant?.label || 'STD'
-    const unitPrice = defaultVariant?.price_override ?? product.price
-    const existing = cart.find((item) => item.product_id === product.id && item.variant_id === variantId)
-    if (existing) {
-      setCart(
-        cart.map((item) =>
+  const closeProductVariantPicker = () => {
+    setShowProductVariantPicker(false)
+    setVariantPickerProduct(null)
+    setVariantPickerOptions([])
+    setVariantPickerVariantId(null)
+  }
+
+  const addProductVariantToCart = (product: Product, variant: VariantRow | null) => {
+    const variantId = variant?.variant_id || null
+    const variantLabel = variant?.label || 'STD'
+    const unitPrice = variant?.price_override ?? product.price
+
+    setCart((prev) => {
+      const existing = prev.find((item) => item.product_id === product.id && item.variant_id === variantId)
+      if (existing) {
+        return prev.map((item) =>
           item.product_id === product.id && item.variant_id === variantId
             ? { ...item, quantity: item.quantity + 1, subtotal: (item.quantity + 1) * item.unit_price }
             : item
         )
-      )
-    } else {
-      setCart([
-        ...cart,
+      }
+
+      return [
+        ...prev,
         {
           id: uuid(),
           type: 'product',
@@ -394,9 +405,56 @@ export function NewSalePage() {
           quantity: 1,
           unit_price: unitPrice,
           subtotal: unitPrice,
-          available_stock: defaultVariant?.quantity ?? product.quantity,
+          available_stock: variant?.quantity ?? product.quantity,
         },
-      ])
+      ]
+    })
+  }
+
+  const confirmProductVariantSelection = () => {
+    if (!variantPickerProduct) return
+    const selectedVariant =
+      variantPickerOptions.find((variant) => variant.variant_id === variantPickerVariantId)
+      || variantPickerOptions[0]
+      || null
+
+    if (!selectedVariant) {
+      closeProductVariantPicker()
+      return
+    }
+
+    addProductVariantToCart(variantPickerProduct, selectedVariant)
+    setLastSelectedVariantByProductId((prev) => ({
+      ...prev,
+      [variantPickerProduct.id]: selectedVariant.variant_id,
+    }))
+    closeProductVariantPicker()
+  }
+
+  const addToCart = async (product: Product) => {
+    const variants = await ensureVariantsForProduct(product)
+
+    if (variants.length > 1) {
+      const preferredVariantId = lastSelectedVariantByProductId[product.id]
+      const preferredVariant =
+        variants.find((variant) => variant.variant_id === preferredVariantId)
+        || variants[0]
+        || null
+
+      setVariantPickerProduct(product)
+      setVariantPickerOptions(variants)
+      setVariantPickerVariantId(preferredVariant?.variant_id || null)
+      setShowProductVariantPicker(true)
+      return
+    }
+
+    const onlyVariant = variants[0] || null
+    addProductVariantToCart(product, onlyVariant)
+    if (onlyVariant?.variant_id) {
+      setLastSelectedVariantByProductId((prev) => ({
+        ...prev,
+        [product.id]: onlyVariant.variant_id,
+      }))
     }
   }
 
@@ -461,6 +519,18 @@ export function NewSalePage() {
   }
 
   const updateVariantForCartItem = (cartId: string, label: string) => {
+    const cartItem = cart.find((item) => item.id === cartId)
+    const cartProductId = cartItem?.type === 'product' ? cartItem.product_id : undefined
+    if (cartProductId) {
+      const selectedVariant = (productVariantMap[cartProductId] || []).find((variant) => variant.label === label)
+      if (selectedVariant?.variant_id) {
+        setLastSelectedVariantByProductId((prev) => ({
+          ...prev,
+          [cartProductId]: selectedVariant.variant_id,
+        }))
+      }
+    }
+
     setCart((prev) =>
       prev.map((item) => {
         if (item.id !== cartId) return item
@@ -906,7 +976,7 @@ export function NewSalePage() {
   const isEmployee = user?.role === 'employee'
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 lg:flex lg:h-[calc(100dvh-3rem)] lg:min-h-0 lg:flex-col lg:gap-6 lg:space-y-0 lg:overflow-hidden">
       {isEmployee ? (
         <Card className="border border-primary-100 bg-gradient-to-r from-sky-50 to-blue-50">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -938,9 +1008,9 @@ export function NewSalePage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:flex-1 lg:min-h-0 lg:overflow-hidden">
         {/* Products */}
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-2 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
           <Card>
             <h2 className="text-lg font-semibold mb-4">{isEmployee ? 'Tap Product to Add' : 'Products'}</h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -984,7 +1054,7 @@ export function NewSalePage() {
         </div>
 
         {/* Cart */}
-        <div>
+        <div className="lg:min-h-0 lg:overflow-y-auto lg:pr-1">
           <Card>
             <h2 className="text-lg font-semibold mb-4">{isEmployee ? 'Current Checkout' : 'Cart'}</h2>
 
@@ -1108,6 +1178,43 @@ export function NewSalePage() {
           </Card>
         </div>
       </div>
+
+      <Modal
+        isOpen={showProductVariantPicker}
+        onClose={closeProductVariantPicker}
+        title={variantPickerProduct ? `Select Variant - ${variantPickerProduct.name}` : 'Select Variant'}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-2">
+            {variantPickerOptions.map((variant) => {
+              const isActive = variant.variant_id === variantPickerVariantId
+              return (
+                <button
+                  key={variant.variant_id}
+                  type="button"
+                  onClick={() => setVariantPickerVariantId(variant.variant_id)}
+                  className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'border-primary-600 bg-primary-50 text-primary-700'
+                      : 'border-gray-200 bg-white text-gray-700 hover:border-primary-500'
+                  }`}
+                >
+                  {variant.label} ({variant.quantity})
+                </button>
+              )
+            })}
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="secondary" onClick={closeProductVariantPicker}>
+              Cancel
+            </Button>
+            <Button onClick={confirmProductVariantSelection} disabled={!variantPickerOptions.length}>
+              Add
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         isOpen={showSuccessModal}

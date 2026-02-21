@@ -7,11 +7,17 @@ import { query } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
 import type { Sale } from '@/types'
 
+type ReportSale = Sale & {
+  refunded_total: number
+  net_total: number
+  is_void: number
+}
+
 export function ReportsPage() {
   const { business } = useAuthStore()
   const [searchParams, setSearchParams] = useSearchParams()
   const [range, setRange] = useState<RangeKey>('week')
-  const [sales, setSales] = useState<Sale[]>([])
+  const [sales, setSales] = useState<ReportSale[]>([])
   const [loading, setLoading] = useState(true)
   const [summary, setSummary] = useState({ profit: 0, count: 0 })
   const [showProfit, setShowProfit] = useState(() => {
@@ -39,19 +45,65 @@ export function ReportsPage() {
     setLoading(true)
     try {
       const { start, end } = getRangeBounds(range)
-      const salesData = await query<Sale>(
-        `SELECT * FROM sales
-         WHERE business_id = ? AND created_at >= ? AND created_at <= ?
-         ORDER BY created_at DESC`,
-        [business.id, start, end]
+      const salesData = await query<ReportSale>(
+        `WITH refund_totals AS (
+           SELECT sr.sale_id, COALESCE(SUM(sri.subtotal), 0) AS refunded_total
+           FROM sale_returns sr
+           JOIN sale_return_items sri ON sri.return_id = sr.id
+           WHERE sr.business_id = ? AND sr.return_type = 'refund'
+           GROUP BY sr.sale_id
+         ),
+         void_sales AS (
+           SELECT DISTINCT sr.sale_id
+           FROM sale_returns sr
+           WHERE sr.business_id = ? AND sr.return_type = 'void'
+         )
+         SELECT
+           s.*,
+           COALESCE(rt.refunded_total, 0) AS refunded_total,
+           CASE WHEN vs.sale_id IS NOT NULL THEN 1 ELSE 0 END AS is_void,
+           CASE
+             WHEN vs.sale_id IS NOT NULL THEN 0
+             ELSE MAX(0, COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0))
+           END AS net_total
+         FROM sales s
+         LEFT JOIN refund_totals rt ON rt.sale_id = s.id
+         LEFT JOIN void_sales vs ON vs.sale_id = s.id
+         WHERE s.business_id = ? AND s.created_at >= ? AND s.created_at <= ?
+         ORDER BY s.created_at DESC`,
+        [business.id, business.id, business.id, start, end]
       )
 
       const totals = await query<{ profit: number; count: number }>(
-        `SELECT COALESCE(SUM(si.profit_total), 0) as profit, COUNT(DISTINCT s.id) as count
+        `WITH return_item_totals AS (
+           SELECT
+             sri.sale_item_id,
+             COALESCE(SUM(sri.subtotal), 0) AS returned_subtotal,
+             COALESCE(SUM(sri.cost_total), 0) AS returned_cost_total
+           FROM sale_returns sr
+           JOIN sale_return_items sri ON sri.return_id = sr.id
+           WHERE sr.business_id = ? AND sr.return_type = 'refund'
+           GROUP BY sri.sale_item_id
+         ),
+         void_sales AS (
+           SELECT DISTINCT sr.sale_id
+           FROM sale_returns sr
+           WHERE sr.business_id = ? AND sr.return_type = 'void'
+         )
+         SELECT
+          COALESCE(SUM(
+            CASE
+              WHEN vs.sale_id IS NOT NULL THEN 0
+              ELSE COALESCE(si.profit_total, 0) - (COALESCE(rit.returned_subtotal, 0) - COALESCE(rit.returned_cost_total, 0))
+            END
+          ), 0) as profit,
+          COUNT(DISTINCT CASE WHEN vs.sale_id IS NOT NULL THEN NULL ELSE s.id END) as count
          FROM sales s
          JOIN sale_items si ON si.sale_id = s.id
+         LEFT JOIN return_item_totals rit ON rit.sale_item_id = si.id
+         LEFT JOIN void_sales vs ON vs.sale_id = s.id
          WHERE s.business_id = ? AND s.created_at >= ? AND s.created_at <= ?`,
-        [business.id, start, end]
+        [business.id, business.id, business.id, start, end]
       )
 
       setSales(salesData)
@@ -161,7 +213,8 @@ export function ReportsPage() {
                   <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Month</th>
                   <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Date</th>
                   <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Customer</th>
-                  <th className="text-right py-3 px-4 text-sm font-medium text-gray-500">Total</th>
+                  <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Status</th>
+                  <th className="text-right py-3 px-4 text-sm font-medium text-gray-500">Net Total</th>
                 </tr>
               </thead>
               <tbody>
@@ -172,7 +225,18 @@ export function ReportsPage() {
                     </td>
                     <td className="py-3 px-4">{new Date(sale.created_at).toLocaleDateString('en-NG')}</td>
                     <td className="py-3 px-4">{sale.customer_name || 'Walk-in'}</td>
-                    <td className="py-3 px-4 text-right font-medium">{formatNaira(sale.total)}</td>
+                    <td className="py-3 px-4">
+                      {(Number(sale.is_void || 0) === 1) || sale.status === 'VOID' ? (
+                        <span className="text-xs font-semibold px-2 py-1 rounded-full bg-danger-50 text-danger-700 border border-danger-200">
+                          VOID
+                        </span>
+                      ) : (
+                        <span className="text-xs font-semibold px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          COMPLETED
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right font-medium">{formatNaira(sale.net_total ?? sale.total)}</td>
                   </tr>
                 ))}
               </tbody>

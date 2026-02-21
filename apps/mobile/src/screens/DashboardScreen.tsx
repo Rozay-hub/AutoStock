@@ -28,17 +28,65 @@ export function DashboardScreen({ navigation }: any) {
     const today = new Date().toISOString().slice(0, 10);
 
     const salesRow = getOne<{ c: number; t: number }>(
-      `SELECT COUNT(*) as c, COALESCE(SUM(total), 0) as t FROM sales WHERE business_id = ? AND date(created_at) = ?`,
-      [businessId, today]
+      `WITH refund_totals AS (
+         SELECT sale_id, COALESCE(SUM(total_refund), 0) AS refunded_total
+         FROM sale_returns
+         WHERE business_id = ? AND return_type = 'refund'
+         GROUP BY sale_id
+       ),
+       void_sales AS (
+         SELECT DISTINCT sale_id
+         FROM sale_returns
+         WHERE business_id = ? AND return_type = 'void'
+       )
+       SELECT
+         COALESCE(SUM(CASE WHEN vs.sale_id IS NULL THEN 1 ELSE 0 END), 0) as c,
+         COALESCE(SUM(
+           CASE
+             WHEN vs.sale_id IS NOT NULL THEN 0
+             WHEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0)) > 0 THEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0))
+             ELSE 0
+           END
+         ), 0) as t
+       FROM sales s
+       LEFT JOIN refund_totals rt ON rt.sale_id = s.id
+       LEFT JOIN void_sales vs ON vs.sale_id = s.id
+       WHERE s.business_id = ? AND date(s.created_at) = ?`,
+      [businessId, businessId, businessId, today]
     );
     setTodaySales(salesRow?.c ?? 0);
     setTodayRevenue(salesRow?.t ?? 0);
 
     const profitRow = getOne<{ p: number }>(
-      `SELECT COALESCE(SUM(si.subtotal) - SUM(si.cost_total), 0) as p
-       FROM sale_items si JOIN sales s ON si.sale_id = s.id
+      `WITH return_item_totals AS (
+         SELECT sri.sale_item_id,
+                COALESCE(SUM(sri.subtotal), 0) AS returned_subtotal,
+                COALESCE(SUM(sri.cost_total), 0) AS returned_cost_total
+         FROM sale_return_items sri
+         JOIN sale_returns sr ON sr.id = sri.return_id
+         WHERE sr.business_id = ? AND sr.return_type = 'refund'
+         GROUP BY sri.sale_item_id
+       ),
+       void_sales AS (
+         SELECT DISTINCT sale_id
+         FROM sale_returns
+         WHERE business_id = ? AND return_type = 'void'
+       )
+       SELECT COALESCE(SUM(
+         CASE
+           WHEN vs.sale_id IS NOT NULL THEN 0
+           ELSE
+             (CASE WHEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) > 0 THEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) ELSE 0 END)
+             -
+             (CASE WHEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0)) > 0 THEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0)) ELSE 0 END)
+         END
+       ), 0) as p
+       FROM sale_items si
+       JOIN sales s ON si.sale_id = s.id
+       LEFT JOIN return_item_totals ri ON ri.sale_item_id = si.id
+       LEFT JOIN void_sales vs ON vs.sale_id = s.id
        WHERE s.business_id = ? AND date(s.created_at) = ?`,
-      [businessId, today]
+      [businessId, businessId, businessId, today]
     );
     setTodayProfit(profitRow?.p ?? 0);
 
@@ -68,16 +116,36 @@ export function DashboardScreen({ navigation }: any) {
       const weekEnd = new Date();
       weekEnd.setHours(23, 59, 59, 999);
       const empRows = query<{ name: string; salesCount: number; revenue: number }>(
-        `SELECT COALESCE(s.created_by_name, 'Unknown') as name,
-          COUNT(DISTINCT s.id) as salesCount,
-          COALESCE(SUM(si.subtotal), 0) as revenue
-         FROM sales s JOIN sale_items si ON si.sale_id = s.id
+        `WITH refund_totals AS (
+           SELECT sale_id, COALESCE(SUM(total_refund), 0) AS refunded_total
+           FROM sale_returns
+           WHERE business_id = ? AND return_type = 'refund'
+           GROUP BY sale_id
+         ),
+         void_sales AS (
+           SELECT DISTINCT sale_id
+           FROM sale_returns
+           WHERE business_id = ? AND return_type = 'void'
+         )
+         SELECT
+          COALESCE(s.created_by_name, 'Unknown') as name,
+          COALESCE(SUM(CASE WHEN vs.sale_id IS NULL THEN 1 ELSE 0 END), 0) as salesCount,
+          COALESCE(SUM(
+            CASE
+              WHEN vs.sale_id IS NOT NULL THEN 0
+              WHEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0)) > 0 THEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0))
+              ELSE 0
+            END
+          ), 0) as revenue
+         FROM sales s
+         LEFT JOIN refund_totals rt ON rt.sale_id = s.id
+         LEFT JOIN void_sales vs ON vs.sale_id = s.id
          WHERE s.business_id = ?
            AND datetime(s.created_at) >= datetime(?)
            AND datetime(s.created_at) <= datetime(?)
          GROUP BY s.created_by
          ORDER BY revenue DESC`,
-        [businessId, weekStart.toISOString(), weekEnd.toISOString()]
+        [businessId, businessId, businessId, weekStart.toISOString(), weekEnd.toISOString()]
       );
       setEmployeeBreakdown(empRows);
     }

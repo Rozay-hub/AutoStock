@@ -147,6 +147,7 @@ function runMigrations(): void {
   applyMigrationIfNeeded('017_recompute_customer_balances_phase2', applyMigration017)
   applyMigrationIfNeeded('018_dedupe_customers_and_lock_name_uniqueness_phase2', applyMigration018)
   applyMigrationIfNeeded('019_returns_audit_backup_devices_phase4to7', applyMigration019)
+  applyMigrationIfNeeded('020_sales_status_for_voids', applyMigration020)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -325,6 +326,7 @@ function applyInitialSchema(): void {
       customer_name TEXT,
       subtotal REAL DEFAULT 0,
       total REAL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK(status IN ('COMPLETED', 'VOID')),
       payment_method TEXT,
       created_by TEXT NOT NULL,
       created_by_name TEXT NOT NULL,
@@ -1337,6 +1339,25 @@ function applyMigration019(): void {
   db.run('CREATE INDEX IF NOT EXISTS idx_sale_return_items_return ON sale_return_items(return_id)')
   db.run('CREATE INDEX IF NOT EXISTS idx_audit_logs_business_created ON audit_logs(business_id, created_at)')
   db.run('CREATE INDEX IF NOT EXISTS idx_device_registry_local_business ON device_registry_local(business_id)')
+}
+
+function applyMigration020(): void {
+  if (!db) return
+
+  if (!columnExists('sales', 'status')) {
+    db.run(`ALTER TABLE sales ADD COLUMN status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK(status IN ('COMPLETED', 'VOID'))`)
+  }
+
+  db.run(`UPDATE sales SET status = 'COMPLETED' WHERE status IS NULL OR TRIM(status) = ''`)
+  db.run(`
+    UPDATE sales
+    SET status = 'VOID'
+    WHERE id IN (
+      SELECT DISTINCT sale_id
+      FROM sale_returns
+      WHERE return_type = 'void'
+    )
+  `)
 }
 
 function ensureAllProductsHaveBusinessVariants(): void {

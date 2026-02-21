@@ -138,6 +138,7 @@ export interface Sale {
   customer_name: string | null
   subtotal: number
   total: number
+  status?: 'COMPLETED' | 'VOID'
   payment_method: string | null
   created_by: string
   created_by_name: string

@@ -8,6 +8,9 @@ import { syncNow } from '../lib/sync-engine';
 
 interface Sale {
   id: string; customer_name: string | null; total: number;
+  total_refund?: number;
+  is_void?: number;
+  status?: string | null;
   payment_method: string | null; created_by_name: string; created_at: string;
   item_count: number;
 }
@@ -22,9 +25,25 @@ export function SalesHistoryScreen({ navigation }: any) {
   const loadSales = useCallback(() => {
     if (!businessId) return;
     const data = query<Sale>(
-      `SELECT s.*, (SELECT COUNT(*) FROM sale_items si WHERE si.sale_id = s.id) as item_count
-       FROM sales s WHERE s.business_id = ? ORDER BY s.created_at DESC LIMIT 100`,
-      [businessId]
+      `WITH return_totals AS (
+         SELECT sale_id,
+                COALESCE(SUM(CASE WHEN return_type = 'refund' THEN total_refund ELSE 0 END), 0) AS total_refund,
+                MAX(CASE WHEN return_type = 'void' THEN 1 ELSE 0 END) AS is_void
+         FROM sale_returns
+         WHERE business_id = ?
+         GROUP BY sale_id
+       )
+       SELECT
+         s.*,
+         COALESCE(rt.total_refund, 0) as total_refund,
+         COALESCE(rt.is_void, 0) as is_void,
+         (SELECT COUNT(*) FROM sale_items si WHERE si.sale_id = s.id) as item_count
+       FROM sales s
+       LEFT JOIN return_totals rt ON rt.sale_id = s.id
+       WHERE s.business_id = ?
+       ORDER BY s.created_at DESC
+       LIMIT 100`,
+      [businessId, businessId]
     );
     setSales(data);
   }, [businessId]);
@@ -56,7 +75,12 @@ export function SalesHistoryScreen({ navigation }: any) {
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const todaySales = sales.filter((s) => s.created_at.startsWith(todayStr));
-  const todayTotal = todaySales.reduce((sum, s) => sum + s.total, 0);
+  const getNetTotal = (s: Sale) => {
+    const isVoid = (Number(s.is_void || 0) === 1) || String(s.status || '').toUpperCase() === 'VOID';
+    if (isVoid) return 0;
+    return Math.max(0, Number(s.total || 0) - Number(s.total_refund || 0));
+  };
+  const todayTotal = todaySales.reduce((sum, s) => sum + getNetTotal(s), 0);
 
   return (
     <View style={styles.container}>
@@ -97,7 +121,14 @@ export function SalesHistoryScreen({ navigation }: any) {
                   <Text style={styles.customer}>{item.customer_name || 'Walk-in Customer'}</Text>
                   <Text style={styles.date}>{formatDate(item.created_at)}</Text>
                 </View>
-                <Text style={styles.total}>{formatNaira(item.total)}</Text>
+                <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                  <Text style={styles.total}>{formatNaira(getNetTotal(item))}</Text>
+                  {((Number(item.is_void || 0) === 1) || String(item.status || '').toUpperCase() === 'VOID') ? (
+                    <Text style={styles.voidBadge}>VOID</Text>
+                  ) : Number(item.total_refund || 0) > 0 ? (
+                    <Text style={styles.returnBadge}>RETURNED</Text>
+                  ) : null}
+                </View>
               </View>
             </View>
             <View style={styles.cardBottom}>
@@ -148,6 +179,24 @@ const styles = StyleSheet.create({
   customer: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
   date: { fontSize: 12, color: '#6b7280', marginTop: 2 },
   total: { fontSize: 17, fontWeight: '800', color: '#059669' },
+  voidBadge: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#b91c1c',
+    backgroundColor: '#fee2e2',
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  returnBadge: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#92400e',
+    backgroundColor: '#fef3c7',
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
   cardBottom: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
     paddingHorizontal: 14, paddingVertical: 10,

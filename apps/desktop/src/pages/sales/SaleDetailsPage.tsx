@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Card } from '@/components/ui'
+import { Button, Card, Modal } from '@/components/ui'
 import { InvoiceDocument } from '@/components/invoice/InvoiceDocument'
 import { formatNaira } from '@/lib/currency'
 import { exportInvoicePdfFromElement, printInvoiceFromElement } from '@/lib/printing'
@@ -10,6 +10,12 @@ import type { Invoice, PaymentDetails, Sale, SaleItem } from '@/types'
 import { parseAppDate } from '@/lib/datetime'
 import { v4 as uuid } from 'uuid'
 import { emitCorrectionRecorded, emitSaleReturned, emitSaleVoided } from '@/lib/sync-events'
+
+function getVariantLabelFromItemName(itemName: string | null | undefined): string | null {
+  const match = String(itemName || '').match(/\(([^()]+)\)\s*$/)
+  const label = match?.[1]?.trim()
+  return label ? label : null
+}
 
 export function SaleDetailsPage() {
   const { saleId } = useParams()
@@ -24,7 +30,14 @@ export function SaleDetailsPage() {
   const [printing, setPrinting] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [actionLoading, setActionLoading] = useState<'return' | 'void' | 'correction' | null>(null)
-  const [saleReturns, setSaleReturns] = useState<Array<{ id: string; return_type: string; note: string | null; created_at: string }>>([])
+  const [saleReturns, setSaleReturns] = useState<Array<{ id: string; return_type: string; note: string | null; created_at: string; total_refund: number }>>([])
+  const [returnedQtyBySaleItemId, setReturnedQtyBySaleItemId] = useState<Record<string, number>>({})
+  const [returnedSubtotalBySaleItemId, setReturnedSubtotalBySaleItemId] = useState<Record<string, number>>({})
+  const [showReturnModal, setShowReturnModal] = useState(false)
+  const [returnQtyDraft, setReturnQtyDraft] = useState<Record<string, string>>({})
+  const [returnNote, setReturnNote] = useState('')
+  const [showVoidModal, setShowVoidModal] = useState(false)
+  const [voidReason, setVoidReason] = useState('')
 
   useEffect(() => {
     loadSale()
@@ -53,15 +66,23 @@ export function SaleDetailsPage() {
         return
       }
 
-      const [itemsData, invoiceData, paymentData, saleReturnsData] = await Promise.all([
+      const [itemsData, invoiceData, paymentData, saleReturnsData, returnedQtyRows] = await Promise.all([
         query<SaleItem>(
           'SELECT * FROM sale_items WHERE sale_id = ? ORDER BY created_at ASC',
           [saleId]
         ),
         getOne<Invoice>('SELECT * FROM invoices WHERE sale_id = ?', [saleId]),
         getOne<PaymentDetails>('SELECT * FROM payment_details WHERE business_id = ?', [business.id]),
-        query<{ id: string; return_type: string; note: string | null; created_at: string }>(
-          'SELECT id, return_type, note, created_at FROM sale_returns WHERE sale_id = ? ORDER BY created_at DESC',
+        query<{ id: string; return_type: string; note: string | null; created_at: string; total_refund: number }>(
+          'SELECT id, return_type, note, created_at, COALESCE(total_refund, 0) as total_refund FROM sale_returns WHERE sale_id = ? ORDER BY created_at DESC',
+          [saleId]
+        ),
+        query<{ sale_item_id: string; returned_qty: number; returned_subtotal: number }>(
+          `SELECT sri.sale_item_id, COALESCE(SUM(sri.quantity), 0) as returned_qty, COALESCE(SUM(sri.subtotal), 0) as returned_subtotal
+           FROM sale_return_items sri
+           JOIN sale_returns sr ON sr.id = sri.return_id
+           WHERE sr.sale_id = ?
+           GROUP BY sri.sale_item_id`,
           [saleId]
         ),
       ])
@@ -71,6 +92,22 @@ export function SaleDetailsPage() {
       setInvoice(invoiceData)
       setPaymentDetails(paymentData)
       setSaleReturns(saleReturnsData)
+      setReturnedQtyBySaleItemId(
+        returnedQtyRows.reduce<Record<string, number>>((acc, row) => {
+          if (row.sale_item_id) {
+            acc[row.sale_item_id] = Number(row.returned_qty || 0)
+          }
+          return acc
+        }, {})
+      )
+      setReturnedSubtotalBySaleItemId(
+        returnedQtyRows.reduce<Record<string, number>>((acc, row) => {
+          if (row.sale_item_id) {
+            acc[row.sale_item_id] = Number(row.returned_subtotal || 0)
+          }
+          return acc
+        }, {})
+      )
     } catch (error) {
       console.error('Failed to load sale details:', error)
     } finally {
@@ -117,25 +154,79 @@ export function SaleDetailsPage() {
     }
   }
 
-  const handleReverseSale = async (mode: 'refund' | 'void') => {
+  const isSaleVoided = (sale?.status || '').toUpperCase() === 'VOID' || saleReturns.some((row) => row.return_type === 'void')
+
+  const getReturnedQtyForItem = (saleItemId: string) => Number(returnedQtyBySaleItemId[saleItemId] || 0)
+  const getReturnedSubtotalForItem = (saleItemId: string) => Number(returnedSubtotalBySaleItemId[saleItemId] || 0)
+
+  const getRemainingQtyForItem = (item: SaleItem) => {
+    const soldQty = Math.max(0, Number(item.quantity || 0))
+    return Math.max(0, soldQty - getReturnedQtyForItem(item.id))
+  }
+
+  const invoiceItems: SaleItem[] = items
+    .map((item) => {
+      const remainingQty = getRemainingQtyForItem(item)
+      const remainingSubtotal = Math.max(0, Number(item.subtotal || 0) - getReturnedSubtotalForItem(item.id))
+      if (remainingQty <= 0 || remainingSubtotal <= 0) return null
+      return {
+        ...item,
+        quantity: remainingQty,
+        subtotal: remainingSubtotal,
+      }
+    })
+    .filter((item): item is SaleItem => item !== null)
+
+  const totalRefundAmount = saleReturns.reduce((sum, row) => sum + Number(row.total_refund || 0), 0)
+  const netInvoiceSubtotal = invoiceItems.reduce((sum, item) => sum + Number(item.subtotal || 0), 0)
+  const netInvoiceTotal = Math.max(0, Number(sale?.total || 0) - totalRefundAmount)
+
+  const executeSaleReversal = async (
+    mode: 'refund' | 'void',
+    requestedLines: Array<{ item: SaleItem; qty: number }>,
+    noteInput: string | null
+  ) => {
     if (!sale || !business || !user) return
-    if (saleReturns.length > 0) {
-      alert('This sale has already been reversed and cannot be reversed again.')
+    if (isSaleVoided) {
+      alert('This sale is already voided.')
       return
     }
-    const confirmed = window.confirm(
-      mode === 'void'
-        ? 'Void this sale? This will restore stock and reverse customer debt balance changes.'
-        : 'Return this sale? This will restore stock and reduce customer debt balance when applicable.'
-    )
-    if (!confirmed) return
 
-    const note = window.prompt(
-      mode === 'void' ? 'Reason for void (required):' : 'Return note (optional):',
-      ''
-    )
-    if (mode === 'void' && !String(note || '').trim()) {
-      alert('Void reason is required.')
+    const normalizedLines = requestedLines
+      .map(({ item, qty }) => {
+        const soldQty = Math.max(0, Number(item.quantity || 0))
+        const remainingQty = getRemainingQtyForItem(item)
+        const normalizedQty = Math.min(Math.max(0, Math.round(Number(qty || 0))), remainingQty)
+        if (normalizedQty <= 0) {
+          return null
+        }
+
+        const ratio = soldQty > 0 ? (normalizedQty / soldQty) : 0
+        const lineTotal = soldQty > 0
+          ? Number(item.subtotal || 0) * ratio
+          : Number(item.unit_price || 0) * normalizedQty
+        const lineCostTotal = soldQty > 0
+          ? Number(item.cost_total || 0) * ratio
+          : 0
+
+        return {
+          item,
+          qty: normalizedQty,
+          lineTotal,
+          lineCostTotal,
+          variantLabel: getVariantLabelFromItemName(item.item_name),
+        }
+      })
+      .filter((line): line is {
+        item: SaleItem
+        qty: number
+        lineTotal: number
+        lineCostTotal: number
+        variantLabel: string | null
+      } => line !== null)
+
+    if (mode === 'refund' && normalizedLines.length === 0) {
+      alert('Select at least one item quantity to return.')
       return
     }
 
@@ -143,69 +234,92 @@ export function SaleDetailsPage() {
     try {
       const now = new Date().toISOString()
       const reversalId = uuid()
-      const totalRefund = items.reduce((sum, item) => sum + Number(item.subtotal || 0), 0)
-      const queries: Array<{ sql: string; params?: any[] }> = []
       const createdByName = user.full_name || 'Unknown user'
+      const reversalNote = String(noteInput || '').trim() || null
+      const totalRefund = normalizedLines.reduce((sum, line) => sum + Number(line.lineTotal || 0), 0)
+      const reversalLabel = `${mode === 'void' ? 'Sale void' : 'Sale return'} #${sale.id.slice(0, 8)}`
+      const queries: Array<{ sql: string; params?: any[] }> = []
+      const existingTables = await query<{ name: string }>(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('customers', 'customer_ledger')`
+      )
+      const tableSet = new Set(existingTables.map((row) => String(row.name || '')))
+      const hasCustomersTable = tableSet.has('customers')
+      const hasCustomerLedgerTable = tableSet.has('customer_ledger')
+      const salesColumns = await query<{ name: string }>('PRAGMA table_info(sales)')
+      const hasSalesStatusColumn = salesColumns.some((column) => String(column.name || '') === 'status')
+      const customerColumns = hasCustomersTable ? await query<{ name: string }>('PRAGMA table_info(customers)') : []
+      const customerColumnSet = new Set(customerColumns.map((column) => String(column.name || '')))
+      const hasCustomerCreditBalanceColumn = customerColumnSet.has('credit_balance')
+      const hasCustomerUpdatedAtColumn = customerColumnSet.has('updated_at')
+      const customerLedgerColumns = hasCustomerLedgerTable ? await query<{ name: string }>('PRAGMA table_info(customer_ledger)') : []
+      const customerLedgerColumnSet = new Set(customerLedgerColumns.map((column) => String(column.name || '')))
+      const hasCustomerLedgerRequiredColumns = [
+        'id',
+        'business_id',
+        'customer_id',
+        'entry_type',
+        'amount',
+        'balance_delta',
+        'balance_after',
+        'reference_type',
+        'reference_id',
+        'note',
+        'created_by',
+        'created_at',
+      ].every((name) => customerLedgerColumnSet.has(name))
 
-      queries.push({
-        sql: `INSERT INTO sale_returns
-              (id, business_id, sale_id, customer_id, return_type, total_refund, note, created_by, created_by_name, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [
-          reversalId,
-          business.id,
-          sale.id,
-          sale.customer_id || null,
-          mode,
-          totalRefund,
-          String(note || '').trim() || null,
-          user.id,
-          createdByName,
-          now,
-        ],
-      })
+      const resolveVariantIdForProduct = async (
+        productId: string,
+        preferredVariantId: string | null,
+        preferredVariantLabel: string | null
+      ) => {
+        if (preferredVariantId) {
+          const byId = await query<{ variant_id: string }>(
+            'SELECT variant_id FROM product_variants WHERE variant_id = ? AND product_id = ? LIMIT 1',
+            [preferredVariantId, productId]
+          )
+          if (byId[0]?.variant_id) return byId[0].variant_id
+        }
+        if (preferredVariantLabel) {
+          const byLabel = await query<{ variant_id: string }>(
+            'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
+            [productId, business.id, preferredVariantLabel]
+          )
+          if (byLabel[0]?.variant_id) return byLabel[0].variant_id
+        }
+        const std = await query<{ variant_id: string }>(
+          'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
+          [productId, business.id, 'STD']
+        )
+        return std[0]?.variant_id || null
+      }
 
-      for (const item of items) {
-        const qty = Number(item.quantity || 0)
-        if (qty <= 0) continue
-        queries.push({
-          sql: `INSERT INTO sale_return_items
-                (id, return_id, sale_item_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, item_name, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          params: [
-            uuid(),
-            reversalId,
-            item.id,
-            item.product_id || null,
-            item.set_id || null,
-            item.variant_id || null,
-            qty,
-            Number(item.unit_price || 0),
-            Number(item.subtotal || 0),
-            Number(item.cost_total || 0),
-            item.item_name || 'Returned Item',
-            now,
-          ],
-        })
+      const appendInventoryRestoreQueries = async (
+        productId: string,
+        qty: number,
+        preferredVariantId: string | null,
+        preferredVariantLabel: string | null,
+        perUnitCost: number | null
+      ) => {
+        if (qty <= 0) return
 
-        if (!item.product_id) continue
-
-        if (item.variant_id) {
+        const resolvedVariantId = await resolveVariantIdForProduct(productId, preferredVariantId, preferredVariantLabel)
+        if (resolvedVariantId) {
           queries.push({
             sql: 'UPDATE product_variants SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
-            params: [qty, item.variant_id],
+            params: [qty, resolvedVariantId],
           })
           queries.push({
             sql: `UPDATE products
                   SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
                       updated_at = CURRENT_TIMESTAMP
                   WHERE id = ?`,
-            params: [item.product_id, item.product_id],
+            params: [productId, productId],
           })
         } else {
           queries.push({
             sql: 'UPDATE products SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-            params: [qty, item.product_id],
+            params: [qty, productId],
           })
         }
 
@@ -218,28 +332,113 @@ export function SaleDetailsPage() {
                 )`,
           params: [
             uuid(),
-            item.product_id,
+            productId,
             qty,
-            item.product_id,
+            productId,
             qty,
-            item.product_id,
+            productId,
             user.id,
             createdByName,
-            `${mode === 'void' ? 'Sale void' : 'Sale return'} #${sale.id.slice(0, 8)}`,
-            item.variant_id || null,
+            reversalLabel,
+            resolvedVariantId,
             now,
           ],
         })
 
-        const unitCost = qty > 0 ? Number(item.cost_total || 0) / qty : 0
+        let resolvedUnitCost = Number(perUnitCost)
+        if (!Number.isFinite(resolvedUnitCost) || resolvedUnitCost < 0) {
+          const costRow = await query<{ cost_price: number }>(
+            'SELECT COALESCE(cost_price, 0) as cost_price FROM products WHERE id = ? LIMIT 1',
+            [productId]
+          )
+          resolvedUnitCost = Number(costRow[0]?.cost_price || 0)
+        }
+
         queries.push({
           sql: `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          params: [uuid(), business.id, item.product_id, qty, qty, Number.isFinite(unitCost) ? unitCost : 0, now],
+          params: [uuid(), business.id, productId, qty, qty, resolvedUnitCost, now],
         })
       }
 
-      if (sale.customer_id) {
+      queries.push({
+        sql: `INSERT INTO sale_returns
+              (id, business_id, sale_id, customer_id, return_type, total_refund, note, created_by, created_by_name, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [
+          reversalId,
+          business.id,
+          sale.id,
+          sale.customer_id || null,
+          mode,
+          totalRefund,
+          reversalNote,
+          user.id,
+          createdByName,
+          now,
+        ],
+      })
+
+      for (const line of normalizedLines) {
+        const unitPrice = Number(line.item.unit_price || 0)
+        const perUnitCost = line.qty > 0 ? Number(line.lineCostTotal || 0) / line.qty : 0
+        queries.push({
+          sql: `INSERT INTO sale_return_items
+                (id, return_id, sale_item_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, item_name, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          params: [
+            uuid(),
+            reversalId,
+            line.item.id,
+            line.item.product_id || null,
+            line.item.set_id || null,
+            line.item.variant_id || null,
+            line.qty,
+            unitPrice,
+            line.lineTotal,
+            line.lineCostTotal,
+            line.item.item_name || 'Returned Item',
+            now,
+          ],
+        })
+
+        if (line.item.product_id) {
+          await appendInventoryRestoreQueries(
+            line.item.product_id,
+            line.qty,
+            line.item.variant_id || null,
+            line.variantLabel,
+            perUnitCost
+          )
+          continue
+        }
+
+        if (line.item.set_id) {
+          const components = await query<{ product_id: string; qty_required: number }>(
+            'SELECT product_id, qty_required FROM set_items WHERE set_id = ?',
+            [line.item.set_id]
+          )
+          for (const component of components) {
+            const componentQty = line.qty * Math.max(1, Number(component.qty_required || 1))
+            await appendInventoryRestoreQueries(
+              component.product_id,
+              componentQty,
+              null,
+              line.variantLabel,
+              null
+            )
+          }
+        }
+      }
+
+      if (mode === 'void' && hasSalesStatusColumn) {
+        queries.push({
+          sql: 'UPDATE sales SET status = ? WHERE id = ? AND business_id = ?',
+          params: ['VOID', sale.id, business.id],
+        })
+      }
+
+      if (hasCustomersTable && hasCustomerCreditBalanceColumn && sale.customer_id && totalRefund > 0) {
         const customer = await getOne<{ credit_balance: number }>(
           'SELECT COALESCE(credit_balance, 0) as credit_balance FROM customers WHERE id = ? AND business_id = ?',
           [sale.customer_id, business.id]
@@ -247,28 +446,37 @@ export function SaleDetailsPage() {
         const currentBalance = Number(customer?.credit_balance || 0)
         const nextBalance = Math.max(0, currentBalance - totalRefund)
         const delta = nextBalance - currentBalance
-        queries.push({
-          sql: 'UPDATE customers SET credit_balance = ?, updated_at = ? WHERE id = ? AND business_id = ?',
-          params: [nextBalance, now, sale.customer_id, business.id],
-        })
-        queries.push({
-          sql: `INSERT INTO customer_ledger
-                (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
-                VALUES (?, ?, ?, 'return', ?, ?, ?, ?, ?, ?, ?, ?)`,
-          params: [
-            uuid(),
-            business.id,
-            sale.customer_id,
-            totalRefund,
-            delta,
-            nextBalance,
-            mode,
-            reversalId,
-            String(note || '').trim() || (mode === 'void' ? 'Sale void' : 'Sale return'),
-            user.id,
-            now,
-          ],
-        })
+        if (hasCustomerUpdatedAtColumn) {
+          queries.push({
+            sql: 'UPDATE customers SET credit_balance = ?, updated_at = ? WHERE id = ? AND business_id = ?',
+            params: [nextBalance, now, sale.customer_id, business.id],
+          })
+        } else {
+          queries.push({
+            sql: 'UPDATE customers SET credit_balance = ? WHERE id = ? AND business_id = ?',
+            params: [nextBalance, sale.customer_id, business.id],
+          })
+        }
+        if (hasCustomerLedgerTable && hasCustomerLedgerRequiredColumns) {
+          queries.push({
+            sql: `INSERT INTO customer_ledger
+                  (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+                  VALUES (?, ?, ?, 'return', ?, ?, ?, ?, ?, ?, ?, ?)`,
+            params: [
+              uuid(),
+              business.id,
+              sale.customer_id,
+              totalRefund,
+              delta,
+              nextBalance,
+              mode,
+              reversalId,
+              reversalNote || (mode === 'void' ? 'Sale void' : 'Sale return'),
+              user.id,
+              now,
+            ],
+          })
+        }
       }
 
       queries.push({
@@ -284,8 +492,8 @@ export function SaleDetailsPage() {
             sale_id: sale.id,
             return_type: mode,
             total_refund: totalRefund,
-            note: String(note || '').trim() || null,
-            item_count: items.length,
+            note: reversalNote,
+            item_count: normalizedLines.length,
           }),
           user.id,
           createdByName,
@@ -295,17 +503,19 @@ export function SaleDetailsPage() {
 
       await transaction(queries)
 
-      const eventItems = items.map((item) => ({
-        saleItemId: item.id,
-        productId: item.product_id || null,
-        setId: item.set_id || null,
-        variantId: item.variant_id || null,
-        name: item.item_name,
-        qty: Number(item.quantity || 0),
-        unitPrice: Number(item.unit_price || 0),
-        lineTotal: Number(item.subtotal || 0),
-        costTotal: Number(item.cost_total || 0),
+      const eventItems = normalizedLines.map((line) => ({
+        saleItemId: line.item.id,
+        productId: line.item.product_id || null,
+        setId: line.item.set_id || null,
+        variantId: line.item.variant_id || null,
+        variantLabel: line.variantLabel,
+        name: line.item.item_name,
+        qty: line.qty,
+        unitPrice: Number(line.item.unit_price || 0),
+        lineTotal: Number(line.lineTotal || 0),
+        costTotal: Number(line.lineCostTotal || 0),
       }))
+
       if (mode === 'void') {
         await emitSaleVoided({
           voidId: reversalId,
@@ -313,7 +523,7 @@ export function SaleDetailsPage() {
           saleId: sale.id,
           customerId: sale.customer_id,
           customerName: sale.customer_name,
-          reason: String(note || '').trim() || null,
+          reason: reversalNote,
           createdByUserId: user.id,
           createdByName,
           createdAt: now,
@@ -327,7 +537,7 @@ export function SaleDetailsPage() {
           customerId: sale.customer_id,
           customerName: sale.customer_name,
           returnType: 'refund',
-          note: String(note || '').trim() || null,
+          note: reversalNote,
           createdByUserId: user.id,
           createdByName,
           createdAt: now,
@@ -336,14 +546,94 @@ export function SaleDetailsPage() {
         })
       }
 
+      setShowReturnModal(false)
+      setReturnNote('')
+      if (mode === 'void') {
+        setShowVoidModal(false)
+        setVoidReason('')
+      }
       await loadSale()
-      alert(mode === 'void' ? 'Sale voided successfully.' : 'Sale returned successfully.')
+      alert(mode === 'void' ? 'Sale voided successfully.' : 'Sale return recorded successfully.')
     } catch (error: any) {
       console.error(`Failed to ${mode} sale:`, error)
       alert(`Failed to ${mode} sale. ${error?.message || ''}`)
     } finally {
       setActionLoading(null)
     }
+  }
+
+  const handleOpenReturnModal = () => {
+    if (isSaleVoided) {
+      alert('This sale is already voided and cannot accept returns.')
+      return
+    }
+    const draft: Record<string, string> = {}
+    let hasReturnable = false
+    for (const item of items) {
+      const remainingQty = getRemainingQtyForItem(item)
+      if (remainingQty > 0) {
+        draft[item.id] = '0'
+        hasReturnable = true
+      }
+    }
+    if (!hasReturnable) {
+      alert('All items from this sale are already fully returned.')
+      return
+    }
+    setReturnQtyDraft(draft)
+    setReturnNote('')
+    setShowReturnModal(true)
+  }
+
+  const handleConfirmReturn = async () => {
+    const selectedLines = items
+      .map((item) => ({
+        item,
+        qty: Math.max(0, Math.round(Number(returnQtyDraft[item.id] || 0))),
+      }))
+      .filter((line) => line.qty > 0)
+
+    await executeSaleReversal('refund', selectedLines, String(returnNote || '').trim() || null)
+  }
+
+  const handleOpenVoidModal = () => {
+    if (!sale) return
+    if (isSaleVoided) {
+      alert('This sale is already voided.')
+      return
+    }
+    const selectedLines = items
+      .map((item) => ({
+        item,
+        qty: getRemainingQtyForItem(item),
+      }))
+      .filter((line) => line.qty > 0)
+    if (selectedLines.length === 0) {
+      alert('Nothing left to void for this sale.')
+      return
+    }
+    setVoidReason('')
+    setShowVoidModal(true)
+  }
+
+  const handleConfirmVoidSale = async () => {
+    if (!sale) return
+    const reason = String(voidReason || '').trim()
+    if (!reason) {
+      alert('Void reason is required.')
+      return
+    }
+    const selectedLines = items
+      .map((item) => ({
+        item,
+        qty: getRemainingQtyForItem(item),
+      }))
+      .filter((line) => line.qty > 0)
+    if (selectedLines.length === 0) {
+      alert('Nothing left to void for this sale.')
+      return
+    }
+    await executeSaleReversal('void', selectedLines, reason)
   }
 
   const handleRecordCorrection = async () => {
@@ -426,11 +716,15 @@ export function SaleDetailsPage() {
           {user?.role === 'owner' && (
             <p className="text-gray-500">Sold by: {sale.created_by_name || 'Unknown user'}</p>
           )}
-          {saleReturns.length > 0 && (
-            <p className="text-amber-700 text-sm mt-1">
-              Reversed: {saleReturns[0].return_type.toUpperCase()} on {new Date(saleReturns[0].created_at).toLocaleString('en-NG')}
+          {isSaleVoided ? (
+            <p className="text-danger-700 text-sm mt-1">
+              Status: VOID
             </p>
-          )}
+          ) : saleReturns.length > 0 ? (
+            <p className="text-amber-700 text-sm mt-1">
+              Returns recorded: {saleReturns.filter((row) => row.return_type === 'refund').length}
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-3">
           <Button variant="secondary" onClick={() => navigate('/sales/history')}>Back</Button>
@@ -440,17 +734,17 @@ export function SaleDetailsPage() {
             <>
               <Button
                 variant="secondary"
-                onClick={() => void handleReverseSale('refund')}
+                onClick={handleOpenReturnModal}
                 loading={actionLoading === 'return'}
-                disabled={saleReturns.length > 0 || actionLoading !== null}
+                disabled={isSaleVoided || actionLoading !== null}
               >
-                Return Sale
+                Return Items
               </Button>
               <Button
                 variant="danger"
-                onClick={() => void handleReverseSale('void')}
+                onClick={handleOpenVoidModal}
                 loading={actionLoading === 'void'}
-                disabled={saleReturns.length > 0 || actionLoading !== null}
+                disabled={isSaleVoided || actionLoading !== null}
               >
                 Void Sale
               </Button>
@@ -471,9 +765,123 @@ export function SaleDetailsPage() {
         business={business}
         sale={sale}
         invoice={invoice}
-        items={items}
+        items={invoiceItems}
+        totals={{
+          subtotal: netInvoiceSubtotal,
+          total: netInvoiceTotal,
+        }}
         paymentDetails={paymentDetails}
       />
+
+      <Modal
+        isOpen={showReturnModal}
+        onClose={() => setShowReturnModal(false)}
+        title="Return Items"
+        size="lg"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-gray-600">
+            Select the quantity to return for each item. Quantity cannot exceed what was sold and not yet returned.
+          </p>
+          <div className="max-h-80 overflow-y-auto border border-gray-200 rounded-lg">
+            <table className="w-full">
+              <thead className="bg-gray-50 sticky top-0">
+                <tr>
+                  <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Item</th>
+                  <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Sold</th>
+                  <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Returned</th>
+                  <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Remaining</th>
+                  <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Return Qty</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => {
+                  const sold = Math.max(0, Number(item.quantity || 0))
+                  const returned = getReturnedQtyForItem(item.id)
+                  const remaining = getRemainingQtyForItem(item)
+                  if (remaining <= 0) return null
+
+                  return (
+                    <tr key={item.id} className="border-t border-gray-100">
+                      <td className="px-3 py-2 text-sm text-gray-800">{item.item_name}</td>
+                      <td className="px-3 py-2 text-sm text-right text-gray-700">{sold}</td>
+                      <td className="px-3 py-2 text-sm text-right text-gray-700">{returned}</td>
+                      <td className="px-3 py-2 text-sm text-right font-medium text-gray-900">{remaining}</td>
+                      <td className="px-3 py-2 text-right">
+                        <input
+                          type="number"
+                          min="0"
+                          max={remaining}
+                          step="1"
+                          value={returnQtyDraft[item.id] ?? '0'}
+                          onChange={(e) => {
+                            const raw = e.target.value
+                            const parsed = Math.max(0, Math.round(Number(raw || 0)))
+                            const capped = Math.min(remaining, Number.isFinite(parsed) ? parsed : 0)
+                            setReturnQtyDraft((prev) => ({ ...prev, [item.id]: String(capped) }))
+                          }}
+                          className="w-20 rounded-lg border border-gray-200 px-2 py-1 text-sm text-right focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        />
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <label className="text-sm font-medium text-gray-700">Return Note (optional)</label>
+            <input
+              type="text"
+              value={returnNote}
+              onChange={(e) => setReturnNote(e.target.value)}
+              placeholder="Optional return note"
+              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setShowReturnModal(false)} disabled={actionLoading !== null}>
+              Cancel
+            </Button>
+            <Button onClick={() => void handleConfirmReturn()} loading={actionLoading === 'return'} disabled={actionLoading !== null}>
+              Confirm Return
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={showVoidModal}
+        onClose={() => setShowVoidModal(false)}
+        title="Void Sale"
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowVoidModal(false)} disabled={actionLoading !== null}>
+              Cancel
+            </Button>
+            <Button variant="danger" onClick={() => void handleConfirmVoidSale()} loading={actionLoading === 'void'} disabled={actionLoading !== null}>
+              Confirm Void
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-gray-600">
+            This will reverse all remaining quantities and mark this sale as VOID.
+          </p>
+          <div>
+            <label className="text-sm font-medium text-gray-700">Reason (required)</label>
+            <input
+              type="text"
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="Enter void reason"
+              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-danger-500"
+            />
+          </div>
+        </div>
+      </Modal>
     </div>
   )
 }

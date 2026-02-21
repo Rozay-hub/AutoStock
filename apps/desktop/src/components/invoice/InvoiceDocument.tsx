@@ -11,16 +11,22 @@ export function InvoiceDocument({
   sale,
   invoice,
   items,
+  totals,
   paymentDetails,
 }: {
   business: Business
   sale: Sale
   invoice: Invoice
   items: SaleItem[]
+  totals?: {
+    subtotal?: number
+    total?: number
+  }
   paymentDetails: PaymentDetails | null
 }) {
-  const subtotal = items.reduce((sum, item) => sum + item.subtotal, 0)
-  const total = sale.total || subtotal
+  const subtotal = Number(totals?.subtotal ?? items.reduce((sum, item) => sum + item.subtotal, 0))
+  const total = Number(totals?.total ?? sale.total ?? subtotal)
+  const discountAmount = subtotal > total ? (subtotal - total) : 0
   const address = joinAddress([business.address_street, business.address_city, business.address_state])
   const hasContact = !!(business.phone || business.email)
   const hasPaymentDetails = !!(
@@ -103,10 +109,10 @@ export function InvoiceDocument({
               <span>Subtotal</span>
               <span>{formatNaira(subtotal)}</span>
             </div>
-            {sale.subtotal && sale.subtotal !== total && (
+            {discountAmount > 0 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: '#64748b', marginTop: 6 }}>
                 <span>Discounts</span>
-                <span>{formatNaira((sale.subtotal || subtotal) - total)}</span>
+                <span>{formatNaira(discountAmount)}</span>
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 15, fontWeight: 600, borderTop: '1px solid #e2e8f0', paddingTop: 8, marginTop: 8 }}>

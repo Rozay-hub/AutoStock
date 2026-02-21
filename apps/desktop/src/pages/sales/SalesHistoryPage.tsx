@@ -10,7 +10,7 @@ import { parseAppDate } from '@/lib/datetime'
 
 export function SalesHistoryPage() {
   const { business, user } = useAuthStore()
-  const [sales, setSales] = useState<Sale[]>([])
+  const [sales, setSales] = useState<Array<Sale & { is_void?: number; total_refund?: number; net_total?: number }>>([])
   const [loading, setLoading] = useState(true)
   const navigate = useNavigate()
   const [range, setRange] = useState<RangeKey>('week')
@@ -24,12 +24,31 @@ export function SalesHistoryPage() {
     try {
       const { start, end } = getRangeBounds(range)
       const data = await query<Sale>(
-        `SELECT * FROM sales
+        `WITH return_totals AS (
+           SELECT
+             sr.sale_id,
+             COALESCE(SUM(CASE WHEN sr.return_type = 'refund' THEN COALESCE(sr.total_refund, 0) ELSE 0 END), 0) AS total_refund,
+             MAX(CASE WHEN sr.return_type = 'void' THEN 1 ELSE 0 END) AS is_void
+           FROM sale_returns sr
+           WHERE sr.business_id = ?
+           GROUP BY sr.sale_id
+         )
+         SELECT
+           s.*,
+           COALESCE(rt.total_refund, 0) as total_refund,
+           COALESCE(rt.is_void, 0) as is_void,
+           CASE
+             WHEN COALESCE(rt.is_void, 0) = 1 THEN 0
+             WHEN (COALESCE(s.total, 0) - COALESCE(rt.total_refund, 0)) > 0 THEN (COALESCE(s.total, 0) - COALESCE(rt.total_refund, 0))
+             ELSE 0
+           END as net_total
+         FROM sales s
+         LEFT JOIN return_totals rt ON rt.sale_id = s.id
          WHERE business_id = ?
            AND datetime(created_at) >= datetime(?)
            AND datetime(created_at) <= datetime(?)
          ORDER BY datetime(created_at) DESC, created_at DESC LIMIT 300`,
-        [business.id, start, end]
+        [business.id, business.id, start, end]
       )
       setSales(data)
     } catch (error) {
@@ -82,6 +101,7 @@ export function SalesHistoryPage() {
                   {user?.role === 'owner' && (
                     <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Sold By</th>
                   )}
+                  <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Status</th>
                   <th className="text-right py-3 px-4 text-sm font-medium text-gray-500">Total</th>
                   <th className="text-right py-3 px-4 text-sm font-medium text-gray-500">Actions</th>
                 </tr>
@@ -105,7 +125,18 @@ export function SalesHistoryPage() {
                     {user?.role === 'owner' && (
                       <td className="py-3 px-4">{sale.created_by_name || 'Unknown user'}</td>
                     )}
-                    <td className="py-3 px-4 text-right font-medium">{formatNaira(sale.total)}</td>
+                    <td className="py-3 px-4">
+                      {(Number(sale.is_void || 0) === 1) || sale.status === 'VOID' ? (
+                        <span className="text-xs font-semibold px-2 py-1 rounded-full bg-danger-50 text-danger-700 border border-danger-200">
+                          VOID
+                        </span>
+                      ) : (
+                        <span className="text-xs font-semibold px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          COMPLETED
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right font-medium">{formatNaira(sale.net_total ?? sale.total)}</td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-2">
                         <Button

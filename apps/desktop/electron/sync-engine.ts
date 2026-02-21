@@ -1471,11 +1471,9 @@ function applySaleReversalCommon(params: {
   const db = getDatabase()
   const existing = db.exec('SELECT 1 FROM sale_returns WHERE id = ? LIMIT 1', [params.reversalId])
   if (existing.length > 0 && existing[0].values.length > 0) return
-  const existingSaleReversal = db.exec('SELECT 1 FROM sale_returns WHERE sale_id = ? LIMIT 1', [params.saleId])
-  if (existingSaleReversal.length > 0 && existingSaleReversal[0].values.length > 0) return
 
   const sale = db.exec(
-    'SELECT customer_id, customer_name, total, payment_method FROM sales WHERE id = ? AND business_id = ? LIMIT 1',
+    'SELECT customer_id, customer_name, total, payment_method, COALESCE(status, \'COMPLETED\') FROM sales WHERE id = ? AND business_id = ? LIMIT 1',
     [params.saleId, params.businessId]
   )
   if (!(sale.length > 0 && sale[0].values.length > 0)) {
@@ -1485,6 +1483,9 @@ function applySaleReversalCommon(params: {
   ensureUserExists(params.createdByUserId, params.businessId, 'employee', params.createdByName || undefined)
   const saleCustomerId = sale[0].values[0][0] ? String(sale[0].values[0][0]) : null
   const saleCustomerName = sale[0].values[0][1] ? String(sale[0].values[0][1]) : null
+  const saleStatus = String(sale[0].values[0][4] || 'COMPLETED').toUpperCase()
+  if (saleStatus === 'VOID') return
+
   const resolvedCustomerId = params.customerId || saleCustomerId
   const resolvedCustomerName = params.customerName || saleCustomerName
 
@@ -1497,88 +1498,100 @@ function applySaleReversalCommon(params: {
     })
   }
 
-  db.run(
-    `INSERT INTO sale_returns
-      (id, business_id, sale_id, customer_id, return_type, total_refund, note, created_by, created_by_name, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      params.reversalId,
-      params.businessId,
-      params.saleId,
-      resolvedCustomerId || null,
-      params.returnType,
-      Number(params.totalRefund || 0),
-      params.note || null,
-      params.createdByUserId,
-      params.createdByName || null,
-      params.createdAt,
-    ]
+  const soldQtyBySaleItem = new Map<string, number>()
+  const soldQtyRows = db.exec(
+    'SELECT id, COALESCE(quantity, 0) FROM sale_items WHERE sale_id = ?',
+    [params.saleId]
   )
+  if (soldQtyRows.length > 0) {
+    for (const row of soldQtyRows[0].values) {
+      soldQtyBySaleItem.set(String(row[0]), Number(row[1]) || 0)
+    }
+  }
 
-  let computedRefund = 0
-  for (const item of params.items || []) {
-    const qty = Math.max(0, Number(item.qty || 0))
-    if (qty <= 0) continue
-    const lineTotal = Number(item.line_total ?? item.lineTotal ?? 0) || 0
-    const costTotal = Number(item.cost_total ?? item.costTotal ?? 0) || 0
-    computedRefund += lineTotal
+  const returnedQtyBySaleItem = new Map<string, number>()
+  const returnedQtyRows = db.exec(
+    `SELECT sri.sale_item_id, COALESCE(SUM(sri.quantity), 0)
+     FROM sale_return_items sri
+     JOIN sale_returns sr ON sr.id = sri.return_id
+     WHERE sr.sale_id = ?
+       AND sri.sale_item_id IS NOT NULL
+     GROUP BY sri.sale_item_id`,
+    [params.saleId]
+  )
+  if (returnedQtyRows.length > 0) {
+    for (const row of returnedQtyRows[0].values) {
+      returnedQtyBySaleItem.set(String(row[0]), Number(row[1]) || 0)
+    }
+  }
 
-    db.run(
-      `INSERT INTO sale_return_items
-        (id, return_id, sale_item_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, item_name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        require('crypto').randomUUID(),
-        params.reversalId,
-        item.sale_item_id ?? null,
-        item.product_id ?? null,
-        item.set_id ?? null,
-        item.variant_id ?? null,
-        qty,
-        Number(item.unit_price ?? item.unitPrice ?? 0) || 0,
-        lineTotal,
-        costTotal,
-        String(item.name || 'Returned Item'),
-        params.createdAt,
-      ]
+  const getVariantLabelFromName = (name?: string | null): string | null => {
+    const match = String(name || '').match(/\(([^()]+)\)\s*$/)
+    const label = match?.[1]?.trim()
+    return label || null
+  }
+
+  const resolveVariantId = (productId: string, preferredVariantId: string | null, preferredLabel: string | null): string | null => {
+    if (preferredVariantId) {
+      const byId = db.exec(
+        'SELECT variant_id FROM product_variants WHERE variant_id = ? AND product_id = ? LIMIT 1',
+        [preferredVariantId, productId]
+      )
+      if (byId.length > 0 && byId[0].values.length > 0) {
+        return String(byId[0].values[0][0])
+      }
+    }
+
+    if (preferredLabel) {
+      const byLabel = db.exec(
+        'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
+        [productId, params.businessId, preferredLabel]
+      )
+      if (byLabel.length > 0 && byLabel[0].values.length > 0) {
+        return String(byLabel[0].values[0][0])
+      }
+    }
+
+    const std = db.exec(
+      'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
+      [productId, params.businessId, 'STD']
     )
+    if (std.length > 0 && std[0].values.length > 0) {
+      return String(std[0].values[0][0])
+    }
 
-    const productId = item.product_id ? String(item.product_id) : null
-    if (!productId) continue
+    return null
+  }
+
+  const restoreProductStock = (
+    productId: string,
+    qty: number,
+    preferredVariantId: string | null,
+    preferredVariantLabel: string | null,
+    perUnitCost: number | null
+  ) => {
+    if (qty <= 0) return
 
     const prevQtyResult = db.exec('SELECT COALESCE(quantity, 0) FROM products WHERE id = ? LIMIT 1', [productId])
     const prevQty = prevQtyResult.length > 0 && prevQtyResult[0].values.length > 0
       ? Number(prevQtyResult[0].values[0][0]) || 0
       : 0
 
-    let variantId: string | null = item.variant_id ? String(item.variant_id) : null
-    if (!variantId && item.variant_label) {
-      const byLabel = db.exec(
-        'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
-        [productId, params.businessId, String(item.variant_label)]
-      )
-      if (byLabel.length > 0 && byLabel[0].values.length > 0) {
-        variantId = String(byLabel[0].values[0][0])
-      }
-    }
-
+    const variantId = resolveVariantId(productId, preferredVariantId, preferredVariantLabel)
     if (variantId) {
       db.run(
         'UPDATE product_variants SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
         [qty, variantId]
       )
-    } else {
-      const std = db.exec(
-        'SELECT variant_id FROM product_variants WHERE product_id = ? AND business_id = ? AND label = ? LIMIT 1',
-        [productId, params.businessId, 'STD']
+      db.run(
+        `UPDATE products
+         SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [productId, productId]
       )
-      if (std.length > 0 && std[0].values.length > 0) {
-        variantId = String(std[0].values[0][0])
-        db.run(
-          'UPDATE product_variants SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
-          [qty, variantId]
-        )
-      }
+    } else {
+      db.run('UPDATE products SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [qty, productId])
     }
 
     const aggregatedResult = db.exec(
@@ -1608,7 +1621,13 @@ function applySaleReversalCommon(params: {
       ]
     )
 
-    const unitCost = qty > 0 ? (costTotal / qty) : 0
+    let resolvedUnitCost = Number(perUnitCost)
+    if (!Number.isFinite(resolvedUnitCost) || resolvedUnitCost < 0) {
+      const fallbackCost = db.exec('SELECT COALESCE(cost_price, 0) FROM products WHERE id = ? LIMIT 1', [productId])
+      resolvedUnitCost = fallbackCost.length > 0 && fallbackCost[0].values.length > 0
+        ? Number(fallbackCost[0].values[0][0]) || 0
+        : 0
+    }
     db.run(
       `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -1618,14 +1637,114 @@ function applySaleReversalCommon(params: {
         productId,
         qty,
         qty,
-        Number.isFinite(unitCost) ? unitCost : 0,
+        resolvedUnitCost,
         params.createdAt,
       ]
     )
   }
 
-  const effectiveRefund = Number(params.totalRefund || 0) > 0 ? Number(params.totalRefund || 0) : computedRefund
-  if (resolvedCustomerId) {
+  db.run(
+    `INSERT INTO sale_returns
+      (id, business_id, sale_id, customer_id, return_type, total_refund, note, created_by, created_by_name, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      params.reversalId,
+      params.businessId,
+      params.saleId,
+      resolvedCustomerId || null,
+      params.returnType,
+      Number(params.totalRefund || 0),
+      params.note || null,
+      params.createdByUserId,
+      params.createdByName || null,
+      params.createdAt,
+    ]
+  )
+
+  let computedRefund = 0
+  let appliedItemCount = 0
+  for (const item of params.items || []) {
+    const requestedQty = Math.max(0, Number(item.qty || 0))
+    if (requestedQty <= 0) continue
+
+    const saleItemId = item.sale_item_id ? String(item.sale_item_id) : null
+    let qty = requestedQty
+    if (saleItemId && soldQtyBySaleItem.has(saleItemId)) {
+      const sold = Number(soldQtyBySaleItem.get(saleItemId) || 0)
+      const returned = Number(returnedQtyBySaleItem.get(saleItemId) || 0)
+      const remaining = Math.max(0, sold - returned)
+      qty = Math.min(requestedQty, remaining)
+      returnedQtyBySaleItem.set(saleItemId, returned + qty)
+    }
+    if (qty <= 0) continue
+
+    const incomingLineTotal = Number(item.line_total ?? item.lineTotal ?? 0) || 0
+    const incomingCostTotal = Number(item.cost_total ?? item.costTotal ?? 0) || 0
+    const ratio = requestedQty > 0 ? (qty / requestedQty) : 1
+    const lineTotal = incomingLineTotal * ratio
+    const costTotal = incomingCostTotal * ratio
+    computedRefund += lineTotal
+    appliedItemCount += 1
+
+    db.run(
+      `INSERT INTO sale_return_items
+        (id, return_id, sale_item_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, item_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        require('crypto').randomUUID(),
+        params.reversalId,
+        saleItemId ?? null,
+        item.product_id ?? null,
+        item.set_id ?? null,
+        item.variant_id ?? null,
+        qty,
+        Number(item.unit_price ?? item.unitPrice ?? 0) || 0,
+        lineTotal,
+        costTotal,
+        String(item.name || 'Returned Item'),
+        params.createdAt,
+      ]
+    )
+
+    const productId = item.product_id ? String(item.product_id) : null
+    const variantLabel = item.variant_label ? String(item.variant_label) : getVariantLabelFromName(item.name)
+
+    if (productId) {
+      const perUnitCost = qty > 0 ? (costTotal / qty) : 0
+      restoreProductStock(
+        productId,
+        qty,
+        item.variant_id ? String(item.variant_id) : null,
+        variantLabel,
+        perUnitCost
+      )
+      continue
+    }
+
+    const setId = item.set_id ? String(item.set_id) : null
+    if (!setId) continue
+    const setComponents = db.exec(
+      'SELECT product_id, COALESCE(qty_required, 1) FROM set_items WHERE set_id = ?',
+      [setId]
+    )
+    if (setComponents.length === 0) continue
+    for (const component of setComponents[0].values) {
+      const componentProductId = String(component[0] || '')
+      if (!componentProductId) continue
+      const qtyRequired = Math.max(1, Number(component[1]) || 1)
+      const componentQty = qty * qtyRequired
+      restoreProductStock(componentProductId, componentQty, null, variantLabel, null)
+    }
+  }
+
+  if (params.returnType === 'void') {
+    db.run('UPDATE sales SET status = ? WHERE id = ? AND business_id = ?', ['VOID', params.saleId, params.businessId])
+  }
+
+  const effectiveRefund = computedRefund
+  db.run('UPDATE sale_returns SET total_refund = ? WHERE id = ?', [effectiveRefund, params.reversalId])
+
+  if (resolvedCustomerId && effectiveRefund > 0) {
     const customerResult = db.exec(
       'SELECT COALESCE(credit_balance, 0) FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
       [resolvedCustomerId, params.businessId]
@@ -1671,7 +1790,7 @@ function applySaleReversalCommon(params: {
     sale_id: params.saleId,
     return_type: params.returnType,
     total_refund: effectiveRefund,
-    item_count: (params.items || []).length,
+    item_count: appliedItemCount,
     note: params.note || null,
   })
   db.run(

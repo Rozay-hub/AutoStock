@@ -44,8 +44,31 @@ export function ReportsScreen() {
 
     // Sales count + revenue
     const salesRow = getOne<{ c: number; t: number }>(
-      `SELECT COUNT(*) as c, COALESCE(SUM(total), 0) as t FROM sales WHERE business_id = ? AND created_at >= ?`,
-      [businessId, startDate]
+      `WITH refund_totals AS (
+         SELECT sale_id, COALESCE(SUM(total_refund), 0) AS refunded_total
+         FROM sale_returns
+         WHERE business_id = ? AND return_type = 'refund'
+         GROUP BY sale_id
+       ),
+       void_sales AS (
+         SELECT DISTINCT sale_id
+         FROM sale_returns
+         WHERE business_id = ? AND return_type = 'void'
+       )
+       SELECT
+         COALESCE(SUM(CASE WHEN vs.sale_id IS NULL THEN 1 ELSE 0 END), 0) as c,
+         COALESCE(SUM(
+           CASE
+             WHEN vs.sale_id IS NOT NULL THEN 0
+             WHEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0)) > 0 THEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0))
+             ELSE 0
+           END
+         ), 0) as t
+       FROM sales s
+       LEFT JOIN refund_totals rt ON rt.sale_id = s.id
+       LEFT JOIN void_sales vs ON vs.sale_id = s.id
+       WHERE s.business_id = ? AND s.created_at >= ?`,
+      [businessId, businessId, businessId, startDate]
     );
     const count = salesRow?.c ?? 0;
     const rev = salesRow?.t ?? 0;
@@ -55,27 +78,118 @@ export function ReportsScreen() {
 
     // Profit: revenue - cost
     const profitRow = getOne<{ rev: number; cost: number }>(
-      `SELECT COALESCE(SUM(si.subtotal), 0) as rev, COALESCE(SUM(si.cost_total), 0) as cost
-       FROM sale_items si JOIN sales s ON si.sale_id = s.id
+      `WITH return_item_totals AS (
+         SELECT sri.sale_item_id,
+                COALESCE(SUM(sri.subtotal), 0) AS returned_subtotal,
+                COALESCE(SUM(sri.cost_total), 0) AS returned_cost_total
+         FROM sale_return_items sri
+         JOIN sale_returns sr ON sr.id = sri.return_id
+         WHERE sr.business_id = ? AND sr.return_type = 'refund'
+         GROUP BY sri.sale_item_id
+       ),
+       void_sales AS (
+         SELECT DISTINCT sale_id
+         FROM sale_returns
+         WHERE business_id = ? AND return_type = 'void'
+       )
+       SELECT
+         COALESCE(SUM(
+           CASE
+             WHEN vs.sale_id IS NOT NULL THEN 0
+             WHEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) > 0 THEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0))
+             ELSE 0
+           END
+         ), 0) as rev,
+         COALESCE(SUM(
+           CASE
+             WHEN vs.sale_id IS NOT NULL THEN 0
+             WHEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0)) > 0 THEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0))
+             ELSE 0
+           END
+         ), 0) as cost
+       FROM sale_items si
+       JOIN sales s ON si.sale_id = s.id
+       LEFT JOIN return_item_totals ri ON ri.sale_item_id = si.id
+       LEFT JOIN void_sales vs ON vs.sale_id = s.id
        WHERE s.business_id = ? AND s.created_at >= ?`,
-      [businessId, startDate]
+      [businessId, businessId, businessId, startDate]
     );
     setProfit((profitRow?.rev ?? 0) - (profitRow?.cost ?? 0));
 
     // Payment breakdown
     const payRows = query<PaymentRow>(
-      `SELECT payment_method, COUNT(*) as c, SUM(total) as t FROM sales WHERE business_id = ? AND created_at >= ? GROUP BY payment_method`,
-      [businessId, startDate]
+      `WITH refund_totals AS (
+         SELECT sale_id, COALESCE(SUM(total_refund), 0) AS refunded_total
+         FROM sale_returns
+         WHERE business_id = ? AND return_type = 'refund'
+         GROUP BY sale_id
+       ),
+       void_sales AS (
+         SELECT DISTINCT sale_id
+         FROM sale_returns
+         WHERE business_id = ? AND return_type = 'void'
+       )
+       SELECT
+         s.payment_method,
+         COALESCE(SUM(CASE WHEN vs.sale_id IS NULL THEN 1 ELSE 0 END), 0) as c,
+         COALESCE(SUM(
+           CASE
+             WHEN vs.sale_id IS NOT NULL THEN 0
+             WHEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0)) > 0 THEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0))
+             ELSE 0
+           END
+         ), 0) as t
+       FROM sales s
+       LEFT JOIN refund_totals rt ON rt.sale_id = s.id
+       LEFT JOIN void_sales vs ON vs.sale_id = s.id
+       WHERE s.business_id = ? AND s.created_at >= ?
+       GROUP BY s.payment_method`,
+      [businessId, businessId, businessId, startDate]
     );
     setPayments(payRows);
 
     // Top products
     const topRows = query<TopProduct>(
-      `SELECT si.item_name, SUM(si.quantity) as total_qty, SUM(si.subtotal) as total_revenue
-       FROM sale_items si JOIN sales s ON si.sale_id = s.id
+      `WITH return_item_totals AS (
+         SELECT sri.sale_item_id,
+                COALESCE(SUM(sri.quantity), 0) AS returned_qty,
+                COALESCE(SUM(sri.subtotal), 0) AS returned_subtotal
+         FROM sale_return_items sri
+         JOIN sale_returns sr ON sr.id = sri.return_id
+         WHERE sr.business_id = ? AND sr.return_type = 'refund'
+         GROUP BY sri.sale_item_id
+       ),
+       void_sales AS (
+         SELECT DISTINCT sale_id
+         FROM sale_returns
+         WHERE business_id = ? AND return_type = 'void'
+       )
+       SELECT
+         si.item_name,
+         SUM(
+           CASE
+             WHEN vs.sale_id IS NOT NULL THEN 0
+             WHEN (COALESCE(si.quantity, 0) - COALESCE(ri.returned_qty, 0)) > 0 THEN (COALESCE(si.quantity, 0) - COALESCE(ri.returned_qty, 0))
+             ELSE 0
+           END
+         ) as total_qty,
+         SUM(
+           CASE
+             WHEN vs.sale_id IS NOT NULL THEN 0
+             WHEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) > 0 THEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0))
+             ELSE 0
+           END
+         ) as total_revenue
+       FROM sale_items si
+       JOIN sales s ON si.sale_id = s.id
+       LEFT JOIN return_item_totals ri ON ri.sale_item_id = si.id
+       LEFT JOIN void_sales vs ON vs.sale_id = s.id
        WHERE s.business_id = ? AND s.created_at >= ?
-       GROUP BY si.item_name ORDER BY total_qty DESC LIMIT 5`,
-      [businessId, startDate]
+       GROUP BY si.item_name
+       HAVING total_revenue > 0
+       ORDER BY total_qty DESC
+       LIMIT 5`,
+      [businessId, businessId, businessId, startDate]
     );
     setTopProducts(topRows);
   }, [businessId, period]);
