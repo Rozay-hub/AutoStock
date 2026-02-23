@@ -508,12 +508,13 @@ function extractQuickKpi(payload: ReportPayload | undefined, quickKpiLabel: stri
 }
 
 function humanize(text: string): string {
-  return text
+  const label = text
     .replace(/([A-Z])/g, ' $1')
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^./, (c) => c.toUpperCase());
+  return label.replace(/\bPct\b/gi, '%');
 }
 
 function formatValue(value: any, key = '', currency = 'NGN'): string {

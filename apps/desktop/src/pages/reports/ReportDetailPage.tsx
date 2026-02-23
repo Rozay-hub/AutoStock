@@ -510,12 +510,13 @@ function toDateText(date: Date): string {
 }
 
 function humanizeKey(value: string): string {
-  return value
+  const label = value
     .replace(/([A-Z])/g, ' $1')
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^./, (char) => char.toUpperCase())
+  return label.replace(/\bPct\b/gi, '%')
 }
 
 function formatValue(value: any, key = '', currency = 'NGN'): string {
