@@ -862,7 +862,7 @@ export class ReportsService {
       });
     }
 
-    return snapshots.sort((a, b) => b.inventoryValue - a.inventoryValue);
+    return this.dropLegacyBaseRows(snapshots).sort((a, b) => b.inventoryValue - a.inventoryValue);
   }
 
   private buildTurnoverSnapshots(params: {
@@ -1035,7 +1035,7 @@ export class ReportsService {
       });
     }
 
-    return snapshots.sort((a, b) => b.turnoverRate - a.turnoverRate);
+    return this.dropLegacyBaseRows(snapshots).sort((a, b) => b.turnoverRate - a.turnoverRate);
   }
 
   private toTurnoverTableRow(row: TurnoverSnapshot) {
@@ -1092,6 +1092,12 @@ export class ReportsService {
 
   private skuKey(productId: string, variantId: string | null): string {
     return variantId ? `variant:${variantId}` : `product:${productId}`;
+  }
+
+  private dropLegacyBaseRows<T extends { productId: string; variantId: string | null }>(rows: T[]): T[] {
+    const productsWithVariantRows = new Set(rows.filter((row) => !!row.variantId).map((row) => row.productId));
+    if (!productsWithVariantRows.size) return rows;
+    return rows.filter((row) => !(row.variantId === null && productsWithVariantRows.has(row.productId)));
   }
 
   private formatSku(productId: string, variantId: string | null, variantLabel: string | null): string {
