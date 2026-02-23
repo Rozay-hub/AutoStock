@@ -306,7 +306,9 @@ export class ReportsService {
       .sort((a, b) => b.value - a.value);
 
     const deadStock = skuTable.filter(
-      (row) => row.days_since_sold === null || (typeof row.days_since_sold === 'number' && row.days_since_sold >= deadDays),
+      (row) =>
+        row.qty_on_hand > 0 &&
+        (row.days_since_sold === null || (typeof row.days_since_sold === 'number' && row.days_since_sold >= deadDays)),
     );
 
     return {
@@ -364,17 +366,22 @@ export class ReportsService {
     const totalAvgInventory = turnoverRows.reduce((sum, row) => sum + Math.max(row.avgInventory, 0), 0);
     const overallTurnover = totalAvgInventory > 0 ? totalUnitsSold / totalAvgInventory : 0;
 
-    const deadStock = turnoverRows.filter(
-      (row) => row.daysSinceSold === null || (typeof row.daysSinceSold === 'number' && row.daysSinceSold >= deadDays),
+    const deadStockAll = turnoverRows.filter(
+      (row) =>
+        row.closingQty > 0 &&
+        (row.daysSinceSold === null || (typeof row.daysSinceSold === 'number' && row.daysSinceSold >= deadDays)),
     );
-    const fastMoving = turnoverRows
-      .filter((row) => !deadStock.includes(row) && row.turnoverRate >= 1)
-      .sort((a, b) => b.turnoverRate - a.turnoverRate)
-      .slice(0, 30);
-    const slowMoving = turnoverRows
-      .filter((row) => !deadStock.includes(row) && row.closingQty > 0 && row.turnoverRate < 1)
-      .sort((a, b) => a.turnoverRate - b.turnoverRate)
-      .slice(0, 30);
+    const deadStockKeys = new Set(deadStockAll.map((row) => this.skuKey(row.productId, row.variantId)));
+    const activeStockRows = turnoverRows.filter(
+      (row) => row.closingQty > 0 && !deadStockKeys.has(this.skuKey(row.productId, row.variantId)),
+    );
+
+    const fastMovingAll = activeStockRows.filter((row) => row.turnoverRate >= 1).sort((a, b) => b.turnoverRate - a.turnoverRate);
+    const slowMovingAll = activeStockRows.filter((row) => row.turnoverRate < 1).sort((a, b) => a.turnoverRate - b.turnoverRate);
+
+    const fastMoving = fastMovingAll.slice(0, 30);
+    const slowMoving = slowMovingAll.slice(0, 30);
+    const deadStock = deadStockAll.sort((a, b) => (b.daysSinceSold || 0) - (a.daysSinceSold || 0));
 
     return {
       meta: this.buildMeta('turnover', generatedAt, {
@@ -385,9 +392,9 @@ export class ReportsService {
       }),
       kpis: {
         overallTurnover: this.round(overallTurnover),
-        fastMovingCount: fastMoving.length,
-        slowMovingCount: slowMoving.length,
-        deadStockCount: deadStock.length,
+        fastMovingCount: fastMovingAll.length,
+        slowMovingCount: slowMovingAll.length,
+        deadStockCount: deadStockAll.length,
       },
       series: {
         turnoverBySku: turnoverRows
@@ -401,9 +408,7 @@ export class ReportsService {
       tables: {
         fastMoving: fastMoving.map((row) => this.toTurnoverTableRow(row)),
         slowMoving: slowMoving.map((row) => this.toTurnoverTableRow(row)),
-        deadStock: deadStock
-          .sort((a, b) => (b.daysSinceSold || 0) - (a.daysSinceSold || 0))
-          .map((row) => this.toTurnoverTableRow(row)),
+        deadStock: deadStock.map((row) => this.toTurnoverTableRow(row)),
       },
     };
   }
