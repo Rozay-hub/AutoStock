@@ -148,6 +148,7 @@ function runMigrations(): void {
   applyMigrationIfNeeded('018_dedupe_customers_and_lock_name_uniqueness_phase2', applyMigration018)
   applyMigrationIfNeeded('019_returns_audit_backup_devices_phase4to7', applyMigration019)
   applyMigrationIfNeeded('020_sales_status_for_voids', applyMigration020)
+  applyMigrationIfNeeded('021_report_snapshots_v5', applyMigration021)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -1356,6 +1357,31 @@ function applyMigration020(): void {
       SELECT DISTINCT sale_id
       FROM sale_returns
       WHERE return_type = 'void'
+    )
+  `)
+}
+
+function applyMigration021(): void {
+  if (!db) return
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS report_snapshots (
+      id TEXT PRIMARY KEY,
+      report_type TEXT NOT NULL,
+      filter_hash TEXT NOT NULL,
+      generated_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `)
+  db.run('CREATE INDEX IF NOT EXISTS idx_report_snapshots_lookup ON report_snapshots(report_type, filter_hash, generated_at DESC)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_report_snapshots_type_created ON report_snapshots(report_type, created_at DESC)')
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS report_filter_state (
+      report_type TEXT PRIMARY KEY,
+      filters_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     )
   `)
 }

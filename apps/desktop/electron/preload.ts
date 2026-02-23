@@ -104,6 +104,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     listOnline: () => ipcRenderer.invoke('devices:list-online'),
     revokeOnline: (deviceId: string, reason?: string) => ipcRenderer.invoke('devices:revoke-online', { deviceId, reason }),
   },
+
+  reports: {
+    get: (path: string) => ipcRenderer.invoke('reports:get', { path }),
+  },
 })
 
 // TypeScript type declarations
@@ -153,6 +157,9 @@ declare global {
       devices: {
         listOnline: () => Promise<{ success: boolean; data?: any[]; error?: string }>
         revokeOnline: (deviceId: string, reason?: string) => Promise<{ success: boolean; data?: any; error?: string }>
+      }
+      reports: {
+        get: (path: string) => Promise<{ success: boolean; data?: any; error?: string }>
       }
     }
   }

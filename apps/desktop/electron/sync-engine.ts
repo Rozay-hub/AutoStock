@@ -2673,6 +2673,22 @@ async function fetchWithAuthRefresh(path: string, init: RequestInit, timeoutMs: 
   return response
 }
 
+export async function fetchReportOnline(pathWithQuery: string): Promise<any> {
+  const response = await fetchWithAuthRefresh(pathWithQuery, {
+    method: 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+  }, 60000)
+
+  if (!response.ok) {
+    const err: any = await response.json().catch(() => ({ message: 'Failed to fetch report' }))
+    throw new Error(err.message || `Failed to fetch report (${response.status})`)
+  }
+
+  return response.json()
+}
+
 export async function listRegisteredDevicesOnline(): Promise<any[]> {
   const response = await fetchWithAuthRefresh('/auth/devices', {
     method: 'GET',

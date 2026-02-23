@@ -56,6 +56,7 @@ import {
   setTokens,
   clearTokens,
   getApiBaseUrl,
+  fetchReportOnline,
 } from './sync-engine'
 
 let mainWindow: typeof BrowserWindow.prototype | null = null
@@ -653,6 +654,15 @@ ipcMain.handle('devices:revoke-online', async (_event: any, { deviceId, reason }
   try {
     const result = await revokeDeviceOnline(deviceId, reason)
     return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('reports:get', async (_event: any, { path }: { path: string }) => {
+  try {
+    const data = await fetchReportOnline(path)
+    return { success: true, data }
   } catch (error: any) {
     return { success: false, error: error.message }
   }

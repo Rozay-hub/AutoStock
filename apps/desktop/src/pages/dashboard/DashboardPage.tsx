@@ -242,7 +242,7 @@ export function DashboardPage() {
           </div>
         </Card>
 
-        <Link to="/reports?range=week">
+        <Link to="/reports/revenue">
           <Card className="h-full border border-primary-100 bg-primary-50 hover:border-primary-200 transition-colors">
             <div className="space-y-2">
               <p className="text-xs uppercase tracking-widest text-primary-600">Reports</p>
@@ -309,7 +309,7 @@ export function DashboardPage() {
               <h2 className="text-lg font-semibold text-gray-900">Top Revenue Products (Week)</h2>
               <p className="text-sm text-gray-500">Highest revenue contributors</p>
             </div>
-            <Link to="/reports?range=week" className="text-sm text-primary-600 font-medium">
+            <Link to="/reports/revenue" className="text-sm text-primary-600 font-medium">
               View report
             </Link>
           </div>
@@ -358,7 +358,7 @@ export function DashboardPage() {
               <h2 className="text-lg font-semibold text-gray-900">Top Revenue Products (Month)</h2>
               <p className="text-sm text-gray-500">Highest revenue contributors</p>
             </div>
-            <Link to="/reports?range=month" className="text-sm text-primary-600 font-medium">
+            <Link to="/reports/revenue" className="text-sm text-primary-600 font-medium">
               View report
             </Link>
           </div>

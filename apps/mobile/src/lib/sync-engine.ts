@@ -244,6 +244,55 @@ async function tryRefreshToken(): Promise<boolean> {
   }
 }
 
+export async function fetchWithAuth(path: string, init?: RequestInit): Promise<any> {
+  let token = await getAccessToken();
+  if (!token) {
+    throw new Error('Not authenticated');
+  }
+
+  const doFetch = async (accessToken: string) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      return await fetch(`${getApiUrl()}${path}`, {
+        method: init?.method || 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(init?.headers as Record<string, string> | undefined),
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: init?.body,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
+  let res = await doFetch(token);
+  if (res.status === 401) {
+    const refreshed = await tryRefreshToken();
+    if (!refreshed) {
+      await clearTokens();
+      notifySessionInvalidated('Authentication expired');
+      throw new Error('Authentication expired');
+    }
+    token = await getAccessToken();
+    if (!token) {
+      throw new Error('Authentication expired');
+    }
+    res = await doFetch(token);
+  }
+
+  if (!res.ok) {
+    const err: any = await res.json().catch(() => ({ message: `Request failed (${res.status})` }));
+    throw new Error(err.message || `Request failed (${res.status})`);
+  }
+
+  lastKnownOnline = true;
+  return res.json();
+}
+
 // ============================================
 // Core Sync
 // ============================================

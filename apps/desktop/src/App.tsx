@@ -31,7 +31,8 @@ import { DevicesPage } from '@/pages/settings/DevicesPage'
 import { BackupRestorePage } from '@/pages/settings/BackupRestorePage'
 
 // Reports
-import { ReportsPage } from '@/pages/reports/ReportsPage'
+import { ReportsCenterPage } from '@/pages/reports/ReportsCenterPage'
+import { ReportDetailPage } from '@/pages/reports/ReportDetailPage'
 
 // Reconciliation
 import { ReconciliationPage } from '@/pages/reconciliation/ReconciliationPage'
@@ -123,8 +124,8 @@ export default function App() {
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/inventory/engine-types" element={<EngineTypesPage />} />
               <Route path="/reconciliation" element={<ReconciliationPage />} />
-              <Route path="/reports" element={<Navigate to="/reports/valuation" replace />} />
-              <Route path="/reports/valuation" element={<ReportsPage />} />
+              <Route path="/reports" element={<ReportsCenterPage />} />
+              <Route path="/reports/:reportType" element={<ReportDetailPage />} />
               <Route path="/settings/business" element={<BusinessSettingsPage />} />
               <Route path="/settings/payment" element={<PaymentSettingsPage />} />
               <Route path="/settings/employees" element={<EmployeesPage />} />

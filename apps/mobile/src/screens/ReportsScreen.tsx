@@ -1,431 +1,544 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  TextInput,
+} from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { query } from '../lib/db';
-import { formatNaira } from '../lib/currency';
 import { colorTokens, typographyTokens } from '../theme/tokens';
+import { formatNaira } from '../lib/currency';
+import {
+  fetchReportOnline,
+  REPORT_CARDS,
+  REPORT_CARD_MAP,
+  type DatePreset,
+  type ReportFilters,
+  type ReportType,
+} from '../lib/reports';
+import {
+  getFilterHash,
+  getFilterState,
+  getLatestSnapshot,
+  getLatestSnapshotsByType,
+  saveFilterState,
+  saveSnapshot,
+  type ReportPayload,
+} from '../lib/report-cache';
 
-type GroupMode = 'engine' | 'category';
+type ScreenMode = 'center' | 'detail';
 
-interface VariantSnapshotRow {
-  variant_id: string;
-  product_id: string;
-  engine_group: string;
-  category_group: string;
-  current_qty: number;
-  avg_cost: number;
+interface OptionRow {
+  id: string;
+  name: string;
 }
 
-interface LogDeltaRow {
-  variant_id: string;
-  product_id: string;
-  created_at: string;
-  qty_delta: number;
-}
+const PRESETS: Array<{ value: DatePreset; label: string }> = [
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'last7', label: 'Last 7' },
+  { value: 'last30', label: 'Last 30' },
+  { value: 'thisMonth', label: 'This Month' },
+  { value: 'lastMonth', label: 'Last Month' },
+  { value: 'custom', label: 'Custom' },
+];
 
-interface GroupSummary {
-  key: string;
-  assetValue: number;
-  negativeImpact: number;
-  netAssetValue: number;
-}
-
-const PERIODS = [
-  { key: '7d', label: '7 days', days: 7 },
-  { key: '30d', label: '30 days', days: 30 },
-  { key: '90d', label: '90 days', days: 90 },
-] as const;
-
-function roundCurrency(value: number): number {
-  return Number((Number.isFinite(value) ? value : 0).toFixed(2));
-}
+const CATEGORY_FILTERS = ['', 'main', 'conrod', 'other', 'set'];
 
 export function ReportsScreen() {
   const { businessId } = useAuth();
-  const { width } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const pagerRef = useRef<ScrollView | null>(null);
-
-  const [periodIndex, setPeriodIndex] = useState(1);
-  const [groupMode, setGroupMode] = useState<GroupMode>('engine');
-  const [includeNegative, setIncludeNegative] = useState(true);
-  const [loading, setLoading] = useState(true);
-  const [rows, setRows] = useState<VariantSnapshotRow[]>([]);
-  const [logRows, setLogRows] = useState<LogDeltaRow[]>([]);
-
-  const selectedPeriod = PERIODS[periodIndex];
-  const cardWidth = Math.max(260, width - 48);
-
-  const bounds = useMemo(() => {
-    const now = new Date();
-    const rangeEnd = new Date(now);
-    rangeEnd.setHours(23, 59, 59, 999);
-
-    const rangeStart = new Date(rangeEnd);
-    rangeStart.setDate(rangeStart.getDate() - selectedPeriod.days + 1);
-    rangeStart.setHours(0, 0, 0, 0);
-
-    const previousEnd = new Date(rangeStart.getTime() - 1);
-    const previousStart = new Date(previousEnd);
-    previousStart.setDate(previousStart.getDate() - selectedPeriod.days + 1);
-    previousStart.setHours(0, 0, 0, 0);
-
-    return {
-      rangeStartIso: rangeStart.toISOString(),
-      rangeEndIso: rangeEnd.toISOString(),
-      previousStartIso: previousStart.toISOString(),
-      previousEndIso: previousEnd.toISOString(),
-    };
-  }, [selectedPeriod.days]);
-
-  const loadValuation = useCallback(() => {
-    if (!businessId) return;
-    setLoading(true);
-
-    const variantRows = query<VariantSnapshotRow>(
-      `SELECT
-         pv.variant_id,
-         pv.product_id,
-         COALESCE(e.name, 'General') AS engine_group,
-         CASE
-           WHEN p.type = 'main' THEN 'Main Bearing'
-           WHEN p.type = 'conrod' THEN 'Conrod Bearing'
-           ELSE 'Other'
-         END AS category_group,
-         COALESCE(pv.quantity, 0) AS current_qty,
-         COALESCE(NULLIF(p.cost_price, 0), 0) AS avg_cost
-       FROM product_variants pv
-       JOIN products p ON p.id = pv.product_id
-       LEFT JOIN engine_types e ON e.id = p.engine_type_id
-       WHERE pv.business_id = ?
-         AND p.is_active = 1
-         AND pv.is_active = 1`,
-      [businessId]
-    );
-
-    const movementRows = query<LogDeltaRow>(
-      `SELECT
-         COALESCE(il.variant_id, '') AS variant_id,
-         il.product_id,
-         il.created_at,
-         COALESCE(il.new_quantity, 0) - COALESCE(il.previous_quantity, 0) AS qty_delta
-       FROM inventory_logs il
-       JOIN products p ON p.id = il.product_id
-       WHERE p.business_id = ?
-         AND datetime(il.created_at) > datetime(?)`,
-      [businessId, bounds.previousEndIso]
-    );
-
-    setRows(variantRows);
-    setLogRows(movementRows);
-    setLoading(false);
-  }, [businessId, bounds.previousEndIso]);
+  const [mode, setMode] = useState<ScreenMode>('center');
+  const [selectedType, setSelectedType] = useState<ReportType | null>(null);
+  const [filters, setFilters] = useState<ReportFilters>(defaultFilters());
+  const [loading, setLoading] = useState(false);
+  const [payload, setPayload] = useState<ReportPayload | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [products, setProducts] = useState<OptionRow[]>([]);
+  const [customers, setCustomers] = useState<OptionRow[]>([]);
+  const [centerSnapshots, setCenterSnapshots] = useState<Record<string, any>>({});
 
   useEffect(() => {
-    loadValuation();
-  }, [loadValuation]);
+    if (!businessId) return;
+    loadCenterCards();
+    loadFilterOptions();
+  }, [businessId]);
 
-  const deltaMaps = useMemo(() => {
-    const sinceRangeEnd = new Map<string, number>();
-    const sincePreviousEnd = new Map<string, number>();
-    const rangeEnd = new Date(bounds.rangeEndIso).getTime();
-    const previousEnd = new Date(bounds.previousEndIso).getTime();
+  const tableEntries = useMemo(() => Object.entries(payload?.tables || {}), [payload]);
 
-    for (const row of logRows) {
-      const key = row.variant_id || `product:${row.product_id}`;
-      const createdAt = new Date(row.created_at).getTime();
-      const delta = Number(row.qty_delta || 0);
+  const loadCenterCards = () => {
+    setCenterSnapshots(getLatestSnapshotsByType());
+  };
 
-      if (createdAt > rangeEnd) {
-        sinceRangeEnd.set(key, (sinceRangeEnd.get(key) || 0) + delta);
-      }
-      if (createdAt > previousEnd) {
-        sincePreviousEnd.set(key, (sincePreviousEnd.get(key) || 0) + delta);
-      }
-    }
-
-    return { sinceRangeEnd, sincePreviousEnd };
-  }, [logRows, bounds.rangeEndIso, bounds.previousEndIso]);
-
-  const aggregate = useCallback((which: 'current' | 'previous') => {
-    const map = new Map<string, GroupSummary>();
-    const deltaMap = which === 'current' ? deltaMaps.sinceRangeEnd : deltaMaps.sincePreviousEnd;
-
-    for (const row of rows) {
-      const key = row.variant_id || `product:${row.product_id}`;
-      const qty = Number(row.current_qty || 0) - (deltaMap.get(key) || 0);
-      const cost = Number(row.avg_cost || 0);
-      const groupKey = (groupMode === 'engine' ? row.engine_group : row.category_group) || 'Uncategorized';
-
-      const current = map.get(groupKey) || {
-        key: groupKey,
-        assetValue: 0,
-        negativeImpact: 0,
-        netAssetValue: 0,
-      };
-
-      current.assetValue += Math.max(qty, 0) * cost;
-      current.negativeImpact += Math.abs(Math.min(qty, 0)) * cost;
-      map.set(groupKey, current);
-    }
-
-    return [...map.values()].map((row) => {
-      const negativeImpact = includeNegative ? row.negativeImpact : 0;
-      return {
-        ...row,
-        assetValue: roundCurrency(row.assetValue),
-        negativeImpact: roundCurrency(negativeImpact),
-        netAssetValue: roundCurrency(row.assetValue - negativeImpact),
-      };
-    }).sort((a, b) => b.assetValue - a.assetValue || a.key.localeCompare(b.key));
-  }, [rows, groupMode, includeNegative, deltaMaps]);
-
-  const currentRows = useMemo(() => aggregate('current'), [aggregate]);
-  const previousRows = useMemo(() => aggregate('previous'), [aggregate]);
-
-  const currentTotals = useMemo(() => {
-    const assetValue = currentRows.reduce((sum, row) => sum + row.assetValue, 0);
-    const negativeImpact = currentRows.reduce((sum, row) => sum + row.negativeImpact, 0);
-    return {
-      assetValue: roundCurrency(assetValue),
-      negativeImpact: roundCurrency(negativeImpact),
-      netAssetValue: roundCurrency(assetValue - negativeImpact),
-      oversoldGroups: currentRows.filter((row) => row.negativeImpact > 0).length,
-    };
-  }, [currentRows]);
-
-  const previousNet = useMemo(() => {
-    const assetValue = previousRows.reduce((sum, row) => sum + row.assetValue, 0);
-    const negativeImpact = previousRows.reduce((sum, row) => sum + row.negativeImpact, 0);
-    return roundCurrency(assetValue - negativeImpact);
-  }, [previousRows]);
-
-  const navChange = useMemo(() => {
-    if (previousNet === 0) return 0;
-    return roundCurrency(((currentTotals.netAssetValue - previousNet) / Math.abs(previousNet)) * 100);
-  }, [currentTotals.netAssetValue, previousNet]);
-
-  const maxStackValue = useMemo(() => {
-    return Math.max(
-      1,
-      ...currentRows.map((row) => Math.abs(row.assetValue) + Math.abs(row.negativeImpact))
+  const loadFilterOptions = () => {
+    if (!businessId) return;
+    const productRows = query<OptionRow>(
+      `SELECT id, name
+       FROM products
+       WHERE business_id = ? AND is_active = 1
+       ORDER BY name
+       LIMIT 50`,
+      [businessId]
     );
-  }, [currentRows]);
-
-  const handleSwipeEnd = (offsetX: number) => {
-    const nextIndex = Math.max(0, Math.min(PERIODS.length - 1, Math.round(offsetX / cardWidth)));
-    setPeriodIndex(nextIndex);
+    const customerRows = query<OptionRow>(
+      `SELECT id, name
+       FROM customers
+       WHERE business_id = ? AND is_active = 1
+       ORDER BY name
+       LIMIT 50`,
+      [businessId]
+    );
+    setProducts(productRows);
+    setCustomers(customerRows);
   };
 
-  const jumpToPeriod = (index: number) => {
-    setPeriodIndex(index);
-    pagerRef.current?.scrollTo({ x: index * cardWidth, animated: true });
+  const openReport = async (reportType: ReportType) => {
+    const saved = getFilterState<ReportFilters>(reportType);
+    const nextFilters = saved || defaultFilters();
+    setSelectedType(reportType);
+    setFilters(nextFilters);
+    setMode('detail');
+    await loadReport(reportType, nextFilters);
   };
+
+  const applyPreset = (preset: DatePreset) => {
+    const range = presetToRange(preset);
+    setFilters((current) => ({
+      ...current,
+      preset,
+      start: range.start,
+      end: range.end,
+    }));
+  };
+
+  const resetFilters = async () => {
+    if (!selectedType) return;
+    const next = defaultFilters();
+    setFilters(next);
+    await loadReport(selectedType, next);
+  };
+
+  const applyFilters = async () => {
+    if (!selectedType) return;
+    await loadReport(selectedType, filters);
+  };
+
+  const loadReport = async (reportType: ReportType, nextFilters: ReportFilters) => {
+    setLoading(true);
+    setBanner(null);
+
+    const filterHash = await getFilterHash({
+      reportType,
+      start: nextFilters.start,
+      end: nextFilters.end,
+      categoryId: nextFilters.categoryId || null,
+      productId: nextFilters.productId || null,
+      customerId: nextFilters.customerId || null,
+      branchId: nextFilters.branchId || null,
+      deadDays: nextFilters.deadDays,
+    });
+
+    try {
+      const onlinePayload = await fetchReportOnline(reportType, nextFilters);
+      setPayload(onlinePayload);
+      saveSnapshot(reportType, filterHash, onlinePayload);
+      saveFilterState(reportType, nextFilters);
+      setBanner(null);
+      loadCenterCards();
+      return;
+    } catch (error) {
+      console.warn('[Reports] refresh failed:', error);
+    } finally {
+      setLoading(false);
+    }
+
+    const exact = getLatestSnapshot(reportType, filterHash);
+    if (exact?.payload) {
+      setPayload(exact.payload);
+      saveFilterState(reportType, nextFilters);
+      setBanner(`Offline: showing last saved report from ${new Date(exact.generatedAt).toLocaleString()}`);
+      return;
+    }
+
+    const latest = getLatestSnapshot(reportType);
+    if (latest?.payload) {
+      setPayload(latest.payload);
+      saveFilterState(reportType, nextFilters);
+      setBanner(`Could not refresh. Showing last saved report from ${new Date(latest.generatedAt).toLocaleString()}`);
+      return;
+    }
+
+    setPayload(null);
+    setBanner('Could not refresh and no cached snapshot exists yet.');
+  };
+
+  if (mode === 'center') {
+    return (
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
+        <Text style={styles.title}>Reports Center</Text>
+        <Text style={styles.subtitle}>Open a report to fetch live data and keep an offline snapshot.</Text>
+
+        {REPORT_CARDS.map((card) => {
+          const snapshot = centerSnapshots[card.type];
+          return (
+            <TouchableOpacity
+              key={card.type}
+              style={styles.card}
+              activeOpacity={0.85}
+              onPress={() => {
+                void openReport(card.type);
+              }}
+            >
+              <Text style={styles.cardTitle}>{card.name}</Text>
+              <Text style={styles.cardDesc}>{card.description}</Text>
+              <View style={styles.kpiBox}>
+                <Text style={styles.kpiLabel}>{card.quickKpiLabel}</Text>
+                <Text style={styles.kpiValue}>{extractQuickKpi(snapshot?.payload)}</Text>
+                <Text style={styles.kpiMeta}>
+                  Last updated: {snapshot?.generatedAt ? new Date(snapshot.generatedAt).toLocaleString() : 'No snapshot'}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    );
+  }
+
+  const card = selectedType ? REPORT_CARD_MAP[selectedType] : null;
+  if (!card || !selectedType) {
+    return null;
+  }
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={[styles.container, { paddingTop: 16, paddingBottom: insets.bottom + 20 }]}
-      showsVerticalScrollIndicator={false}
-    >
-      <Text style={styles.title}>Inventory Valuation</Text>
-      <Text style={styles.subtitle}>Mobile analytics snapshot for warehouse operations</Text>
+    <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
+      <TouchableOpacity onPress={() => setMode('center')}>
+        <Text style={styles.backLink}>Back to Reports Center</Text>
+      </TouchableOpacity>
+      <Text style={styles.title}>{card.name}</Text>
+      <Text style={styles.subtitle}>{card.description}</Text>
 
-      <View style={styles.tabRow}>
-        {PERIODS.map((period, index) => (
-          <TouchableOpacity
-            key={period.key}
-            style={[styles.tab, periodIndex === index && styles.tabActive]}
-            onPress={() => jumpToPeriod(index)}
-          >
-            <Text style={[styles.tabText, periodIndex === index && styles.tabTextActive]}>{period.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <ScrollView
-        ref={pagerRef}
-        horizontal
-        pagingEnabled
-        snapToInterval={cardWidth}
-        decelerationRate="fast"
-        showsHorizontalScrollIndicator={false}
-        onMomentumScrollEnd={(event) => handleSwipeEnd(event.nativeEvent.contentOffset.x)}
-      >
-        {PERIODS.map((period) => (
-          <View key={period.key} style={[styles.rangeCard, { width: cardWidth }]}>
-            <Text style={styles.rangeTitle}>{period.label} window</Text>
-            <Text style={styles.rangeMeta}>From {bounds.rangeStartIso.slice(0, 10)} to {bounds.rangeEndIso.slice(0, 10)}</Text>
-            <Text style={styles.rangeMeta}>Swipe left or right to change date range</Text>
-          </View>
-        ))}
-      </ScrollView>
-
-      <View style={styles.switchRow}>
-        <View style={styles.modeSwitch}>
-          <TouchableOpacity style={[styles.modeBtn, groupMode === 'engine' && styles.modeBtnActive]} onPress={() => setGroupMode('engine')}>
-            <Text style={[styles.modeBtnText, groupMode === 'engine' && styles.modeBtnTextActive]}>Engine</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.modeBtn, groupMode === 'category' && styles.modeBtnActive]} onPress={() => setGroupMode('category')}>
-            <Text style={[styles.modeBtnText, groupMode === 'category' && styles.modeBtnTextActive]}>Category</Text>
-          </TouchableOpacity>
+      {banner ? (
+        <View style={styles.banner}>
+          <Text style={styles.bannerText}>{banner}</Text>
         </View>
-        <TouchableOpacity style={[styles.negToggle, includeNegative && styles.negToggleActive]} onPress={() => setIncludeNegative((value) => !value)}>
-          <Text style={[styles.negToggleText, includeNegative && styles.negToggleTextActive]}>
-            {includeNegative ? 'Negatives On' : 'Negatives Off'}
-          </Text>
-        </TouchableOpacity>
-      </View>
+      ) : null}
 
-      {loading ? (
-        <View style={styles.skeletonWrap}>
-          <View style={styles.skeletonCard} />
-          <View style={styles.skeletonCard} />
-          <View style={styles.skeletonChart} />
-        </View>
-      ) : (
-        <>
-          <View style={styles.kpiGrid}>
-            <View style={styles.kpiCard}>
-              <Text style={styles.kpiLabel}>Net Asset Value</Text>
-              <Text style={styles.kpiValue}>{formatNaira(currentTotals.netAssetValue)}</Text>
-              <Text style={[styles.kpiDelta, navChange >= 0 ? styles.kpiDeltaUp : styles.kpiDeltaDown]}>
-                {navChange >= 0 ? '+' : ''}{navChange.toFixed(2)}% vs previous
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Filters</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
+          {PRESETS.map((preset) => (
+            <TouchableOpacity
+              key={preset.value}
+              style={[styles.chip, filters.preset === preset.value && styles.chipActive]}
+              onPress={() => applyPreset(preset.value)}
+            >
+              <Text style={[styles.chipText, filters.preset === preset.value && styles.chipTextActive]}>
+                {preset.label}
               </Text>
-            </View>
-            <View style={[styles.kpiCard, styles.kpiCardDanger]}>
-              <Text style={styles.kpiLabel}>Negative Impact</Text>
-              <Text style={[styles.kpiValue, styles.kpiValueDanger]}>{formatNaira(currentTotals.negativeImpact)}</Text>
-              <Text style={styles.kpiMeta}>{currentTotals.oversoldGroups} oversold group(s)</Text>
-            </View>
-          </View>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
 
-          <View style={styles.chartCard}>
-            <Text style={styles.chartTitle}>Stacked valuation bars</Text>
-            {currentRows.map((row) => {
-              const widthPercent = Math.max(6, Math.round(((Math.abs(row.assetValue) + Math.abs(row.negativeImpact)) / maxStackValue) * 100));
-              const total = row.assetValue + row.negativeImpact;
-              const assetFlex = Math.max(1, Math.round((Math.abs(row.assetValue) / Math.max(total, 1)) * 100));
-              const negativeFlex = Math.max(1, Math.round((Math.abs(row.negativeImpact) / Math.max(total, 1)) * 100));
-              return (
-                <View key={row.key} style={styles.chartRow}>
-                  <View style={styles.chartHeader}>
-                    <Text style={styles.chartLabel}>{row.key}</Text>
-                    <Text style={styles.chartValue}>{formatNaira(row.netAssetValue)}</Text>
-                  </View>
-                  <View style={styles.stackTrack}>
-                    <View style={[styles.stackBar, { width: `${widthPercent}%` }]}>
-                      <View style={[styles.stackAsset, { flex: assetFlex }]} />
-                      <View style={[styles.stackNegative, { flex: negativeFlex }]} />
-                    </View>
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        </>
-      )}
+        <TextInput
+          style={styles.input}
+          value={filters.start}
+          onChangeText={(text) => setFilters((current) => ({ ...current, start: text, preset: 'custom' }))}
+          placeholder="Start (YYYY-MM-DD)"
+        />
+        <TextInput
+          style={styles.input}
+          value={filters.end}
+          onChangeText={(text) => setFilters((current) => ({ ...current, end: text, preset: 'custom' }))}
+          placeholder="End (YYYY-MM-DD)"
+        />
+        <TextInput
+          style={styles.input}
+          value={String(filters.deadDays)}
+          keyboardType="number-pad"
+          onChangeText={(text) =>
+            setFilters((current) => ({
+              ...current,
+              deadDays: Number(text) > 0 ? Number(text) : 90,
+            }))
+          }
+          placeholder="Dead stock days"
+        />
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
+          {CATEGORY_FILTERS.map((category) => (
+            <TouchableOpacity
+              key={category || 'all'}
+              style={[styles.chip, filters.categoryId === category && styles.chipActive]}
+              onPress={() => setFilters((current) => ({ ...current, categoryId: category }))}
+            >
+              <Text style={[styles.chipText, filters.categoryId === category && styles.chipTextActive]}>
+                {category || 'All categories'}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
+          {[{ id: '', name: 'All products' }, ...products.slice(0, 12)].map((product) => (
+            <TouchableOpacity
+              key={product.id || 'all-products'}
+              style={[styles.chip, filters.productId === product.id && styles.chipActive]}
+              onPress={() => setFilters((current) => ({ ...current, productId: product.id }))}
+            >
+              <Text style={[styles.chipText, filters.productId === product.id && styles.chipTextActive]}>
+                {product.name}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
+          {[{ id: '', name: 'All customers' }, ...customers.slice(0, 12)].map((customer) => (
+            <TouchableOpacity
+              key={customer.id || 'all-customers'}
+              style={[styles.chip, filters.customerId === customer.id && styles.chipActive]}
+              onPress={() => setFilters((current) => ({ ...current, customerId: customer.id }))}
+            >
+              <Text style={[styles.chipText, filters.customerId === customer.id && styles.chipTextActive]}>
+                {customer.name}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
+        <View style={styles.buttonRow}>
+          <TouchableOpacity style={styles.primaryBtn} onPress={() => void applyFilters()} disabled={loading}>
+            <Text style={styles.primaryBtnText}>{loading ? 'Loading...' : 'Apply'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => void resetFilters()} disabled={loading}>
+            <Text style={styles.secondaryBtnText}>Reset</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.secondaryBtn, styles.disabledBtn]} disabled>
+            <Text style={styles.secondaryBtnText}>Export (Desktop only)</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {payload?.kpis ? (
+        <View style={styles.kpiGrid}>
+          {Object.entries(payload.kpis).map(([key, value]) => (
+            <View key={key} style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>{humanize(key)}</Text>
+              <Text style={styles.kpiValue}>{formatValue(value)}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {tableEntries.map(([name, rows]) => (
+        <TableCard key={name} name={name} rows={rows} />
+      ))}
     </ScrollView>
   );
 }
 
+function TableCard({ name, rows }: { name: string; rows: any[] }) {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const headers = Object.keys(rows[0] || {});
+  const numericKey = headers.find((header) => typeof rows[0][header] === 'number') || null;
+  const maxValue = numericKey
+    ? Math.max(1, ...rows.map((row) => (typeof row[numericKey] === 'number' ? Math.abs(row[numericKey]) : 0)))
+    : 1;
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.sectionTitle}>{humanize(name)}</Text>
+      {rows.slice(0, 40).map((row, index) => (
+        <View key={`${name}-${index}`} style={styles.row}>
+          <Text style={styles.rowLabel}>
+            {headers.slice(0, 2).map((header) => formatValue(row[header])).join(' | ')}
+          </Text>
+          {numericKey && typeof row[numericKey] === 'number' ? (
+            <View style={styles.barWrap}>
+              <Text style={styles.rowValue}>{formatValue(row[numericKey])}</Text>
+              <View style={styles.track}>
+                <View
+                  style={[
+                    styles.bar,
+                    { width: `${Math.min(100, Math.max(4, (Math.abs(row[numericKey]) / maxValue) * 100))}%` },
+                  ]}
+                />
+              </View>
+            </View>
+          ) : null}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function defaultFilters(): ReportFilters {
+  const range = presetToRange('last30');
+  return {
+    preset: 'last30',
+    start: range.start,
+    end: range.end,
+    categoryId: '',
+    productId: '',
+    customerId: '',
+    branchId: '',
+    deadDays: 90,
+  };
+}
+
+function presetToRange(preset: DatePreset): { start: string; end: string } {
+  const now = new Date();
+  const today = toDateText(now);
+  if (preset === 'today') return { start: today, end: today };
+  if (preset === 'yesterday') {
+    const prev = new Date(now);
+    prev.setDate(prev.getDate() - 1);
+    const text = toDateText(prev);
+    return { start: text, end: text };
+  }
+  if (preset === 'last7') {
+    const start = new Date(now);
+    start.setDate(start.getDate() - 6);
+    return { start: toDateText(start), end: today };
+  }
+  if (preset === 'last30') {
+    const start = new Date(now);
+    start.setDate(start.getDate() - 29);
+    return { start: toDateText(start), end: today };
+  }
+  if (preset === 'thisMonth') {
+    return { start: toDateText(new Date(now.getFullYear(), now.getMonth(), 1)), end: today };
+  }
+  if (preset === 'lastMonth') {
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), 0);
+    return { start: toDateText(start), end: toDateText(end) };
+  }
+  return { start: today, end: today };
+}
+
+function toDateText(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function extractQuickKpi(payload?: ReportPayload): string {
+  if (!payload?.kpis) return '--';
+  const entries = Object.entries(payload.kpis);
+  if (!entries.length) return '--';
+  const firstNumeric = entries.find(([, value]) => typeof value === 'number');
+  if (!firstNumeric) return String(entries[0][1] ?? '--');
+  const value = Number(firstNumeric[1]);
+  if (!Number.isFinite(value)) return '--';
+  if (Math.abs(value) >= 1000) return formatNaira(value);
+  return value.toLocaleString();
+}
+
+function humanize(text: string): string {
+  return text
+    .replace(/([A-Z])/g, ' $1')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
+function formatValue(value: any): string {
+  if (value === null || value === undefined || value === '') return '--';
+  if (typeof value === 'number') {
+    return Number.isInteger(value)
+      ? value.toLocaleString()
+      : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+  return String(value);
+}
+
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: colorTokens.surfaceBase },
-  container: { paddingHorizontal: 24, gap: 12 },
-  title: { fontSize: typographyTokens.heading, fontWeight: '700', color: colorTokens.textPrimary },
+  container: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 24, gap: 12 },
+  backLink: { color: colorTokens.brandPrimary, fontSize: typographyTokens.meta, fontWeight: '700' },
+  title: { fontSize: typographyTokens.sectionHeading, color: colorTokens.textPrimary, fontWeight: '700' },
   subtitle: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
-  tabRow: {
-    flexDirection: 'row',
+  card: {
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
-    borderRadius: 12,
-    overflow: 'hidden',
+    borderRadius: 14,
     backgroundColor: colorTokens.panelSurface,
-  },
-  tab: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  tabActive: { backgroundColor: colorTokens.brandPrimary },
-  tabText: { fontSize: typographyTokens.meta, fontWeight: '600', color: colorTokens.textMuted },
-  tabTextActive: { color: '#ffffff' },
-  rangeCard: {
-    borderWidth: 1,
-    borderColor: colorTokens.borderDefault,
-    borderRadius: 12,
     padding: 14,
-    marginRight: 8,
-    backgroundColor: colorTokens.panelSurface,
-  },
-  rangeTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary },
-  rangeMeta: { marginTop: 4, fontSize: typographyTokens.meta, color: colorTokens.textMuted },
-  switchRow: { marginTop: 4, flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
-  modeSwitch: {
-    flex: 1,
-    flexDirection: 'row',
-    borderWidth: 1,
-    borderColor: colorTokens.borderDefault,
-    borderRadius: 10,
-    overflow: 'hidden',
-    backgroundColor: colorTokens.panelSurface,
-  },
-  modeBtn: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  modeBtnActive: { backgroundColor: colorTokens.brandPrimary },
-  modeBtnText: { color: colorTokens.textMuted, fontWeight: '600', fontSize: typographyTokens.meta },
-  modeBtnTextActive: { color: '#ffffff' },
-  negToggle: {
-    minWidth: 120,
-    minHeight: 44,
-    borderWidth: 1,
-    borderColor: colorTokens.borderDefault,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colorTokens.panelSurface,
-    paddingHorizontal: 12,
-  },
-  negToggleActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eaf2ff' },
-  negToggleText: { color: colorTokens.textMuted, fontWeight: '600', fontSize: typographyTokens.meta },
-  negToggleTextActive: { color: colorTokens.brandPrimary },
-  kpiGrid: { flexDirection: 'row', gap: 10 },
-  kpiCard: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: colorTokens.borderDefault,
-    borderRadius: 12,
-    padding: 12,
-    backgroundColor: colorTokens.panelSurface,
-  },
-  kpiCardDanger: { borderColor: '#fecaca', backgroundColor: '#fff1f2' },
-  kpiLabel: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
-  kpiValue: { marginTop: 4, fontSize: typographyTokens.heading, fontWeight: '700', color: colorTokens.textPrimary },
-  kpiValueDanger: { color: colorTokens.danger },
-  kpiMeta: { marginTop: 4, fontSize: typographyTokens.meta, color: colorTokens.textMuted },
-  kpiDelta: { marginTop: 4, fontSize: typographyTokens.meta, fontWeight: '700' },
-  kpiDeltaUp: { color: colorTokens.success },
-  kpiDeltaDown: { color: colorTokens.danger },
-  chartCard: {
-    borderWidth: 1,
-    borderColor: colorTokens.borderDefault,
-    borderRadius: 12,
-    padding: 12,
-    backgroundColor: colorTokens.panelSurface,
     gap: 10,
   },
-  chartTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary },
-  chartRow: { gap: 4 },
-  chartHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  chartLabel: { fontSize: typographyTokens.meta, color: colorTokens.textPrimary, fontWeight: '600' },
-  chartValue: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, fontWeight: '600' },
-  stackTrack: {
-    width: '100%',
-    height: 14,
-    borderRadius: 999,
-    backgroundColor: '#f1f5f9',
-    overflow: 'hidden',
+  cardTitle: { fontSize: typographyTokens.body, color: colorTokens.textPrimary, fontWeight: '700' },
+  cardDesc: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
+  sectionTitle: { fontSize: typographyTokens.body, color: colorTokens.textPrimary, fontWeight: '700' },
+  kpiBox: {
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
+    borderRadius: 12,
+    padding: 10,
+    backgroundColor: '#f8fafc',
   },
-  stackBar: { height: 14, borderRadius: 999, overflow: 'hidden', flexDirection: 'row' },
-  stackAsset: { backgroundColor: colorTokens.brandPrimary },
-  stackNegative: { backgroundColor: colorTokens.danger },
-  skeletonWrap: { gap: 10 },
-  skeletonCard: { height: 92, borderRadius: 12, backgroundColor: '#e2e8f0' },
-  skeletonChart: { height: 220, borderRadius: 12, backgroundColor: '#e2e8f0' },
+  kpiLabel: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
+  kpiValue: { fontSize: typographyTokens.heading, color: colorTokens.textPrimary, fontWeight: '700', marginTop: 2 },
+  kpiMeta: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 2 },
+  banner: {
+    borderWidth: 1,
+    borderColor: '#fcd34d',
+    backgroundColor: '#fffbeb',
+    borderRadius: 12,
+    padding: 10,
+  },
+  bannerText: { fontSize: typographyTokens.meta, color: '#92400e', fontWeight: '600' },
+  chipRow: { marginTop: 2 },
+  chip: {
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    marginRight: 8,
+    backgroundColor: '#ffffff',
+  },
+  chipActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eaf2ff' },
+  chipText: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, fontWeight: '600' },
+  chipTextActive: { color: colorTokens.brandPrimary },
+  input: {
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: typographyTokens.body,
+    color: colorTokens.textPrimary,
+    backgroundColor: '#ffffff',
+  },
+  buttonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
+  primaryBtn: { backgroundColor: colorTokens.brandPrimary, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  primaryBtnText: { color: '#ffffff', fontWeight: '700', fontSize: typographyTokens.meta },
+  secondaryBtn: {
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: '#ffffff',
+  },
+  secondaryBtnText: { color: colorTokens.textPrimary, fontWeight: '700', fontSize: typographyTokens.meta },
+  disabledBtn: { opacity: 0.6 },
+  kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  kpiCard: {
+    width: '48%',
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
+    borderRadius: 12,
+    padding: 10,
+    backgroundColor: colorTokens.panelSurface,
+  },
+  row: { paddingVertical: 8, borderTopWidth: 1, borderTopColor: colorTokens.borderDefault, gap: 4 },
+  rowLabel: { fontSize: typographyTokens.meta, color: colorTokens.textPrimary, fontWeight: '600' },
+  barWrap: { gap: 4 },
+  rowValue: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, fontWeight: '700' },
+  track: { width: '100%', height: 8, backgroundColor: '#e2e8f0', borderRadius: 999, overflow: 'hidden' },
+  bar: { height: 8, backgroundColor: colorTokens.brandPrimary, borderRadius: 999 },
 });

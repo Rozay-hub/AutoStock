@@ -245,8 +245,8 @@ export function DashboardScreen({ navigation }: any) {
         />
         <QuickActionCard
           icon="bar-chart-outline"
-          title="Inventory Valuation"
-          subtitle="Open valuation report"
+          title="Reports Center"
+          subtitle="Open advanced reports"
           onPress={() => navigation.navigate('Reports')}
         />
       </View>

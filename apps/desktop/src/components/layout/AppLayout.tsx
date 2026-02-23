@@ -326,7 +326,7 @@ export function AppLayout() {
             {isOwner && (
               <>
                 <NavItem to="/reconciliation" icon={<ReconcileIcon />} label="Reconciliation" />
-                <NavItem to="/reports/valuation" icon={<ReportsIcon />} label="Reports" />
+                <NavItem to="/reports" icon={<ReportsIcon />} label="Reports" />
                 <NavItem to="/customers" icon={<CustomersIcon />} label="Customers" />
 
                 <NavGroup icon={<SettingsIcon />} label="Settings">

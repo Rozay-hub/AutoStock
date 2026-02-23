@@ -1,0 +1,466 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { Button, Card, Input, Select } from '@/components/ui'
+import { useAuthStore } from '@/store/authStore'
+import { query } from '@/lib/db'
+import {
+  ensureReportCacheTables,
+  getFilterHash,
+  getFilterState,
+  getLatestSnapshot,
+  saveFilterState,
+  saveSnapshot,
+  type ReportPayload,
+} from '@/lib/reportCache'
+import { fetchReportOnline } from '@/lib/reportsApi'
+import { REPORT_CARD_MAP, type DatePreset, type ReportFilters, type ReportType } from './reportCatalog'
+
+interface OptionRow {
+  id: string
+  name: string
+}
+
+const PRESET_OPTIONS: Array<{ value: DatePreset; label: string }> = [
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'last7', label: 'Last 7 days' },
+  { value: 'last30', label: 'Last 30 days' },
+  { value: 'thisMonth', label: 'This Month' },
+  { value: 'lastMonth', label: 'Last Month' },
+  { value: 'custom', label: 'Custom' },
+]
+
+const CATEGORY_OPTIONS = [
+  { value: '', label: 'All categories' },
+  { value: 'main', label: 'Main' },
+  { value: 'conrod', label: 'Conrod' },
+  { value: 'other', label: 'Other' },
+  { value: 'set', label: 'Set' },
+]
+
+export function ReportDetailPage() {
+  const { reportType } = useParams<{ reportType: ReportType }>()
+  const report = reportType ? REPORT_CARD_MAP[reportType] : null
+  const navigate = useNavigate()
+  const { business } = useAuthStore()
+
+  const [products, setProducts] = useState<OptionRow[]>([])
+  const [customers, setCustomers] = useState<OptionRow[]>([])
+  const [filters, setFilters] = useState<ReportFilters>(defaultFilters())
+  const [loading, setLoading] = useState(false)
+  const [payload, setPayload] = useState<ReportPayload | null>(null)
+  const [banner, setBanner] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!reportType || !report) return
+    void initialize()
+  }, [reportType, report, business?.id])
+
+  const initialize = async () => {
+    if (!reportType || !report || !business?.id) return
+    await ensureReportCacheTables()
+    await loadOptions()
+    const persisted = await getFilterState(reportType)
+    const initialFilters = persisted || defaultFilters()
+    setFilters(initialFilters)
+    await loadReport(initialFilters)
+  }
+
+  const loadOptions = async () => {
+    if (!business?.id) return
+    try {
+      const [productRows, customerRows] = await Promise.all([
+        query<OptionRow>(
+          `SELECT id, name
+           FROM products
+           WHERE business_id = ? AND is_active = 1
+           ORDER BY name
+           LIMIT 200`,
+          [business.id],
+        ),
+        query<OptionRow>(
+          `SELECT id, name
+           FROM customers
+           WHERE business_id = ? AND is_active = 1
+           ORDER BY name
+           LIMIT 200`,
+          [business.id],
+        ),
+      ])
+      setProducts(productRows)
+      setCustomers(customerRows)
+    } catch (error) {
+      console.error('Failed to load report filter options:', error)
+      setProducts([])
+      setCustomers([])
+    }
+  }
+
+  const onPresetChange = (preset: DatePreset) => {
+    const range = presetToRange(preset)
+    setFilters((current) => ({
+      ...current,
+      preset,
+      start: range.start,
+      end: range.end,
+    }))
+  }
+
+  const onApply = async () => {
+    await loadReport(filters)
+  }
+
+  const onReset = async () => {
+    const reset = defaultFilters()
+    setFilters(reset)
+    await loadReport(reset)
+  }
+
+  const loadReport = async (nextFilters: ReportFilters) => {
+    if (!reportType || !report) return
+    setLoading(true)
+    setBanner(null)
+
+    const hashInput = {
+      reportType,
+      start: nextFilters.start,
+      end: nextFilters.end,
+      categoryId: nextFilters.categoryId || null,
+      productId: nextFilters.productId || null,
+      customerId: nextFilters.customerId || null,
+      branchId: nextFilters.branchId || null,
+      deadDays: nextFilters.deadDays,
+    }
+    const filterHash = await getFilterHash(hashInput)
+
+    try {
+      const nextPayload = await fetchReportOnline(reportType, nextFilters)
+      setPayload(nextPayload)
+      await saveSnapshot(reportType, filterHash, nextPayload)
+      await saveFilterState(reportType, nextFilters)
+      setBanner(null)
+      return
+    } catch (error: any) {
+      console.warn(`Report refresh failed for ${reportType}:`, error)
+    } finally {
+      setLoading(false)
+    }
+
+    const cachedExact = await getLatestSnapshot(reportType, filterHash)
+    if (cachedExact?.payload) {
+      setPayload(cachedExact.payload)
+      await saveFilterState(reportType, nextFilters)
+      setBanner(`Offline: showing last saved report from ${new Date(cachedExact.generatedAt).toLocaleString()}.`)
+      return
+    }
+
+    const cachedAny = await getLatestSnapshot(reportType)
+    if (cachedAny?.payload) {
+      setPayload(cachedAny.payload)
+      await saveFilterState(reportType, nextFilters)
+      setBanner(
+        `Could not refresh with current filters. Offline: showing last saved report from ${new Date(cachedAny.generatedAt).toLocaleString()}.`,
+      )
+      return
+    }
+
+    setPayload(null)
+    setBanner('Could not refresh and no cached snapshot is available yet.')
+  }
+
+  const tableEntries = useMemo(() => Object.entries(payload?.tables || {}), [payload])
+
+  const exportCsv = () => {
+    if (!tableEntries.length) {
+      alert('No table data available for export.')
+      return
+    }
+
+    const sections: string[] = []
+    for (const [tableName, rows] of tableEntries) {
+      if (!Array.isArray(rows) || rows.length === 0) continue
+      const headers = Object.keys(rows[0])
+      sections.push(`# ${tableName}`)
+      sections.push(headers.join(','))
+      for (const row of rows) {
+        sections.push(
+          headers
+            .map((key) => {
+              const value = row[key]
+              const text = value === null || value === undefined ? '' : String(value)
+              return `"${text.replace(/"/g, '""')}"`
+            })
+            .join(','),
+        )
+      }
+      sections.push('')
+    }
+
+    if (!sections.length) {
+      alert('No table data available for export.')
+      return
+    }
+
+    const blob = new Blob([sections.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${reportType}-${filters.start}-to-${filters.end}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  if (!reportType || !report) {
+    return (
+      <Card>
+        <p className="text-body text-danger-600">Invalid report type.</p>
+        <Button className="mt-3" onClick={() => navigate('/reports')}>
+          Back to Reports Center
+        </Button>
+      </Card>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <button className="text-sm font-medium text-primary-600" onClick={() => navigate('/reports')}>
+            Back to Reports Center
+          </button>
+          <h1 className="text-section text-text-primary">{report.name}</h1>
+          <p className="text-body text-slate-600">{report.description}</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={() => void loadReport(filters)} loading={loading}>
+            Refresh
+          </Button>
+          <Button variant="secondary" onClick={exportCsv} disabled={!payload}>
+            Export CSV
+          </Button>
+        </div>
+      </div>
+
+      {banner && (
+        <Card className="border-warning-500 bg-warning-50">
+          <p className="text-sm font-medium text-amber-700">{banner}</p>
+        </Card>
+      )}
+
+      <Card>
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-4">
+          <Select
+            label="Date Range"
+            value={filters.preset}
+            onChange={(event) => onPresetChange(event.target.value as DatePreset)}
+            options={PRESET_OPTIONS}
+          />
+          <Input
+            label="Start"
+            type="date"
+            value={filters.start}
+            onChange={(event) => setFilters((current) => ({ ...current, start: event.target.value, preset: 'custom' }))}
+          />
+          <Input
+            label="End"
+            type="date"
+            value={filters.end}
+            onChange={(event) => setFilters((current) => ({ ...current, end: event.target.value, preset: 'custom' }))}
+          />
+          <Input
+            label="Dead Stock Days"
+            type="number"
+            min={1}
+            value={String(filters.deadDays)}
+            onChange={(event) =>
+              setFilters((current) => ({
+                ...current,
+                deadDays: Number(event.target.value) > 0 ? Number(event.target.value) : 90,
+              }))
+            }
+          />
+          <Select
+            label="Category"
+            value={filters.categoryId}
+            onChange={(event) => setFilters((current) => ({ ...current, categoryId: event.target.value }))}
+            options={CATEGORY_OPTIONS}
+          />
+          <Select
+            label="Product"
+            value={filters.productId}
+            onChange={(event) => setFilters((current) => ({ ...current, productId: event.target.value }))}
+            options={[{ value: '', label: 'All products' }, ...products.map((row) => ({ value: row.id, label: row.name }))]}
+          />
+          <Select
+            label="Customer"
+            value={filters.customerId}
+            onChange={(event) => setFilters((current) => ({ ...current, customerId: event.target.value }))}
+            options={[{ value: '', label: 'All customers' }, ...customers.map((row) => ({ value: row.id, label: row.name }))]}
+          />
+          <Input
+            label="Branch / Location"
+            value={filters.branchId}
+            onChange={(event) => setFilters((current) => ({ ...current, branchId: event.target.value }))}
+            placeholder="Optional branch id"
+          />
+        </div>
+        <div className="mt-4 flex gap-2">
+          <Button onClick={() => void onApply()} loading={loading}>
+            Apply
+          </Button>
+          <Button variant="secondary" onClick={() => void onReset()} disabled={loading}>
+            Reset
+          </Button>
+        </div>
+      </Card>
+
+      {payload?.kpis && (
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+          {Object.entries(payload.kpis).map(([key, value]) => (
+            <Card key={key}>
+              <p className="text-meta uppercase tracking-[0.08em] text-slate-500">{humanizeKey(key)}</p>
+              <p className="mt-2 text-2xl font-semibold text-text-primary">{formatValue(value)}</p>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {!payload && !loading && (
+        <Card>
+          <p className="text-body text-slate-600">No data available yet. Apply filters and refresh.</p>
+        </Card>
+      )}
+
+      {tableEntries.map(([tableName, rows]) => (
+        <ReportTable key={tableName} tableName={tableName} rows={rows} />
+      ))}
+    </div>
+  )
+}
+
+function ReportTable({ tableName, rows }: { tableName: string; rows: any[] }) {
+  if (!Array.isArray(rows) || rows.length === 0) return null
+
+  const headers = Object.keys(rows[0] || {})
+  const numericKey = headers.find((header) => typeof rows[0][header] === 'number') || null
+  const maxNumeric = numericKey
+    ? Math.max(1, ...rows.map((row) => (typeof row[numericKey] === 'number' ? Math.abs(row[numericKey]) : 0)))
+    : 1
+
+  return (
+    <Card>
+      <h3 className="text-section text-text-primary">{humanizeKey(tableName)}</h3>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full">
+          <thead>
+            <tr className="border-b border-border">
+              {headers.map((header) => (
+                <th key={header} className="px-2 py-2 text-left text-xs uppercase tracking-[0.08em] text-slate-500">
+                  {humanizeKey(header)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, idx) => (
+              <tr key={`${tableName}-${idx}`} className="border-b border-slate-100">
+                {headers.map((header) => {
+                  const value = row[header]
+                  if (numericKey === header && typeof value === 'number') {
+                    const width = Math.min(100, Math.max(3, (Math.abs(value) / maxNumeric) * 100))
+                    return (
+                      <td key={header} className="px-2 py-2 text-sm text-slate-700">
+                        <div className="flex items-center gap-2">
+                          <span>{formatValue(value)}</span>
+                          <div className="h-2 w-24 rounded-full bg-slate-200">
+                            <div className="h-2 rounded-full bg-primary-600" style={{ width: `${width}%` }} />
+                          </div>
+                        </div>
+                      </td>
+                    )
+                  }
+                  return (
+                    <td key={header} className="px-2 py-2 text-sm text-slate-700">
+                      {formatValue(value)}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  )
+}
+
+function defaultFilters(): ReportFilters {
+  const range = presetToRange('last30')
+  return {
+    preset: 'last30',
+    start: range.start,
+    end: range.end,
+    categoryId: '',
+    productId: '',
+    customerId: '',
+    branchId: '',
+    deadDays: 90,
+  }
+}
+
+function presetToRange(preset: DatePreset): { start: string; end: string } {
+  const now = new Date()
+  const today = toDateText(now)
+
+  if (preset === 'today') {
+    return { start: today, end: today }
+  }
+  if (preset === 'yesterday') {
+    const yesterday = new Date(now)
+    yesterday.setDate(yesterday.getDate() - 1)
+    const text = toDateText(yesterday)
+    return { start: text, end: text }
+  }
+  if (preset === 'last7') {
+    const start = new Date(now)
+    start.setDate(start.getDate() - 6)
+    return { start: toDateText(start), end: today }
+  }
+  if (preset === 'last30') {
+    const start = new Date(now)
+    start.setDate(start.getDate() - 29)
+    return { start: toDateText(start), end: today }
+  }
+  if (preset === 'thisMonth') {
+    const start = new Date(now.getFullYear(), now.getMonth(), 1)
+    return { start: toDateText(start), end: today }
+  }
+  if (preset === 'lastMonth') {
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+    const end = new Date(now.getFullYear(), now.getMonth(), 0)
+    return { start: toDateText(start), end: toDateText(end) }
+  }
+  return { start: today, end: today }
+}
+
+function toDateText(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+}
+
+function humanizeKey(value: string): string {
+  return value
+    .replace(/([A-Z])/g, ' $1')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^./, (char) => char.toUpperCase())
+}
+
+function formatValue(value: any): string {
+  if (value === null || value === undefined || value === '') return '--'
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+  }
+  return String(value)
+}
+

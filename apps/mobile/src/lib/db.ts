@@ -175,6 +175,19 @@ const SCHEMA_STATEMENTS = [
     user_profile_json TEXT NOT NULL, password_hash TEXT NOT NULL, last_online_login TEXT NOT NULL,
     refresh_token_encrypted TEXT, access_token_encrypted TEXT, token_expires_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS report_snapshots (
+    id TEXT PRIMARY KEY,
+    report_type TEXT NOT NULL,
+    filter_hash TEXT NOT NULL,
+    generated_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS report_filter_state (
+    report_type TEXT PRIMARY KEY,
+    filters_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
 
   // Indexes
   'CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id)',
@@ -196,6 +209,8 @@ const SCHEMA_STATEMENTS = [
   'CREATE INDEX IF NOT EXISTS idx_sale_return_items_return ON sale_return_items(return_id)',
   'CREATE INDEX IF NOT EXISTS idx_audit_logs_business_created ON audit_logs(business_id, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_device_registry_local_business ON device_registry_local(business_id)',
+  'CREATE INDEX IF NOT EXISTS idx_report_snapshots_lookup ON report_snapshots(report_type, filter_hash, generated_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_report_snapshots_type_created ON report_snapshots(report_type, created_at DESC)',
 ];
 
 export function ensureSchema(): void {

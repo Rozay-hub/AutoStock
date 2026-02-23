@@ -4,6 +4,7 @@ import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { SyncModule } from './sync/sync.module';
 import { InvitesModule } from './invites/invites.module';
+import { ReportsModule } from './reports/reports.module';
 import {
   BusinessEntity,
   UserEntity,
@@ -40,6 +41,7 @@ import {
     AuthModule,
     SyncModule,
     InvitesModule,
+    ReportsModule,
   ],
   controllers: [AppController],
 })
