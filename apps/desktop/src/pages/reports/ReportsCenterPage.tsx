@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Card, Button } from '@/components/ui'
-import { formatNaira } from '@/lib/currency'
 import { ensureReportCacheTables, getLatestSnapshotsByType, type CachedSnapshot } from '@/lib/reportCache'
 import { REPORT_CARDS } from './reportCatalog'
 
@@ -46,7 +45,7 @@ export function ReportsCenterPage() {
         {REPORT_CARDS.map((card) => {
           const snapshot = snapshots[card.type]
           const lastUpdated = snapshot?.generatedAt
-          const quickKpi = extractQuickKpi(snapshot)
+          const quickKpi = extractQuickKpi(snapshot, card.quickKpiLabel)
 
           return (
             <Card key={card.type}>
@@ -74,7 +73,7 @@ export function ReportsCenterPage() {
   )
 }
 
-function extractQuickKpi(snapshot: CachedSnapshot | undefined): string {
+function extractQuickKpi(snapshot: CachedSnapshot | undefined, quickKpiLabel: string): string {
   if (!snapshot?.payload?.kpis) return '--'
   const entries = Object.entries(snapshot.payload.kpis)
   if (entries.length === 0) return '--'
@@ -85,7 +84,15 @@ function extractQuickKpi(snapshot: CachedSnapshot | undefined): string {
   }
   const value = Number(firstNumeric[1])
   if (!Number.isFinite(value)) return '--'
-  if (Math.abs(value) >= 1000) return formatNaira(value)
+  const likelyCurrency = /(revenue|profit|value|spend|amount|cost|price)/i.test(quickKpiLabel)
+  if (likelyCurrency) {
+    const currency = snapshot.payload.meta?.currency || 'NGN'
+    return new Intl.NumberFormat('en-NG', {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value)
+  }
   return value.toLocaleString()
 }
-

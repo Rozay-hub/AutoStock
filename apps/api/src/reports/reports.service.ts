@@ -534,12 +534,13 @@ export class ReportsService {
     >();
 
     for (const row of netItems) {
-      const customerKey = this.customerKey(row.customerId, row.customerName);
+      const customerName = this.normalizeCustomerName(row.customerName);
+      const customerKey = this.customerNameKey(customerName);
       const current = saleMap.get(row.saleId) || {
         saleId: row.saleId,
         customerKey,
         customerId: row.customerId,
-        customerName: row.customerName,
+        customerName,
         revenue: 0,
       };
       current.revenue += row.netRevenue;
@@ -550,7 +551,7 @@ export class ReportsService {
       string,
       {
         customer: string;
-        customerId: string | null;
+        customerIds: Set<string>;
         orderCount: number;
         spend: number;
       }
@@ -559,16 +560,25 @@ export class ReportsService {
     for (const sale of saleMap.values()) {
       const current = customerMap.get(sale.customerKey) || {
         customer: sale.customerName,
-        customerId: sale.customerId,
+        customerIds: new Set<string>(),
         orderCount: 0,
         spend: 0,
       };
+      if (sale.customerId) {
+        current.customerIds.add(sale.customerId);
+      }
       current.orderCount += 1;
       current.spend += sale.revenue;
       customerMap.set(sale.customerKey, current);
     }
 
-    const customers = [...customerMap.entries()].map(([key, value]) => ({ key, ...value }));
+    const customers = [...customerMap.entries()].map(([key, value]) => ({
+      key,
+      customer: value.customer,
+      customerId: value.customerIds.size === 1 ? [...value.customerIds][0] : null,
+      orderCount: value.orderCount,
+      spend: value.spend,
+    }));
     const totalCustomers = customers.length;
     const repeatCustomers = customers.filter((row) => row.orderCount > 1).length;
     const totalSpend = customers.reduce((sum, row) => sum + row.spend, 0);
@@ -1061,8 +1071,18 @@ export class ReportsService {
     return productId || `name:${productName.toLowerCase()}`;
   }
 
-  private customerKey(customerId: string | null, customerName: string): string {
-    return customerId || `name:${customerName.toLowerCase()}`;
+  private customerNameKey(customerName: string): string {
+    return `name:${customerName.toLowerCase()}`;
+  }
+
+  private normalizeCustomerName(rawName: string | null | undefined): string {
+    const normalized = (rawName || '').trim().replace(/\s+/g, ' ');
+    if (!normalized) return 'Walk-in';
+    const key = normalized.toLowerCase();
+    if (key === 'walk in' || key === 'walk-in' || key === 'walkin') {
+      return 'Walk-in';
+    }
+    return normalized;
   }
 
   private skuKey(productId: string, variantId: string | null): string {
@@ -1095,9 +1115,25 @@ export class ReportsService {
       ['90+', 0],
     ]);
 
+    const latestByCustomer = new Map<string, string | null>();
+
     for (const row of rows) {
       if (customerIdFilter && row.customerId !== customerIdFilter) continue;
-      const days = this.daysSince(row.lastPurchaseAt, referenceDate);
+      const customerKey = this.customerNameKey(this.normalizeCustomerName(row.customerName));
+      const existing = latestByCustomer.get(customerKey);
+      if (!existing) {
+        latestByCustomer.set(customerKey, row.lastPurchaseAt);
+        continue;
+      }
+      const existingMs = new Date(existing).getTime();
+      const nextMs = new Date(row.lastPurchaseAt).getTime();
+      if (Number.isFinite(nextMs) && (!Number.isFinite(existingMs) || nextMs > existingMs)) {
+        latestByCustomer.set(customerKey, row.lastPurchaseAt);
+      }
+    }
+
+    for (const lastPurchaseAt of latestByCustomer.values()) {
+      const days = this.daysSince(lastPurchaseAt, referenceDate);
       if (days === null) {
         bucketMap.set('90+', (bucketMap.get('90+') || 0) + 1);
         continue;

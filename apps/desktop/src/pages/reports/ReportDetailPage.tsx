@@ -50,6 +50,7 @@ export function ReportDetailPage() {
   const [loading, setLoading] = useState(false)
   const [payload, setPayload] = useState<ReportPayload | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
+  const [tableRowLimits, setTableRowLimits] = useState<Record<string, number>>({})
 
   useEffect(() => {
     if (!reportType || !report) return
@@ -169,6 +170,11 @@ export function ReportDetailPage() {
   }
 
   const tableEntries = useMemo(() => Object.entries(payload?.tables || {}), [payload])
+  const currency = payload?.meta?.currency || 'NGN'
+
+  useEffect(() => {
+    setTableRowLimits({})
+  }, [payload?.meta?.generatedAt, reportType])
 
   const exportCsv = () => {
     if (!tableEntries.length) {
@@ -319,7 +325,7 @@ export function ReportDetailPage() {
           {Object.entries(payload.kpis).map(([key, value]) => (
             <Card key={key}>
               <p className="text-meta uppercase tracking-[0.08em] text-slate-500">{humanizeKey(key)}</p>
-              <p className="mt-2 text-2xl font-semibold text-text-primary">{formatValue(value)}</p>
+              <p className="mt-2 text-2xl font-semibold text-text-primary">{formatValue(value, key, currency)}</p>
             </Card>
           ))}
         </div>
@@ -332,16 +338,52 @@ export function ReportDetailPage() {
       )}
 
       {tableEntries.map(([tableName, rows]) => (
-        <ReportTable key={tableName} tableName={tableName} rows={rows} />
+        <ReportTable
+          key={tableName}
+          tableName={tableName}
+          rows={rows}
+          currency={currency}
+          rowLimit={tableRowLimits[tableName] || DEFAULT_TABLE_ROWS}
+          onShowMore={() =>
+            setTableRowLimits((current) => ({
+              ...current,
+              [tableName]: Math.min(rows.length, (current[tableName] || DEFAULT_TABLE_ROWS) + TABLE_ROWS_STEP),
+            }))
+          }
+          onShowLess={() =>
+            setTableRowLimits((current) => ({
+              ...current,
+              [tableName]: DEFAULT_TABLE_ROWS,
+            }))
+          }
+        />
       ))}
     </div>
   )
 }
 
-function ReportTable({ tableName, rows }: { tableName: string; rows: any[] }) {
+const DEFAULT_TABLE_ROWS = 10
+const TABLE_ROWS_STEP = 10
+
+function ReportTable({
+  tableName,
+  rows,
+  currency,
+  rowLimit,
+  onShowMore,
+  onShowLess,
+}: {
+  tableName: string
+  rows: any[]
+  currency: string
+  rowLimit: number
+  onShowMore: () => void
+  onShowLess: () => void
+}) {
   if (!Array.isArray(rows) || rows.length === 0) return null
 
   const headers = Object.keys(rows[0] || {})
+  const visibleRows = rows.slice(0, rowLimit)
   const numericKey = headers.find((header) => typeof rows[0][header] === 'number') || null
   const maxNumeric = numericKey
     ? Math.max(1, ...rows.map((row) => (typeof row[numericKey] === 'number' ? Math.abs(row[numericKey]) : 0)))
@@ -362,7 +404,7 @@ function ReportTable({ tableName, rows }: { tableName: string; rows: any[] }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, idx) => (
+            {visibleRows.map((row, idx) => (
               <tr key={`${tableName}-${idx}`} className="border-b border-slate-100">
                 {headers.map((header) => {
                   const value = row[header]
@@ -371,7 +413,7 @@ function ReportTable({ tableName, rows }: { tableName: string; rows: any[] }) {
                     return (
                       <td key={header} className="px-2 py-2 text-sm text-slate-700">
                         <div className="flex items-center gap-2">
-                          <span>{formatValue(value)}</span>
+                          <span>{formatValue(value, header, currency)}</span>
                           <div className="h-2 w-24 rounded-full bg-slate-200">
                             <div className="h-2 rounded-full bg-primary-600" style={{ width: `${width}%` }} />
                           </div>
@@ -379,9 +421,10 @@ function ReportTable({ tableName, rows }: { tableName: string; rows: any[] }) {
                       </td>
                     )
                   }
+                  const display = formatValue(value, header, currency)
                   return (
                     <td key={header} className="px-2 py-2 text-sm text-slate-700">
-                      {formatValue(value)}
+                      <span title={String(value ?? '')}>{display}</span>
                     </td>
                   )
                 })}
@@ -390,6 +433,25 @@ function ReportTable({ tableName, rows }: { tableName: string; rows: any[] }) {
           </tbody>
         </table>
       </div>
+      {rows.length > DEFAULT_TABLE_ROWS && (
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <p className="text-xs text-slate-500">
+            Showing {Math.min(rowLimit, rows.length)} of {rows.length}
+          </p>
+          <div className="flex gap-2">
+            {rowLimit < rows.length && (
+              <Button variant="secondary" onClick={onShowMore}>
+                Show more
+              </Button>
+            )}
+            {rowLimit > DEFAULT_TABLE_ROWS && (
+              <Button variant="secondary" onClick={onShowLess}>
+                Show less
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     </Card>
   )
 }
@@ -456,11 +518,47 @@ function humanizeKey(value: string): string {
     .replace(/^./, (char) => char.toUpperCase())
 }
 
-function formatValue(value: any): string {
+function formatValue(value: any, key = '', currency = 'NGN'): string {
   if (value === null || value === undefined || value === '') return '--'
+  if (key.toLowerCase() === 'sku') {
+    return normalizeSku(String(value))
+  }
   if (typeof value === 'number') {
+    if (isPercentField(key)) {
+      return `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`
+    }
+    if (isCurrencyField(key)) {
+      return new Intl.NumberFormat('en-NG', {
+        style: 'currency',
+        currency,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(value)
+    }
     return Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { maximumFractionDigits: 2 })
   }
   return String(value)
 }
 
+function isCurrencyField(key: string): boolean {
+  return /(revenue|profit|cogs|cost|value|spend|amount|price)/i.test(key)
+}
+
+function isPercentField(key: string): boolean {
+  return /(margin|pct|percent|share)/i.test(key)
+}
+
+function normalizeSku(raw: string): string {
+  const parts = raw.split(':')
+  const base = parts[0] || raw
+  if (!looksLikeInternalId(base)) {
+    return raw
+  }
+  const compactBase = `ID-${base.slice(0, 8)}`
+  return parts.length > 1 ? `${compactBase}:${parts.slice(1).join(':')}` : compactBase
+}
+
+function looksLikeInternalId(value: string): boolean {
+  if (value.length < 20) return false
+  return /^[a-f0-9-]+$/i.test(value)
+}

@@ -10,7 +10,6 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { query } from '../lib/db';
 import { colorTokens, typographyTokens } from '../theme/tokens';
-import { formatNaira } from '../lib/currency';
 import {
   fetchReportOnline,
   REPORT_CARDS,
@@ -47,6 +46,8 @@ const PRESETS: Array<{ value: DatePreset; label: string }> = [
 ];
 
 const CATEGORY_FILTERS = ['', 'main', 'conrod', 'other', 'set'];
+const DEFAULT_TABLE_ROWS = 10;
+const TABLE_ROWS_STEP = 10;
 
 export function ReportsScreen() {
   const { businessId } = useAuth();
@@ -59,6 +60,7 @@ export function ReportsScreen() {
   const [products, setProducts] = useState<OptionRow[]>([]);
   const [customers, setCustomers] = useState<OptionRow[]>([]);
   const [centerSnapshots, setCenterSnapshots] = useState<Record<string, any>>({});
+  const [tableRowLimits, setTableRowLimits] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!businessId) return;
@@ -67,6 +69,11 @@ export function ReportsScreen() {
   }, [businessId]);
 
   const tableEntries = useMemo(() => Object.entries(payload?.tables || {}), [payload]);
+  const currency = payload?.meta?.currency || 'NGN';
+
+  useEffect(() => {
+    setTableRowLimits({});
+  }, [selectedType, payload?.meta?.generatedAt]);
 
   const loadCenterCards = () => {
     setCenterSnapshots(getLatestSnapshotsByType());
@@ -195,7 +202,7 @@ export function ReportsScreen() {
               <Text style={styles.cardDesc}>{card.description}</Text>
               <View style={styles.kpiBox}>
                 <Text style={styles.kpiLabel}>{card.quickKpiLabel}</Text>
-                <Text style={styles.kpiValue}>{extractQuickKpi(snapshot?.payload)}</Text>
+                <Text style={styles.kpiValue}>{extractQuickKpi(snapshot?.payload, card.quickKpiLabel)}</Text>
                 <Text style={styles.kpiMeta}>
                   Last updated: {snapshot?.generatedAt ? new Date(snapshot.generatedAt).toLocaleString() : 'No snapshot'}
                 </Text>
@@ -327,22 +334,55 @@ export function ReportsScreen() {
           {Object.entries(payload.kpis).map(([key, value]) => (
             <View key={key} style={styles.kpiCard}>
               <Text style={styles.kpiLabel}>{humanize(key)}</Text>
-              <Text style={styles.kpiValue}>{formatValue(value)}</Text>
+              <Text style={styles.kpiValue}>{formatValue(value, key, currency)}</Text>
             </View>
           ))}
         </View>
       ) : null}
 
       {tableEntries.map(([name, rows]) => (
-        <TableCard key={name} name={name} rows={rows} />
+        <TableCard
+          key={name}
+          name={name}
+          rows={rows}
+          currency={currency}
+          rowLimit={tableRowLimits[name] || DEFAULT_TABLE_ROWS}
+          onShowMore={() =>
+            setTableRowLimits((current) => ({
+              ...current,
+              [name]: Math.min(rows.length, (current[name] || DEFAULT_TABLE_ROWS) + TABLE_ROWS_STEP),
+            }))
+          }
+          onShowLess={() =>
+            setTableRowLimits((current) => ({
+              ...current,
+              [name]: DEFAULT_TABLE_ROWS,
+            }))
+          }
+        />
       ))}
     </ScrollView>
   );
 }
 
-function TableCard({ name, rows }: { name: string; rows: any[] }) {
+function TableCard({
+  name,
+  rows,
+  currency,
+  rowLimit,
+  onShowMore,
+  onShowLess,
+}: {
+  name: string;
+  rows: any[];
+  currency: string;
+  rowLimit: number;
+  onShowMore: () => void;
+  onShowLess: () => void;
+}) {
   if (!Array.isArray(rows) || rows.length === 0) return null;
   const headers = Object.keys(rows[0] || {});
+  const visibleRows = rows.slice(0, rowLimit);
   const numericKey = headers.find((header) => typeof rows[0][header] === 'number') || null;
   const maxValue = numericKey
     ? Math.max(1, ...rows.map((row) => (typeof row[numericKey] === 'number' ? Math.abs(row[numericKey]) : 0)))
@@ -351,14 +391,17 @@ function TableCard({ name, rows }: { name: string; rows: any[] }) {
   return (
     <View style={styles.card}>
       <Text style={styles.sectionTitle}>{humanize(name)}</Text>
-      {rows.slice(0, 40).map((row, index) => (
+      {visibleRows.map((row, index) => (
         <View key={`${name}-${index}`} style={styles.row}>
           <Text style={styles.rowLabel}>
-            {headers.slice(0, 2).map((header) => formatValue(row[header])).join(' | ')}
+            {headers
+              .slice(0, 2)
+              .map((header) => formatValue(row[header], header, currency))
+              .join(' | ')}
           </Text>
           {numericKey && typeof row[numericKey] === 'number' ? (
             <View style={styles.barWrap}>
-              <Text style={styles.rowValue}>{formatValue(row[numericKey])}</Text>
+              <Text style={styles.rowValue}>{formatValue(row[numericKey], numericKey, currency)}</Text>
               <View style={styles.track}>
                 <View
                   style={[
@@ -371,6 +414,25 @@ function TableCard({ name, rows }: { name: string; rows: any[] }) {
           ) : null}
         </View>
       ))}
+      {rows.length > DEFAULT_TABLE_ROWS ? (
+        <View style={styles.tableFooter}>
+          <Text style={styles.footerText}>
+            Showing {Math.min(rowLimit, rows.length)} of {rows.length}
+          </Text>
+          <View style={styles.footerBtnRow}>
+            {rowLimit < rows.length ? (
+              <TouchableOpacity style={styles.footerBtn} onPress={onShowMore}>
+                <Text style={styles.footerBtnText}>Show more</Text>
+              </TouchableOpacity>
+            ) : null}
+            {rowLimit > DEFAULT_TABLE_ROWS ? (
+              <TouchableOpacity style={styles.footerBtn} onPress={onShowLess}>
+                <Text style={styles.footerBtnText}>Show less</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -424,7 +486,7 @@ function toDateText(date: Date): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
-function extractQuickKpi(payload?: ReportPayload): string {
+function extractQuickKpi(payload: ReportPayload | undefined, quickKpiLabel: string): string {
   if (!payload?.kpis) return '--';
   const entries = Object.entries(payload.kpis);
   if (!entries.length) return '--';
@@ -432,7 +494,16 @@ function extractQuickKpi(payload?: ReportPayload): string {
   if (!firstNumeric) return String(entries[0][1] ?? '--');
   const value = Number(firstNumeric[1]);
   if (!Number.isFinite(value)) return '--';
-  if (Math.abs(value) >= 1000) return formatNaira(value);
+  const likelyCurrency = /(revenue|profit|value|spend|amount|cost|price)/i.test(quickKpiLabel);
+  if (likelyCurrency) {
+    const currency = payload.meta?.currency || 'NGN';
+    return new Intl.NumberFormat('en-NG', {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
+  }
   return value.toLocaleString();
 }
 
@@ -445,14 +516,49 @@ function humanize(text: string): string {
     .replace(/^./, (c) => c.toUpperCase());
 }
 
-function formatValue(value: any): string {
+function formatValue(value: any, key = '', currency = 'NGN'): string {
   if (value === null || value === undefined || value === '') return '--';
+  if (key.toLowerCase() === 'sku') {
+    return normalizeSku(String(value));
+  }
   if (typeof value === 'number') {
+    if (isPercentField(key)) {
+      return `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
+    }
+    if (isCurrencyField(key)) {
+      return new Intl.NumberFormat('en-NG', {
+        style: 'currency',
+        currency,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(value);
+    }
     return Number.isInteger(value)
       ? value.toLocaleString()
       : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
   }
   return String(value);
+}
+
+function isCurrencyField(key: string): boolean {
+  return /(revenue|profit|cogs|cost|value|spend|amount|price)/i.test(key);
+}
+
+function isPercentField(key: string): boolean {
+  return /(margin|pct|percent|share)/i.test(key);
+}
+
+function normalizeSku(raw: string): string {
+  const parts = raw.split(':');
+  const base = parts[0] || raw;
+  if (!looksLikeInternalId(base)) return raw;
+  const compactBase = `ID-${base.slice(0, 8)}`;
+  return parts.length > 1 ? `${compactBase}:${parts.slice(1).join(':')}` : compactBase;
+}
+
+function looksLikeInternalId(value: string): boolean {
+  if (value.length < 20) return false;
+  return /^[a-f0-9-]+$/i.test(value);
 }
 
 const styles = StyleSheet.create({
@@ -541,4 +647,16 @@ const styles = StyleSheet.create({
   rowValue: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, fontWeight: '700' },
   track: { width: '100%', height: 8, backgroundColor: '#e2e8f0', borderRadius: 999, overflow: 'hidden' },
   bar: { height: 8, backgroundColor: colorTokens.brandPrimary, borderRadius: 999 },
+  tableFooter: { borderTopWidth: 1, borderTopColor: colorTokens.borderDefault, paddingTop: 10, gap: 8 },
+  footerText: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
+  footerBtnRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  footerBtn: {
+    borderWidth: 1,
+    borderColor: colorTokens.borderDefault,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    backgroundColor: '#ffffff',
+  },
+  footerBtnText: { fontSize: typographyTokens.meta, color: colorTokens.textPrimary, fontWeight: '700' },
 });
