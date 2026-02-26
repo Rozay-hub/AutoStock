@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { v4 as uuid } from 'uuid'
 import { Button, Card, Input, Modal } from '@/components/ui'
 import { query, run } from '@/lib/db'
+import { getCustomerBalance } from '@/lib/read-model'
 import { useAuthStore } from '@/store/authStore'
 import { emitCustomerBlocked, emitCustomerCreated, emitCustomerUpdated, emitPaymentRecorded } from '@/lib/sync-events'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -209,6 +210,7 @@ export function CustomersPage() {
           isActive: existing?.is_active !== 0,
           isBlocked: existing?.is_blocked === 1,
           updatedAt: now,
+          clientLastSeenUpdatedAt: existing?.updated_at || null,
         })
       }
       setEditOpen(false)
@@ -293,7 +295,7 @@ export function CustomersPage() {
     }
 
     const latest = rows.find((r) => r.id === paymentCustomer.id) || paymentCustomer
-    const currentBalance = Number(latest.credit_balance || 0)
+    const currentBalance = await getCustomerBalance(latest.id)
     if (currentBalance <= 0) {
       setPaymentError('Customer has no outstanding balance.')
       return
@@ -349,6 +351,7 @@ export function CustomersPage() {
         isActive: latest.is_active !== 0,
         isBlocked: latest.is_blocked === 1,
         updatedAt: now,
+        clientLastSeenUpdatedAt: latest.updated_at || null,
       })
       if (outstandingFilterActive && nextBalance <= 0 && outstandingRows.length <= 1) {
         setSearchParams({}, { replace: true })

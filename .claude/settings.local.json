@@ -50,7 +50,15 @@
       "Bash(set:*)",
       "Bash(npx expo prebuild:*)",
       "Bash(gradlew.bat assembleRelease:*)",
-      "Bash(cmd /c \"gradlew.bat assembleRelease\")"
+      "Bash(cmd /c \"gradlew.bat assembleRelease\")",
+      "Bash(npm run:*)",
+      "Bash(tasklist:*)",
+      "Bash(netstat:*)",
+      "Bash(ipconfig:*)",
+      "Bash(npx:*)",
+      "Bash(node -e:*)",
+      "Bash(start cmd /k \"cd /d C:\\\\Users\\\\USER\\\\Desktop\\\\AutoStock\\\\apps\\\\mobile && npx expo start --clear --port 8082\")",
+      "Bash(cmd.exe /c \"start cmd.exe /k \"\"cd /d C:\\\\Users\\\\USER\\\\Desktop\\\\AutoStock\\\\apps\\\\mobile && npx expo start --clear --port 8082\"\"\")"
     ]
   }
 }

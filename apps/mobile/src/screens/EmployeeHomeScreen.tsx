@@ -24,7 +24,7 @@ export function EmployeeHomeScreen({ navigation }: any) {
   );
 
   const handleSync = async () => {
-    const result = await syncNow();
+    const result = await syncNow({ reason: 'manual', forcePull: true });
     loadStatus();
     if (!result.success && result.error && result.error !== 'Sync already in progress') {
       Alert.alert('Sync Failed', result.error);

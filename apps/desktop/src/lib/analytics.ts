@@ -113,7 +113,7 @@ export async function getDashboardMetrics(businessId: string, range: RangeKey) {
 }
 
 export async function getEmployeeSalesBreakdown(businessId: string, range: RangeKey) {
-  const { start, end } = getRangeBounds(range)
+  const { start, end} = getRangeBounds(range)
 
   return query<{ name: string; salesCount: number; revenue: number }>(
     `WITH refund_totals AS (

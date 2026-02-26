@@ -7,6 +7,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import * as SecureStore from 'expo-secure-store';
 import { useAuth } from '../context/AuthContext';
 import { query, transact, generateUUID, ensureProductVariantsForProduct } from '../lib/db';
+import { getCustomerBalance, getStockOnHand } from '../lib/read-model';
 import { formatNaira } from '../lib/currency';
 import { emitSaleCreated, emitInventoryMovement, emitCustomerCreated } from '../lib/sync-events';
 import { getSyncStatus } from '../lib/sync-engine';
@@ -497,7 +498,7 @@ export function NewSaleScreen({ navigation }: any) {
             return;
           }
           customerId = existing.id;
-          customerBalanceBefore = Number(existing.credit_balance ?? 0);
+          customerBalanceBefore = getCustomerBalance(existing.id);
           if (isCreditSale) {
             const limit = Number(existing.credit_limit ?? 0);
             const projected = customerBalanceBefore + total;
@@ -638,8 +639,7 @@ export function NewSaleScreen({ navigation }: any) {
       if (!allowOversell) {
         for (const [, deduction] of groupedDeductions) {
           if (deduction.variantId) {
-            const variantRow = query<{ quantity: number }>('SELECT quantity FROM product_variants WHERE variant_id = ?', [deduction.variantId]);
-            const available = variantRow[0]?.quantity ?? 0;
+            const available = getStockOnHand(deduction.variantId);
             if (available < deduction.qty) {
               const pName = products.find((p) => p.id === deduction.productId)?.name ?? 'Unknown';
               Alert.alert('Insufficient Stock', `"${pName}" (${deduction.variantLabel ?? 'STD'}): need ${deduction.qty}, have ${available}. Enable oversell in Settings to allow negative stock.`);
@@ -678,7 +678,7 @@ export function NewSaleScreen({ navigation }: any) {
           `SELECT id, qty_remaining, unit_cost
            FROM inventory_batches
            WHERE product_id = ? AND qty_remaining > 0
-           ORDER BY datetime(COALESCE(created_at, CURRENT_TIMESTAMP)) ASC, id ASC`,
+           ORDER BY created_at ASC, id ASC`,
           [productId]
         );
         let batchIndex = 0;

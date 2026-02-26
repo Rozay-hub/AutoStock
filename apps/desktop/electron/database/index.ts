@@ -149,6 +149,10 @@ function runMigrations(): void {
   applyMigrationIfNeeded('019_returns_audit_backup_devices_phase4to7', applyMigration019)
   applyMigrationIfNeeded('020_sales_status_for_voids', applyMigration020)
   applyMigrationIfNeeded('021_report_snapshots_v5', applyMigration021)
+  applyMigrationIfNeeded('022_sync_v5_smarter_sync', applyMigration022)
+  applyMigrationIfNeeded('023_applied_events_source_column', applyMigration023)
+  applyMigrationIfNeeded('024_snapshot_convergent_sync_v6', applyMigration024)
+  applyMigrationIfNeeded('025_snapshot_stock_on_hand_projection', applyMigration025)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -633,7 +637,7 @@ function applyMigration003(): void {
 function applyMigration004(): void {
   if (!db) return
 
-  // Sync outbox: stores events pending upload
+  // Sync outbox: stores events pending upload (repo mapping: sync_outbox == outbox_events logical role)
   db.run(`
     CREATE TABLE IF NOT EXISTS sync_outbox (
       event_id TEXT PRIMARY KEY,
@@ -667,7 +671,8 @@ function applyMigration004(): void {
   db.run(`
     CREATE TABLE IF NOT EXISTS applied_events (
       event_id TEXT PRIMARY KEY,
-      applied_at TEXT NOT NULL
+      applied_at TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'pull_apply'
     )
   `)
 
@@ -1384,6 +1389,220 @@ function applyMigration021(): void {
       updated_at TEXT NOT NULL
     )
   `)
+}
+
+function applyMigration022(): void {
+  if (!db) return
+
+  const outboxStatusCheck = db.exec(`
+    SELECT sql
+    FROM sqlite_master
+    WHERE type = 'table' AND name = 'sync_outbox'
+  `)
+  const outboxSql = outboxStatusCheck.length > 0 && outboxStatusCheck[0].values.length > 0
+    ? String(outboxStatusCheck[0].values[0][0] || '')
+    : ''
+
+  if (outboxSql.includes("CHECK(status IN ('pending','sent','failed'))")) {
+    db.run('ALTER TABLE sync_outbox RENAME TO sync_outbox_legacy_v5')
+    db.run(`
+      CREATE TABLE sync_outbox (
+        event_id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        status TEXT DEFAULT 'pending' CHECK(status IN ('pending','sending','sent','failed','blocked')),
+        retry_count INTEGER DEFAULT 0,
+        last_error TEXT,
+        next_retry_at TEXT,
+        last_attempt_at TEXT,
+        last_error_code TEXT,
+        last_error_message TEXT,
+        server_ack_at TEXT,
+        correlation_id TEXT
+      )
+    `)
+    db.run(`
+      INSERT INTO sync_outbox (
+        event_id, business_id, device_id, seq, event_type, payload_json, created_at,
+        status, retry_count, last_error, next_retry_at, last_attempt_at,
+        last_error_code, last_error_message, server_ack_at, correlation_id
+      )
+      SELECT
+        event_id, business_id, device_id, seq, event_type, payload_json, created_at,
+        CASE WHEN status IN ('pending','sent','failed') THEN status ELSE 'pending' END,
+        COALESCE(retry_count, 0), last_error, NULL, NULL, NULL, NULL, NULL, NULL
+      FROM sync_outbox_legacy_v5
+    `)
+    db.run('DROP TABLE sync_outbox_legacy_v5')
+  } else {
+    if (!columnExists('sync_outbox', 'next_retry_at')) {
+      db.run('ALTER TABLE sync_outbox ADD COLUMN next_retry_at TEXT')
+    }
+    if (!columnExists('sync_outbox', 'last_attempt_at')) {
+      db.run('ALTER TABLE sync_outbox ADD COLUMN last_attempt_at TEXT')
+    }
+    if (!columnExists('sync_outbox', 'last_error_code')) {
+      db.run('ALTER TABLE sync_outbox ADD COLUMN last_error_code TEXT')
+    }
+    if (!columnExists('sync_outbox', 'last_error_message')) {
+      db.run('ALTER TABLE sync_outbox ADD COLUMN last_error_message TEXT')
+    }
+    if (!columnExists('sync_outbox', 'server_ack_at')) {
+      db.run('ALTER TABLE sync_outbox ADD COLUMN server_ack_at TEXT')
+    }
+    if (!columnExists('sync_outbox', 'correlation_id')) {
+      db.run('ALTER TABLE sync_outbox ADD COLUMN correlation_id TEXT')
+    }
+  }
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_sync_outbox_seq ON sync_outbox(seq)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_sync_outbox_next_retry ON sync_outbox(next_retry_at)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_sync_outbox_correlation ON sync_outbox(correlation_id)')
+
+  if (!columnExists('sync_state', 'last_attempted_sync_at')) {
+    db.run('ALTER TABLE sync_state ADD COLUMN last_attempted_sync_at TEXT')
+  }
+  if (!columnExists('sync_state', 'last_successful_sync_at')) {
+    db.run('ALTER TABLE sync_state ADD COLUMN last_successful_sync_at TEXT')
+  }
+  if (!columnExists('sync_state', 'last_cursor')) {
+    db.run('ALTER TABLE sync_state ADD COLUMN last_cursor TEXT')
+  }
+  if (!columnExists('sync_state', 'low_bandwidth_mode')) {
+    db.run('ALTER TABLE sync_state ADD COLUMN low_bandwidth_mode INTEGER DEFAULT 0')
+  }
+  if (!columnExists('sync_state', 'sync_lock_token')) {
+    db.run('ALTER TABLE sync_state ADD COLUMN sync_lock_token TEXT')
+  }
+  if (!columnExists('sync_state', 'sync_lock_acquired_at')) {
+    db.run('ALTER TABLE sync_state ADD COLUMN sync_lock_acquired_at TEXT')
+  }
+  if (!columnExists('sync_state', 'last_sync_error')) {
+    db.run('ALTER TABLE sync_state ADD COLUMN last_sync_error TEXT')
+  }
+
+  db.run('UPDATE sync_state SET last_cursor = COALESCE(last_cursor, cursor) WHERE id = 1')
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS conflict_cases (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      local_payload_json TEXT NOT NULL,
+      server_payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      resolved_at TEXT,
+      resolution_choice TEXT
+    )
+  `)
+  db.run('CREATE INDEX IF NOT EXISTS idx_conflict_cases_event ON conflict_cases(event_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_conflict_cases_resolved ON conflict_cases(resolved_at)')
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sync_activity_log (
+      id TEXT PRIMARY KEY,
+      source TEXT NOT NULL CHECK(source IN ('push','pull')),
+      event_id TEXT,
+      entity_type TEXT,
+      entity_id TEXT,
+      summary_text TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `)
+  db.run('CREATE INDEX IF NOT EXISTS idx_sync_activity_created ON sync_activity_log(created_at DESC)')
+
+  if (!columnExists('applied_events', 'source')) {
+    db.run("ALTER TABLE applied_events ADD COLUMN source TEXT NOT NULL DEFAULT 'pull_apply'")
+  }
+}
+
+function applyMigration023(): void {
+  if (!db) return
+  if (!columnExists('applied_events', 'source')) {
+    db.run("ALTER TABLE applied_events ADD COLUMN source TEXT NOT NULL DEFAULT 'pull_apply'")
+  }
+}
+
+function applyMigration024(): void {
+  if (!db) return
+
+  if (!columnExists('sync_state', 'last_snapshot_manifest_json')) {
+    db.run('ALTER TABLE sync_state ADD COLUMN last_snapshot_manifest_json TEXT')
+  }
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS domain_versions (
+      domain TEXT PRIMARY KEY,
+      version TEXT NOT NULL,
+      generated_at TEXT NOT NULL,
+      checksum TEXT NOT NULL
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS snapshot_cache (
+      domain TEXT NOT NULL,
+      version TEXT NOT NULL,
+      generated_at TEXT NOT NULL,
+      checksum TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      PRIMARY KEY (domain, version)
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS tombstones_local (
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      deleted_at TEXT NOT NULL,
+      PRIMARY KEY (entity_type, entity_id)
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sync_diagnostic_reports (
+      id TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      report_json TEXT NOT NULL
+    )
+  `)
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS dashboard_stats (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      computed_at TEXT NOT NULL
+    )
+  `)
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_domain_versions_version ON domain_versions(version)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_snapshot_cache_domain_generated ON snapshot_cache(domain, generated_at DESC)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_tombstones_local_deleted ON tombstones_local(deleted_at DESC)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_sync_diagnostic_reports_created ON sync_diagnostic_reports(created_at DESC)')
+}
+
+function applyMigration025(): void {
+  if (!db) return
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS stock_on_hand (
+      business_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      variant_id TEXT NOT NULL DEFAULT '',
+      qty_on_hand REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (business_id, product_id, variant_id)
+    )
+  `)
+  db.run('CREATE INDEX IF NOT EXISTS idx_stock_on_hand_business ON stock_on_hand(business_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_stock_on_hand_product ON stock_on_hand(product_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_stock_on_hand_variant ON stock_on_hand(variant_id)')
 }
 
 function ensureAllProductsHaveBusinessVariants(): void {

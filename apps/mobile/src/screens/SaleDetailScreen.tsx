@@ -16,6 +16,7 @@ import {
 import { useRoute } from '@react-navigation/native';
 import { emitSaleReturned, emitSaleVoided } from '../lib/sync-events';
 import { generateUUID, getOne, query, transact } from '../lib/db';
+import { getCustomerBalance } from '../lib/read-model';
 import { formatNaira } from '../lib/currency';
 import { shareReceipt, printReceipt } from '../lib/invoice';
 import { useAuth } from '../context/AuthContext';
@@ -221,11 +222,13 @@ export function SaleDetailScreen() {
 
   const handleShare = async () => {
     if (sharing) return;
+    console.log('[RECEIPT] handleShare called, saleId=', saleId);
     setSharing(true);
     try {
       await shareReceipt(saleId);
-    } catch (e) {
-      console.error('Share failed', e);
+      console.log('[RECEIPT] shareReceipt completed successfully');
+    } catch (e: any) {
+      console.error('[RECEIPT] Share failed:', e?.message, e);
       Alert.alert('Share failed', e instanceof Error ? e.message : 'Unable to share receipt.');
     } finally {
       setSharing(false);
@@ -234,11 +237,13 @@ export function SaleDetailScreen() {
 
   const handlePrint = async () => {
     if (printing) return;
+    console.log('[RECEIPT] handlePrint called, saleId=', saleId);
     setPrinting(true);
     try {
       await printReceipt(saleId);
-    } catch (e) {
-      console.error('Print failed', e);
+      console.log('[RECEIPT] printReceipt completed successfully');
+    } catch (e: any) {
+      console.error('[RECEIPT] Print failed:', e?.message, e);
       Alert.alert('Print failed', e instanceof Error ? e.message : 'Unable to open print dialog.');
     } finally {
       setPrinting(false);
@@ -406,8 +411,7 @@ export function SaleDetailScreen() {
       }
 
       if (sale.customer_id && totalRefund > 0) {
-        const customer = getOne<{ credit_balance: number }>('SELECT COALESCE(credit_balance, 0) as credit_balance FROM customers WHERE id = ? AND business_id = ?', [sale.customer_id, sale.business_id]);
-        const currentBalance = Number(customer?.credit_balance || 0);
+        const currentBalance = getCustomerBalance(String(sale.customer_id || ''));
         const nextBalance = Math.max(0, currentBalance - totalRefund);
         const delta = nextBalance - currentBalance;
         queries.push({ sql: 'UPDATE customers SET credit_balance = ?, updated_at = ? WHERE id = ? AND business_id = ?', params: [nextBalance, now, sale.customer_id, sale.business_id] });

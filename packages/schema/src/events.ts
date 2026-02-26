@@ -348,12 +348,18 @@ export interface SyncEvent {
 // Outbox Entry (client-side)
 // ============================================
 
-export type OutboxStatus = 'pending' | 'sent' | 'failed';
+export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'blocked';
 
 export interface OutboxEntry extends SyncEvent {
   status: OutboxStatus;
   retry_count: number;
   last_error: string | null;
+  next_retry_at?: string | null;
+  last_attempt_at?: string | null;
+  last_error_code?: string | null;
+  last_error_message?: string | null;
+  server_ack_at?: string | null;
+  correlation_id?: string | null;
 }
 
 // ============================================
@@ -373,6 +379,177 @@ export interface SyncResponse {
   };
   cursor: string;
   events: SyncEvent[];
+  results?: SyncEventResult[];
+  serverTime?: string;
+  serverCursorAfterApply?: string;
+  canPullSnapshots?: boolean;
+}
+
+export interface SyncEventResult {
+  eventId: string;
+  status: 'applied' | 'duplicate' | 'rejected' | 'conflict';
+  errorCode?: string;
+  message?: string;
+  conflict?: {
+    entityType: string;
+    entityId: string;
+    serverSnapshot: {
+      eventId: string;
+      eventType: string;
+      updatedAt: string | null;
+      payload: Record<string, any>;
+    };
+  };
+}
+
+export interface SyncEventsResponse {
+  results: SyncEventResult[];
+  serverTime: string;
+  serverCursorAfterApply?: string;
+  canPullSnapshots?: boolean;
+}
+
+export interface SyncChangesResponse {
+  changes: SyncEvent[];
+  nextCursor: string;
+  serverTime: string;
+}
+
+// ============================================
+// Snapshot Sync Types
+// ============================================
+
+export type SnapshotDomainName =
+  | 'catalog'
+  | 'customers'
+  | 'sales'
+  | 'payments'
+  | 'inventory'
+  | 'settings';
+
+export interface DomainSnapshotMeta {
+  domain: SnapshotDomainName;
+  version: string;
+  generatedAt: string;
+  cursor: string;
+  checksum: string;
+  rowCount?: number;
+}
+
+export interface SnapshotManifestDomain {
+  name: SnapshotDomainName;
+  version: string;
+  sizeEstimate: number;
+  checksum: string;
+}
+
+export interface SnapshotManifestResponse {
+  serverTime: string;
+  baseCursor: string;
+  currentCursor: string;
+  domains: SnapshotManifestDomain[];
+}
+
+export interface SnapshotTombstoneRow {
+  domain: SnapshotDomainName;
+  entity_type: string;
+  entity_id: string;
+  deleted_at: string;
+  server_seq: string;
+}
+
+export interface CatalogSnapshotData {
+  products: Record<string, any>[];
+  variants: Record<string, any>[];
+  engineTypes: Record<string, any>[];
+  sets: Record<string, any>[];
+  setItems: Record<string, any>[];
+  variantLabels: Record<string, any>[];
+  tombstones: SnapshotTombstoneRow[];
+}
+
+export interface CustomersSnapshotData {
+  customers: Record<string, any>[];
+  customerLedger: Record<string, any>[];
+  tombstones: SnapshotTombstoneRow[];
+}
+
+export interface SalesSnapshotData {
+  sales: Record<string, any>[];
+  saleItems: Record<string, any>[];
+  saleReturns: Record<string, any>[];
+  saleReturnItems: Record<string, any>[];
+  invoices: Record<string, any>[];
+  tombstones: SnapshotTombstoneRow[];
+}
+
+export interface PaymentsSnapshotData {
+  payments: Record<string, any>[];
+  tombstones: SnapshotTombstoneRow[];
+}
+
+export interface InventorySnapshotData {
+  stockOnHand: Record<string, any>[];
+  tombstones: SnapshotTombstoneRow[];
+}
+
+export interface SettingsSnapshotData {
+  businesses: Record<string, any>[];
+  paymentDetails: Record<string, any>[];
+  users: Record<string, any>[];
+  tombstones: SnapshotTombstoneRow[];
+}
+
+export type DomainSnapshotData =
+  | CatalogSnapshotData
+  | CustomersSnapshotData
+  | SalesSnapshotData
+  | PaymentsSnapshotData
+  | InventorySnapshotData
+  | SettingsSnapshotData;
+
+export interface DomainSnapshotResponse<TData = DomainSnapshotData> {
+  meta: DomainSnapshotMeta;
+  data: TData;
+}
+
+export interface SyncDiagnosticsInvariant {
+  code: string;
+  ok: boolean;
+  details?: string;
+  sampleIds?: string[];
+}
+
+export interface SyncDiagnosticsDomainIntegrity {
+  domain: SnapshotDomainName;
+  version: string;
+  generatedAt?: string;
+  expectedChecksum: string;
+  computedChecksum: string;
+  expectedRowCount: number;
+  actualRowCount: number;
+  applyDurationMs: number;
+  status: 'ok' | 'failed';
+  error?: string;
+}
+
+export interface SyncDiagnosticsReport {
+  generatedAt: string;
+  syncAttemptId?: string;
+  businessId: string;
+  lastCursor: string;
+  serverCursor?: string;
+  domainVersions: Record<string, string>;
+  counts: {
+    products: number;
+    customers: number;
+    sales: number;
+    payments: number;
+    stockRows: number;
+  };
+  checksums: Record<string, string>;
+  domainIntegrity?: SyncDiagnosticsDomainIntegrity[];
+  invariants: SyncDiagnosticsInvariant[];
 }
 
 // ============================================

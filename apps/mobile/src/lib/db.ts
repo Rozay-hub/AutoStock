@@ -94,7 +94,7 @@ const SCHEMA_STATEMENTS = [
   )`,
   `CREATE TABLE IF NOT EXISTS sales (
     id TEXT PRIMARY KEY, business_id TEXT NOT NULL, customer_id TEXT, customer_name TEXT,
-    subtotal REAL DEFAULT 0, total REAL DEFAULT 0, payment_method TEXT,
+    subtotal REAL DEFAULT 0, total REAL DEFAULT 0, status TEXT DEFAULT 'COMPLETED', payment_method TEXT,
     created_by TEXT NOT NULL, created_by_name TEXT NOT NULL, created_by_role TEXT NOT NULL, notes TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (business_id) REFERENCES businesses(id)
@@ -155,21 +155,40 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (business_id) REFERENCES businesses(id)
   )`,
 
-  // Sync tables
+  // Sync tables (repo mapping: sync_outbox == outbox_events logical role)
   `CREATE TABLE IF NOT EXISTS sync_outbox (
     event_id TEXT PRIMARY KEY, business_id TEXT NOT NULL, device_id TEXT NOT NULL, seq INTEGER NOT NULL,
     event_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
-    status TEXT DEFAULT 'pending' CHECK(status IN ('pending','sent','failed')),
-    retry_count INTEGER DEFAULT 0, last_error TEXT
+    status TEXT DEFAULT 'pending' CHECK(status IN ('pending','sending','sent','failed','blocked')),
+    retry_count INTEGER DEFAULT 0, last_error TEXT,
+    next_retry_at TEXT, last_attempt_at TEXT, last_error_code TEXT, last_error_message TEXT,
+    server_ack_at TEXT, correlation_id TEXT
   )`,
   'CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status)',
   'CREATE INDEX IF NOT EXISTS idx_sync_outbox_seq ON sync_outbox(seq)',
+  // V5-only columns (next_retry_at/correlation_id) are indexed in ensureSyncV5Schema()
+  // after compatibility migrations run on legacy installs.
 
   `CREATE TABLE IF NOT EXISTS sync_state (
     id INTEGER PRIMARY KEY CHECK(id = 1), device_id TEXT NOT NULL,
-    cursor TEXT DEFAULT '', last_sync_at TEXT, last_seq_sent INTEGER DEFAULT 0
+    cursor TEXT DEFAULT '', last_sync_at TEXT, last_seq_sent INTEGER DEFAULT 0,
+    last_attempted_sync_at TEXT, last_successful_sync_at TEXT, last_cursor TEXT,
+    low_bandwidth_mode INTEGER DEFAULT 0, sync_lock_token TEXT, sync_lock_acquired_at TEXT, last_sync_error TEXT,
+    last_snapshot_manifest_json TEXT
   )`,
-  `CREATE TABLE IF NOT EXISTS applied_events (event_id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS conflict_cases (
+    id TEXT PRIMARY KEY, event_id TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
+    local_payload_json TEXT NOT NULL, server_payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
+    resolved_at TEXT, resolution_choice TEXT
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_conflict_cases_event ON conflict_cases(event_id)',
+  'CREATE INDEX IF NOT EXISTS idx_conflict_cases_resolved ON conflict_cases(resolved_at)',
+  `CREATE TABLE IF NOT EXISTS sync_activity_log (
+    id TEXT PRIMARY KEY, source TEXT NOT NULL CHECK(source IN ('push','pull')), event_id TEXT,
+    entity_type TEXT, entity_id TEXT, summary_text TEXT NOT NULL, created_at TEXT NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_sync_activity_created ON sync_activity_log(created_at DESC)',
+  `CREATE TABLE IF NOT EXISTS applied_events (event_id TEXT PRIMARY KEY, applied_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'pull_apply')`,
   `CREATE TABLE IF NOT EXISTS cached_auth (
     id INTEGER PRIMARY KEY CHECK(id = 1), user_id TEXT NOT NULL, business_id TEXT NOT NULL,
     user_profile_json TEXT NOT NULL, password_hash TEXT NOT NULL, last_online_login TEXT NOT NULL,
@@ -187,6 +206,51 @@ const SCHEMA_STATEMENTS = [
     report_type TEXT PRIMARY KEY,
     filters_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS domain_versions (
+    domain TEXT PRIMARY KEY,
+    version TEXT NOT NULL,
+    generated_at TEXT NOT NULL,
+    checksum TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS snapshot_cache (
+    domain TEXT NOT NULL,
+    version TEXT NOT NULL,
+    generated_at TEXT NOT NULL,
+    checksum TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (domain, version)
+  )`,
+  `CREATE TABLE IF NOT EXISTS tombstones_local (
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    PRIMARY KEY (entity_type, entity_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS sync_diagnostic_reports (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    report_json TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS dashboard_stats (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    computed_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS stock_on_hand (
+    business_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    variant_id TEXT NOT NULL DEFAULT '',
+    qty_on_hand REAL NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (business_id, product_id, variant_id)
+  )`,
+
+  // Schema migrations tracking
+  `CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
 
   // Indexes
@@ -211,6 +275,13 @@ const SCHEMA_STATEMENTS = [
   'CREATE INDEX IF NOT EXISTS idx_device_registry_local_business ON device_registry_local(business_id)',
   'CREATE INDEX IF NOT EXISTS idx_report_snapshots_lookup ON report_snapshots(report_type, filter_hash, generated_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_report_snapshots_type_created ON report_snapshots(report_type, created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_domain_versions_version ON domain_versions(version)',
+  'CREATE INDEX IF NOT EXISTS idx_snapshot_cache_domain_generated ON snapshot_cache(domain, generated_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_tombstones_local_deleted ON tombstones_local(deleted_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_sync_diagnostic_reports_created ON sync_diagnostic_reports(created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_stock_on_hand_business ON stock_on_hand(business_id)',
+  'CREATE INDEX IF NOT EXISTS idx_stock_on_hand_product ON stock_on_hand(product_id)',
+  'CREATE INDEX IF NOT EXISTS idx_stock_on_hand_variant ON stock_on_hand(variant_id)',
 ];
 
 export function ensureSchema(): void {
@@ -224,6 +295,10 @@ export function ensureSchema(): void {
   ensureVariantSchema();
   ensureCustomerSchema();
   ensurePaymentsSchema();
+  ensureSalesStatusColumn();
+  ensureSyncV5Schema();
+  ensureSnapshotSchema();
+  ensureMigrationTracking();
   if (!columnExists('businesses', 'allow_oversell')) {
     db.runSync('ALTER TABLE businesses ADD COLUMN allow_oversell INTEGER DEFAULT 0');
   }
@@ -571,6 +646,233 @@ function ensurePaymentsSchema(): void {
   `);
   db.runSync('CREATE INDEX IF NOT EXISTS idx_payments_business ON payments(business_id)');
   db.runSync('CREATE INDEX IF NOT EXISTS idx_payments_customer ON payments(customer_id)');
+}
+
+function ensureSalesStatusColumn(): void {
+  if (!columnExists('sales', 'status')) {
+    db.runSync("ALTER TABLE sales ADD COLUMN status TEXT DEFAULT 'COMPLETED'");
+  }
+}
+
+function ensureSyncV5Schema(): void {
+  if (syncOutboxNeedsUpgrade()) {
+    db.runSync('ALTER TABLE sync_outbox RENAME TO sync_outbox_legacy_v5');
+    db.runSync(`
+      CREATE TABLE sync_outbox (
+        event_id TEXT PRIMARY KEY, business_id TEXT NOT NULL, device_id TEXT NOT NULL, seq INTEGER NOT NULL,
+        event_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
+        status TEXT DEFAULT 'pending' CHECK(status IN ('pending','sending','sent','failed','blocked')),
+        retry_count INTEGER DEFAULT 0, last_error TEXT,
+        next_retry_at TEXT, last_attempt_at TEXT, last_error_code TEXT, last_error_message TEXT,
+        server_ack_at TEXT, correlation_id TEXT
+      )
+    `);
+    db.runSync(`
+      INSERT INTO sync_outbox (
+        event_id, business_id, device_id, seq, event_type, payload_json, created_at,
+        status, retry_count, last_error, next_retry_at, last_attempt_at,
+        last_error_code, last_error_message, server_ack_at, correlation_id
+      )
+      SELECT
+        event_id, business_id, device_id, seq, event_type, payload_json, created_at,
+        CASE WHEN status IN ('pending','sent','failed') THEN status ELSE 'pending' END,
+        COALESCE(retry_count, 0), last_error, NULL, NULL, NULL, NULL, NULL, NULL
+      FROM sync_outbox_legacy_v5
+    `);
+    db.runSync('DROP TABLE sync_outbox_legacy_v5');
+  }
+
+  if (!columnExists('sync_outbox', 'next_retry_at')) {
+    db.runSync('ALTER TABLE sync_outbox ADD COLUMN next_retry_at TEXT');
+  }
+  if (!columnExists('sync_outbox', 'last_attempt_at')) {
+    db.runSync('ALTER TABLE sync_outbox ADD COLUMN last_attempt_at TEXT');
+  }
+  if (!columnExists('sync_outbox', 'last_error_code')) {
+    db.runSync('ALTER TABLE sync_outbox ADD COLUMN last_error_code TEXT');
+  }
+  if (!columnExists('sync_outbox', 'last_error_message')) {
+    db.runSync('ALTER TABLE sync_outbox ADD COLUMN last_error_message TEXT');
+  }
+  if (!columnExists('sync_outbox', 'server_ack_at')) {
+    db.runSync('ALTER TABLE sync_outbox ADD COLUMN server_ack_at TEXT');
+  }
+  if (!columnExists('sync_outbox', 'correlation_id')) {
+    db.runSync('ALTER TABLE sync_outbox ADD COLUMN correlation_id TEXT');
+  }
+
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_sync_outbox_seq ON sync_outbox(seq)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_sync_outbox_next_retry ON sync_outbox(next_retry_at)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_sync_outbox_correlation ON sync_outbox(correlation_id)');
+
+  if (!columnExists('sync_state', 'last_attempted_sync_at')) {
+    db.runSync('ALTER TABLE sync_state ADD COLUMN last_attempted_sync_at TEXT');
+  }
+  if (!columnExists('sync_state', 'last_successful_sync_at')) {
+    db.runSync('ALTER TABLE sync_state ADD COLUMN last_successful_sync_at TEXT');
+  }
+  if (!columnExists('sync_state', 'last_cursor')) {
+    db.runSync('ALTER TABLE sync_state ADD COLUMN last_cursor TEXT');
+  }
+  if (!columnExists('sync_state', 'low_bandwidth_mode')) {
+    db.runSync('ALTER TABLE sync_state ADD COLUMN low_bandwidth_mode INTEGER DEFAULT 0');
+  }
+  if (!columnExists('sync_state', 'sync_lock_token')) {
+    db.runSync('ALTER TABLE sync_state ADD COLUMN sync_lock_token TEXT');
+  }
+  if (!columnExists('sync_state', 'sync_lock_acquired_at')) {
+    db.runSync('ALTER TABLE sync_state ADD COLUMN sync_lock_acquired_at TEXT');
+  }
+  if (!columnExists('sync_state', 'last_sync_error')) {
+    db.runSync('ALTER TABLE sync_state ADD COLUMN last_sync_error TEXT');
+  }
+  db.runSync('UPDATE sync_state SET last_cursor = COALESCE(last_cursor, cursor) WHERE id = 1');
+
+  db.runSync(`
+    CREATE TABLE IF NOT EXISTS conflict_cases (
+      id TEXT PRIMARY KEY, event_id TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
+      local_payload_json TEXT NOT NULL, server_payload_json TEXT NOT NULL, created_at TEXT NOT NULL,
+      resolved_at TEXT, resolution_choice TEXT
+    )
+  `);
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_conflict_cases_event ON conflict_cases(event_id)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_conflict_cases_resolved ON conflict_cases(resolved_at)');
+
+  db.runSync(`
+    CREATE TABLE IF NOT EXISTS sync_activity_log (
+      id TEXT PRIMARY KEY, source TEXT NOT NULL CHECK(source IN ('push','pull')), event_id TEXT,
+      entity_type TEXT, entity_id TEXT, summary_text TEXT NOT NULL, created_at TEXT NOT NULL
+    )
+  `);
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_sync_activity_created ON sync_activity_log(created_at DESC)');
+
+  if (!columnExists('applied_events', 'source')) {
+    db.runSync("ALTER TABLE applied_events ADD COLUMN source TEXT NOT NULL DEFAULT 'pull_apply'");
+  }
+}
+
+function ensureSnapshotSchema(): void {
+  if (!columnExists('sync_state', 'last_snapshot_manifest_json')) {
+    db.runSync('ALTER TABLE sync_state ADD COLUMN last_snapshot_manifest_json TEXT');
+  }
+
+  db.runSync(`
+    CREATE TABLE IF NOT EXISTS domain_versions (
+      domain TEXT PRIMARY KEY,
+      version TEXT NOT NULL,
+      generated_at TEXT NOT NULL,
+      checksum TEXT NOT NULL
+    )
+  `);
+  db.runSync(`
+    CREATE TABLE IF NOT EXISTS snapshot_cache (
+      domain TEXT NOT NULL,
+      version TEXT NOT NULL,
+      generated_at TEXT NOT NULL,
+      checksum TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      PRIMARY KEY (domain, version)
+    )
+  `);
+  db.runSync(`
+    CREATE TABLE IF NOT EXISTS tombstones_local (
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      deleted_at TEXT NOT NULL,
+      PRIMARY KEY (entity_type, entity_id)
+    )
+  `);
+  db.runSync(`
+    CREATE TABLE IF NOT EXISTS sync_diagnostic_reports (
+      id TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      report_json TEXT NOT NULL
+    )
+  `);
+  db.runSync(`
+    CREATE TABLE IF NOT EXISTS dashboard_stats (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      computed_at TEXT NOT NULL
+    )
+  `);
+  db.runSync(`
+    CREATE TABLE IF NOT EXISTS stock_on_hand (
+      business_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      variant_id TEXT NOT NULL DEFAULT '',
+      qty_on_hand REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (business_id, product_id, variant_id)
+    )
+  `);
+
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_domain_versions_version ON domain_versions(version)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_snapshot_cache_domain_generated ON snapshot_cache(domain, generated_at DESC)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_tombstones_local_deleted ON tombstones_local(deleted_at DESC)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_sync_diagnostic_reports_created ON sync_diagnostic_reports(created_at DESC)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_stock_on_hand_business ON stock_on_hand(business_id)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_stock_on_hand_product ON stock_on_hand(product_id)');
+  db.runSync('CREATE INDEX IF NOT EXISTS idx_stock_on_hand_variant ON stock_on_hand(variant_id)');
+}
+
+/**
+ * Numbered migrations for schema changes.
+ * Each migration runs once and is tracked in schema_migrations table.
+ */
+function ensureMigrationTracking(): void {
+  // Migration 1: Baseline schema (all CREATE TABLE IF NOT EXISTS statements)
+  // This migration is implicitly applied by the initial schema setup
+  applyMigration(1, 'baseline_schema', () => {
+    // Baseline already applied via SCHEMA_STATEMENTS
+    // This just records that migration 1 is complete
+  });
+
+  // Migration 2: Add variant_id column to inventory_logs (if not exists)
+  applyMigration(2, 'add_inventory_logs_variant_id', () => {
+    if (!columnExists('inventory_logs', 'variant_id')) {
+      db.runSync('ALTER TABLE inventory_logs ADD COLUMN variant_id TEXT DEFAULT \'\'');
+    }
+  });
+
+  // Future migrations go here with incrementing version numbers
+}
+
+function applyMigration(version: number, name: string, migrationFn: () => void): void {
+  const applied = db.getAllSync<{ version: number }>(
+    'SELECT version FROM schema_migrations WHERE version = ?',
+    [version]
+  );
+
+  if (applied.length > 0) {
+    // Migration already applied
+    return;
+  }
+
+  try {
+    // Run the migration
+    migrationFn();
+
+    // Record successful migration
+    db.runSync(
+      'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
+      [version, name, new Date().toISOString()]
+    );
+
+    console.log(`[DB] Applied migration ${version}: ${name}`);
+  } catch (error: any) {
+    console.error(`[DB] Failed to apply migration ${version} (${name}):`, error?.message || error);
+    throw error;
+  }
+}
+
+function syncOutboxNeedsUpgrade(): boolean {
+  const rows = db.getAllSync<{ sql: string }>(
+    `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_outbox'`
+  );
+  const sql = rows[0]?.sql || '';
+  return sql.includes("CHECK(status IN ('pending','sent','failed'))");
 }
 
 export function ensureDefaultVariantLabelsForBusiness(businessId: string): void {

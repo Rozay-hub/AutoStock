@@ -2,6 +2,13 @@ const { getDatabase, saveDatabase } = require('./database/index')
 const { BrowserWindow } = require('electron')
 const path = require('path')
 const fs = require('fs')
+const {
+  runSnapshotConvergentSync,
+  parseSnapshotMode,
+  resolveSnapshotDomains,
+  runAndPersistDiagnostics,
+  checksumObject,
+} = require('@autostock/core')
 
 const DEFAULT_API_BASE_URL = 'https://autostockapi-production.up.railway.app'
 const BATCH_SIZE = 100
@@ -10,16 +17,29 @@ const MAX_REMOTE_PAGES = 20
 const SYNC_INTERVAL_MS = 60 * 1000
 const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500
 const SYNC_REQUEST_TIMEOUT_MS = 60000
+const BASE_RETRY_MS = 5000
+const RETRY_FACTOR = 2
+const MAX_RETRY_MS = 5 * 60 * 1000
+const RETRY_JITTER = 0.2
+const STUCK_SENDING_MS = 5 * 60 * 1000
+const SYNC_LOCK_STALE_MS = 10 * 60 * 1000
+const ORPHAN_LOCK_GRACE_MS = 30 * 1000
+const NORMAL_PULL_INTERVAL_MS = 2 * 60 * 1000
+const LOW_BANDWIDTH_PULL_INTERVAL_MS = 5 * 60 * 1000
 const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_16_v5'
 const FULL_STATE_PUSH_MARKER = '__desktop_full_state_push_2026_02_19_v1'
 const PAYMENT_REPLAY_PUSH_MARKER = '__desktop_payment_replay_push_2026_02_20_v1'
+const CUSTOMER_REPLAY_PUSH_MARKER = '__desktop_customer_replay_push_2026_02_23_v1'
+const PAYMENT_REAPPLY_REPAIR_MARKER = '__desktop_payment_reapply_repair_2026_02_23_v1'
+const INVENTORY_REBUILD_REPAIR_MARKER = '__inventory_rebuild_repair_2026_02_24_v2'
 const EVENT_APPLY_ORDER: Record<string, number> = {
   BUSINESS_UPDATED: 5,
   PAYMENT_DETAILS_UPDATED: 5,
   CUSTOMER_CREATED: 8,
   CUSTOMER_UPDATED: 8,
   CUSTOMER_BLOCKED: 8,
-  PAYMENT_RECORDED: 9,
+  // Payments must be applied after sales/customer mutations are present.
+  PAYMENT_RECORDED: 45,
   VARIANT_LABEL_CREATED: 6,
   VARIANT_LABEL_DEACTIVATED: 7,
   USER_CREATED: 6,
@@ -52,6 +72,24 @@ let accessToken: string | null = null
 let refreshToken: string | null = null
 let resolvedApiBaseUrl: string | null = null
 let sessionInvalidatedNotified = false
+let lastKnownOnline = true
+
+type SyncEventResult = {
+  eventId: string
+  status: 'applied' | 'duplicate' | 'rejected' | 'conflict'
+  errorCode?: string
+  message?: string
+  conflict?: {
+    entityType: string
+    entityId: string
+    serverSnapshot: {
+      eventId: string
+      eventType: string
+      updatedAt: string | null
+      payload: any
+    }
+  }
+}
 
 function safeLog(method: 'log' | 'warn' | 'error', message: string): void {
   try {
@@ -124,9 +162,13 @@ function buildSyncRequestPayload(params: {
   let prevSeq = 0
   const events = params.events.map((rawEvent, idx) => {
     const event = {
-      ...rawEvent,
+      event_id: rawEvent?.event_id,
       business_id: businessId,
       device_id: deviceId,
+      seq: rawEvent?.seq,
+      event_type: rawEvent?.event_type,
+      payload_json: rawEvent?.payload_json,
+      created_at: rawEvent?.created_at,
     }
 
     if (!event.event_id || typeof event.event_id !== 'string') {
@@ -246,16 +288,220 @@ export function createOutboxEvent(
   seq: number,
   eventType: string,
   payloadJson: string,
-  createdAt: string
+  createdAt: string,
+  correlationId?: string | null
 ): void {
   const db = getDatabase()
   db.run(
-    `INSERT INTO sync_outbox (event_id, business_id, device_id, seq, event_type, payload_json, created_at, status, retry_count)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
-    [eventId, businessId, deviceId, seq, eventType, payloadJson, createdAt]
+    `INSERT INTO sync_outbox (event_id, business_id, device_id, seq, event_type, payload_json, created_at, status, retry_count, correlation_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?)`,
+    [eventId, businessId, deviceId, seq, eventType, payloadJson, createdAt, correlationId || null]
   )
+  // Record in applied_events so pulling own events back (e.g. repair) won't double-apply
+  insertAppliedEvent(db, eventId, 'push_optimistic')
   saveDatabase()
   scheduleImmediateSync('local_change')
+}
+
+export function computeBackoff(retryCount: number): number {
+  const exponent = Math.max(0, retryCount)
+  const raw = Math.min(MAX_RETRY_MS, BASE_RETRY_MS * Math.pow(RETRY_FACTOR, exponent))
+  const jitter = (Math.random() * 2 - 1) * RETRY_JITTER
+  return Math.max(BASE_RETRY_MS, Math.floor(raw * (1 + jitter)))
+}
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
+
+function insertAppliedEvent(db: any, eventId: string, source?: 'push_optimistic' | 'pull_apply'): void {
+  const appliedAt = new Date().toISOString()
+  if (source) {
+    try {
+      db.run(
+        'INSERT OR IGNORE INTO applied_events (event_id, applied_at, source) VALUES (?, ?, ?)',
+        [eventId, appliedAt, source]
+      )
+      return
+    } catch {}
+  }
+  db.run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [eventId, appliedAt])
+}
+
+function parseIsoMs(value: string | null | undefined): number {
+  if (!value) return 0
+  const ms = new Date(value).getTime()
+  return Number.isFinite(ms) ? ms : 0
+}
+
+function summarizeEvent(eventType: string, payload: any): string {
+  const entityInfo = getEntityInfo(eventType, payload)
+  if (entityInfo.entityType && entityInfo.entityId) {
+    return `${eventType} ${entityInfo.entityType}:${entityInfo.entityId}`
+  }
+  return eventType
+}
+
+function getEntityInfo(eventType: string, payload: any): { entityType: string | null; entityId: string | null } {
+  const p = payload || {}
+  if (eventType.includes('CUSTOMER')) {
+    return { entityType: 'customer', entityId: p.customer_id || null }
+  }
+  if (eventType.includes('PRODUCT') || eventType.includes('INVENTORY')) {
+    return { entityType: 'product', entityId: p.product_id || null }
+  }
+  if (eventType.includes('SALE')) {
+    return { entityType: 'sale', entityId: p.sale_id || null }
+  }
+  if (eventType.includes('SET')) {
+    return { entityType: 'set', entityId: p.set_id || null }
+  }
+  return { entityType: null, entityId: null }
+}
+
+function appendActivityLog(params: {
+  source: 'push' | 'pull'
+  eventId?: string | null
+  eventType?: string
+  payload?: any
+  summary: string
+}): void {
+  const db = getDatabase()
+  const crypto = require('crypto')
+  const entity = getEntityInfo(params.eventType || '', params.payload || {})
+  db.run(
+    `INSERT INTO sync_activity_log (id, source, event_id, entity_type, entity_id, summary_text, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      crypto.randomUUID(),
+      params.source,
+      params.eventId || null,
+      entity.entityType,
+      entity.entityId,
+      params.summary,
+      nowIso(),
+    ]
+  )
+}
+
+function getLowBandwidthMode(): boolean {
+  const db = getDatabase()
+  const result = db.exec('SELECT COALESCE(low_bandwidth_mode, 0) FROM sync_state WHERE id = 1')
+  return result.length > 0 && Number(result[0].values[0][0]) === 1
+}
+
+function getPullIntervalMs(): number {
+  return getLowBandwidthMode() ? LOW_BANDWIDTH_PULL_INTERVAL_MS : NORMAL_PULL_INTERVAL_MS
+}
+
+function isPullDue(): boolean {
+  const db = getDatabase()
+  const result = db.exec('SELECT COALESCE(last_successful_sync_at, last_sync_at) FROM sync_state WHERE id = 1')
+  const lastSuccess = result.length > 0 ? String(result[0].values[0][0] || '') : ''
+  const lastSuccessMs = parseIsoMs(lastSuccess)
+  if (!lastSuccessMs) return true
+  return Date.now() - lastSuccessMs >= getPullIntervalMs()
+}
+
+function getReadyOutboxCount(): number {
+  const db = getDatabase()
+  const result = db.exec(
+    `SELECT COUNT(*)
+     FROM sync_outbox
+     WHERE status IN ('pending', 'failed')
+       AND (next_retry_at IS NULL OR datetime(next_retry_at) <= datetime('now'))`
+  )
+  return result.length > 0 ? Number(result[0].values[0][0] || 0) : 0
+}
+
+function acquireSyncLock(): string | null {
+  const db = getDatabase()
+  const crypto = require('crypto')
+  const lockToken = crypto.randomUUID()
+  const acquiredAt = nowIso()
+  const staleBefore = new Date(Date.now() - SYNC_LOCK_STALE_MS).toISOString()
+
+  db.run(
+    `UPDATE sync_state
+     SET sync_lock_token = ?, sync_lock_acquired_at = ?
+     WHERE id = 1
+       AND (
+         sync_lock_token IS NULL OR sync_lock_token = ''
+         OR sync_lock_acquired_at IS NULL
+         OR datetime(sync_lock_acquired_at) <= datetime(?)
+       )`,
+    [lockToken, acquiredAt, staleBefore]
+  )
+
+  const verify = db.exec('SELECT sync_lock_token FROM sync_state WHERE id = 1')
+  const current = verify.length > 0 ? String(verify[0].values[0][0] || '') : ''
+  if (current !== lockToken) {
+    return null
+  }
+  return lockToken
+}
+
+function clearOrphanedSyncLockIfIdle(): void {
+  if (isSyncing) return
+  const db = getDatabase()
+  const staleBefore = new Date(Date.now() - ORPHAN_LOCK_GRACE_MS).toISOString()
+  db.run(
+    `UPDATE sync_state
+     SET sync_lock_token = NULL,
+         sync_lock_acquired_at = NULL
+     WHERE id = 1
+       AND sync_lock_token IS NOT NULL
+       AND sync_lock_token <> ''
+       AND sync_lock_acquired_at IS NOT NULL
+       AND datetime(sync_lock_acquired_at) <= datetime(?)`,
+    [staleBefore]
+  )
+}
+
+function releaseSyncLock(lockToken: string | null): void {
+  if (!lockToken) return
+  const db = getDatabase()
+  db.run(
+    'UPDATE sync_state SET sync_lock_token = NULL, sync_lock_acquired_at = NULL WHERE id = 1 AND sync_lock_token = ?',
+    [lockToken]
+  )
+  saveDatabase()
+}
+
+function classifyRejection(code: string | undefined): { retryable: boolean; errorCode: string } {
+  const normalized = (code || '').toUpperCase()
+  if (normalized === 'FORBIDDEN' || normalized === 'INVALID_EVENT' || normalized === 'SCOPE_MISMATCH') {
+    return { retryable: false, errorCode: normalized || 'VALIDATION' }
+  }
+  return { retryable: true, errorCode: normalized || 'REJECTED' }
+}
+
+function setFailedStateForSending(message: string, code: string = 'SYNC_ERROR'): void {
+  const db = getDatabase()
+  const now = nowIso()
+  const rows = db.exec(
+    `SELECT event_id, retry_count
+     FROM sync_outbox
+     WHERE status = 'sending'`
+  )
+  if (rows.length === 0) return
+  for (const row of rows[0].values) {
+    const eventId = String(row[0])
+    const retryCount = Number(row[1] || 0) + 1
+    const retryAt = new Date(Date.now() + computeBackoff(retryCount)).toISOString()
+    db.run(
+      `UPDATE sync_outbox
+       SET status = 'failed',
+           retry_count = ?,
+           next_retry_at = ?,
+           last_error = ?,
+           last_error_code = ?,
+           last_error_message = ?,
+           last_attempt_at = ?
+       WHERE event_id = ?`,
+      [retryCount, retryAt, message, code, message, now, eventId]
+    )
+  }
 }
 
 function scheduleImmediateSync(reason: string): void {
@@ -273,7 +519,7 @@ function scheduleImmediateSync(reason: string): void {
       return
     }
     safeLog('log', `[AutoStock Desktop] immediate sync starting (${reason})`)
-    const result = await syncNow()
+    const result = await syncNow({ reason: `immediate:${reason}` })
     if (result.success) {
       safeLog('log', `[AutoStock Desktop] immediate sync succeeded (${reason})`)
     } else if (result.error && result.error !== 'Sync already in progress') {
@@ -289,30 +535,482 @@ function scheduleImmediateSync(reason: string): void {
 export function getSyncStatus(): {
   pendingCount: number
   failedCount: number
+  blockedCount: number
+  conflictCount: number
   lastSyncAt: string | null
+  lastSuccessfulSyncAt: string | null
+  lastAttemptedSyncAt: string | null
   cursor: string
+  lowBandwidthMode: boolean
   isOnline: boolean
   isSyncing: boolean
+  lastError: string | null
+  snapshotMode: boolean
+  snapshotRolloutPhase: 1 | 2 | 3 | 4
+  enabledSnapshotDomains: string[]
+  snapshotIntegrityByDomain: Record<string, 'ok' | 'failed' | 'unknown'>
+  snapshotDomainVersions: Array<{ domain: string; version: string; generatedAt: string; checksum: string }>
 } {
   const db = getDatabase()
 
-  const pendingResult = db.exec("SELECT COUNT(*) FROM sync_outbox WHERE status = 'pending'")
+  const pendingResult = db.exec("SELECT COUNT(*) FROM sync_outbox WHERE status IN ('pending', 'sending')")
   const pendingCount = pendingResult.length > 0 ? (pendingResult[0].values[0][0] as number) : 0
 
   const failedResult = db.exec("SELECT COUNT(*) FROM sync_outbox WHERE status = 'failed'")
   const failedCount = failedResult.length > 0 ? (failedResult[0].values[0][0] as number) : 0
 
-  const stateResult = db.exec('SELECT last_sync_at, cursor FROM sync_state WHERE id = 1')
+  const blockedResult = db.exec("SELECT COUNT(*) FROM sync_outbox WHERE status = 'blocked'")
+  const blockedCount = blockedResult.length > 0 ? (blockedResult[0].values[0][0] as number) : 0
+
+  const conflictResult = db.exec('SELECT COUNT(*) FROM conflict_cases WHERE resolved_at IS NULL')
+  const conflictCount = conflictResult.length > 0 ? Number(conflictResult[0].values[0][0] || 0) : 0
+
+  const stateResult = db.exec(
+    `SELECT
+      last_sync_at,
+      COALESCE(last_cursor, cursor),
+      last_successful_sync_at,
+      last_attempted_sync_at,
+      COALESCE(low_bandwidth_mode, 0),
+      last_sync_error
+     FROM sync_state WHERE id = 1`
+  )
   const lastSyncAt = stateResult.length > 0 ? (stateResult[0].values[0][0] as string | null) : null
-  const cursor = stateResult.length > 0 ? (stateResult[0].values[0][1] as string) : ''
+  const cursor = stateResult.length > 0 ? String(stateResult[0].values[0][1] || '') : ''
+  const lastSuccessfulSyncAtRaw = stateResult.length > 0 ? (stateResult[0].values[0][2] as string | null) : null
+  const lastAttemptedSyncAtRaw = stateResult.length > 0 ? (stateResult[0].values[0][3] as string | null) : null
+  const lastSuccessfulSyncAt = lastSuccessfulSyncAtRaw || lastSyncAt || null
+  const lastAttemptedSyncAt = lastAttemptedSyncAtRaw || lastSyncAt || null
+  const lowBandwidthMode = stateResult.length > 0 ? Number(stateResult[0].values[0][4] || 0) === 1 : false
+  const lastError = stateResult.length > 0 ? (stateResult[0].values[0][5] as string | null) : null
+
+  const snapshotMode = isSnapshotSyncEnabled()
+  const snapshotRolloutPhase = getSnapshotRolloutPhase()
+  const enabledSnapshotDomains = getEnabledSnapshotDomains()
+
+  const domainVersionRows = db.exec(
+    `SELECT domain, version, generated_at, checksum
+     FROM domain_versions
+     ORDER BY domain ASC`
+  )
+  const snapshotDomainVersions = domainVersionRows.length > 0
+    ? domainVersionRows[0].values.map((row: any[]) => ({
+      domain: String(row[0] || ''),
+      version: String(row[1] || ''),
+      generatedAt: String(row[2] || ''),
+      checksum: String(row[3] || ''),
+    }))
+    : []
+
+  let snapshotIntegrityByDomain: Record<string, 'ok' | 'failed' | 'unknown'> = {}
+  try {
+    const latestReport = db.exec(
+      `SELECT report_json
+       FROM sync_diagnostic_reports
+       ORDER BY datetime(created_at) DESC
+       LIMIT 1`
+    )
+    const rawReport = latestReport.length > 0 ? String(latestReport[0].values?.[0]?.[0] || '') : ''
+    if (rawReport) {
+      const parsed = JSON.parse(rawReport)
+      const integrityRows = Array.isArray(parsed?.domainIntegrity) ? parsed.domainIntegrity : []
+      for (const row of integrityRows) {
+        const domain = String(row?.domain || '')
+        if (!domain) continue
+        const status = String(row?.status || 'unknown')
+        snapshotIntegrityByDomain[domain] = status === 'failed' ? 'failed' : status === 'ok' ? 'ok' : 'unknown'
+      }
+    }
+  } catch {}
+  for (const domain of enabledSnapshotDomains) {
+    if (!snapshotIntegrityByDomain[domain]) {
+      snapshotIntegrityByDomain[domain] = 'unknown'
+    }
+  }
 
   return {
     pendingCount,
     failedCount,
+    blockedCount,
+    conflictCount,
     lastSyncAt,
+    lastSuccessfulSyncAt,
+    lastAttemptedSyncAt,
     cursor,
-    isOnline: accessToken !== null,
+    lowBandwidthMode,
+    isOnline: accessToken !== null && lastKnownOnline,
     isSyncing,
+    lastError,
+    snapshotMode,
+    snapshotRolloutPhase,
+    enabledSnapshotDomains,
+    snapshotIntegrityByDomain,
+    snapshotDomainVersions,
+  }
+}
+
+// ============================================
+// Inventory Diagnostics
+// ============================================
+
+export function getInventoryDiagnostics(): {
+  perSku: Array<{
+    skuKey: string
+    productId: string
+    productName: string
+    variantId: string | null
+    variantLabel: string | null
+    qtyOnHand: number
+    lastDeltas: number[]
+    lastMovementAt: string | null
+  }>
+  driftProducts: Array<{
+    productId: string
+    name: string
+    productQty: number
+    variantSum: number
+    drift: number
+  }>
+  recentMovements: Array<{
+    id: string
+    productId: string
+    productName: string
+    variantId: string | null
+    variantLabel: string | null
+    qtyDelta: number
+    action: string
+    note: string | null
+    createdAt: string
+  }>
+  duplicateProducts: Array<{
+    key: string
+    count: number
+    productIds: string[]
+  }>
+  appliedEventsCount: number
+  ledgerRowsCount: number
+  outboxPendingCount: number
+  lastSyncAt: string | null
+} {
+  const db = getDatabase()
+
+  // Detect drift: products where quantity != SUM(active variant quantities)
+  const driftRows = db.exec(`
+    SELECT p.id, p.name, p.quantity,
+           COALESCE(SUM(CASE WHEN pv.is_active = 1 THEN COALESCE(soh.qty_on_hand, 0) ELSE 0 END), 0) as variant_sum
+    FROM products p
+    LEFT JOIN product_variants pv ON pv.product_id = p.id
+    LEFT JOIN stock_on_hand soh
+      ON soh.business_id = p.business_id
+     AND soh.product_id = p.id
+     AND soh.variant_id = COALESCE(pv.variant_id, '')
+    WHERE p.is_active = 1
+    GROUP BY p.id
+    HAVING ABS(p.quantity - variant_sum) > 0
+    ORDER BY ABS(p.quantity - variant_sum) DESC
+    LIMIT 50
+  `)
+  const driftProducts = driftRows.length > 0
+    ? driftRows[0].values.map((r: any) => ({
+        productId: String(r[0]),
+        name: String(r[1]),
+        productQty: Number(r[2]),
+        variantSum: Number(r[3]),
+        drift: Number(r[2]) - Number(r[3]),
+      }))
+    : []
+
+  // Per-SKU quantities + recent deltas (up to last 10 per variant)
+  const skuRows = db.exec(`
+    SELECT
+      pv.variant_id,
+      pv.product_id,
+      p.name,
+      pv.label,
+      COALESCE(soh.qty_on_hand, 0) AS qty_on_hand
+    FROM product_variants pv
+    JOIN products p ON p.id = pv.product_id
+    LEFT JOIN stock_on_hand soh
+      ON soh.business_id = pv.business_id
+     AND soh.product_id = pv.product_id
+     AND soh.variant_id = COALESCE(pv.variant_id, '')
+    WHERE COALESCE(pv.is_active, 1) = 1
+    ORDER BY p.name ASC, pv.label ASC
+    LIMIT 200
+  `)
+  const perSku = skuRows.length > 0
+    ? skuRows[0].values.map((r: any) => {
+        const variantId = r[0] ? String(r[0]) : null
+        const productId = String(r[1])
+        const productName = String(r[2] || 'Unnamed Product')
+        const variantLabel = r[3] ? String(r[3]) : null
+        const qtyOnHand = Number(r[4] || 0)
+        const deltasRows = db.exec(
+          `SELECT action, quantity, previous_quantity, new_quantity, created_at
+           FROM inventory_logs
+           WHERE product_id = ?
+             AND (
+               (variant_id IS NULL AND ? IS NULL)
+               OR variant_id = ?
+             )
+           ORDER BY datetime(created_at) DESC, id DESC
+           LIMIT 10`,
+          [productId, variantId, variantId]
+        )
+        const lastDeltas = deltasRows.length > 0
+          ? deltasRows[0].values.map((mv: any) => {
+              const prevQty = Number(mv[2])
+              const newQty = Number(mv[3])
+              if (Number.isFinite(prevQty) && Number.isFinite(newQty)) return newQty - prevQty
+              const absQty = Number(mv[1] || 0)
+              const action = String(mv[0] || '').toLowerCase()
+              if (action === 'removed' || action === 'sold') return -absQty
+              if (action === 'added') return absQty
+              return 0
+            })
+          : []
+        const lastMovementAt = deltasRows.length > 0 && deltasRows[0].values.length > 0
+          ? String(deltasRows[0].values[0][4] || '')
+          : null
+        return {
+          skuKey: variantId || `${productId}:${variantLabel || 'STD'}`,
+          productId,
+          productName,
+          variantId,
+          variantLabel,
+          qtyOnHand,
+          lastDeltas,
+          lastMovementAt,
+        }
+      })
+    : []
+
+  // Recent inventory movements
+  const moveRows = db.exec(`
+    SELECT
+      l.id,
+      l.product_id,
+      p.name,
+      l.variant_id,
+      pv.label,
+      l.action,
+      l.quantity,
+      l.previous_quantity,
+      l.new_quantity,
+      l.note,
+      l.created_at
+    FROM inventory_logs l
+    LEFT JOIN products p ON p.id = l.product_id
+    LEFT JOIN product_variants pv ON pv.variant_id = l.variant_id
+    ORDER BY datetime(l.created_at) DESC, l.id DESC
+    LIMIT 50
+  `)
+  const recentMovements = moveRows.length > 0
+    ? moveRows[0].values.map((r: any) => ({
+        id: String(r[0]),
+        productId: String(r[1]),
+        productName: String(r[2] || 'Unnamed Product'),
+        variantId: r[3] ? String(r[3]) : null,
+        variantLabel: r[4] ? String(r[4]) : null,
+        qtyDelta: Number(r[8] || 0) - Number(r[7] || 0),
+        action: String(r[5] || ''),
+        note: r[9] ? String(r[9]) : null,
+        createdAt: String(r[10]),
+      }))
+    : []
+
+  const dupRows = db.exec(`
+    SELECT
+      LOWER(TRIM(name)) || '|' || COALESCE(engine_type_id, '') || '|' || LOWER(COALESCE(type, 'other')) as dedupe_key,
+      COUNT(*) as c,
+      GROUP_CONCAT(id) as ids
+    FROM products
+    WHERE business_id = (SELECT business_id FROM cached_auth WHERE id = 1)
+      AND COALESCE(is_active, 1) = 1
+    GROUP BY LOWER(TRIM(name)), COALESCE(engine_type_id, ''), LOWER(COALESCE(type, 'other'))
+    HAVING COUNT(*) > 1
+    ORDER BY c DESC, dedupe_key ASC
+    LIMIT 20
+  `)
+  const duplicateProducts = dupRows.length > 0
+    ? dupRows[0].values.map((r: any) => ({
+        key: String(r[0]),
+        count: Number(r[1] || 0),
+        productIds: String(r[2] || '')
+          .split(',')
+          .map((id: string) => id.trim())
+          .filter((id: string) => id.length > 0),
+      }))
+    : []
+
+  const aeResult = db.exec('SELECT COUNT(*) FROM applied_events')
+  const appliedEventsCount = aeResult.length > 0 ? Number(aeResult[0].values[0][0]) : 0
+
+  const ledgerResult = db.exec('SELECT COUNT(*) FROM inventory_logs')
+  const ledgerRowsCount = ledgerResult.length > 0 ? Number(ledgerResult[0].values[0][0]) : 0
+
+  const pendResult = db.exec("SELECT COUNT(*) FROM sync_outbox WHERE status IN ('pending', 'sending')")
+  const outboxPendingCount = pendResult.length > 0 ? Number(pendResult[0].values[0][0]) : 0
+
+  const syncResult = db.exec('SELECT last_sync_at FROM sync_state WHERE id = 1')
+  const lastSyncAt = syncResult.length > 0 ? (syncResult[0].values[0][0] as string | null) : null
+
+  return {
+    perSku,
+    driftProducts,
+    recentMovements,
+    duplicateProducts,
+    appliedEventsCount,
+    ledgerRowsCount,
+    outboxPendingCount,
+    lastSyncAt,
+  }
+}
+
+export async function generateSyncDiagnosticReport(): Promise<any> {
+  const report = buildSyncDiagnosticsReport()
+
+  try {
+    await runAndPersistDiagnostics({
+      generateDiagnosticsReport: async () => report,
+      persistDiagnosticsReport: async (nextReport: any) => {
+        persistSyncDiagnosticsReport(nextReport)
+      },
+    })
+  } catch {
+    persistSyncDiagnosticsReport(report)
+  }
+
+  saveDatabase()
+  return report
+}
+
+function dedupeProductsByNaturalKey(businessId: string): { groupsMerged: number; productsMerged: number } {
+  const db = getDatabase()
+  const groupsResult = db.exec(
+    `SELECT
+       LOWER(TRIM(name)) as name_key,
+       COALESCE(engine_type_id, '') as engine_key,
+       LOWER(COALESCE(type, 'other')) as type_key
+     FROM products
+     WHERE business_id = ?
+       AND COALESCE(is_active, 1) = 1
+     GROUP BY LOWER(TRIM(name)), COALESCE(engine_type_id, ''), LOWER(COALESCE(type, 'other'))
+     HAVING COUNT(*) > 1`,
+    [businessId]
+  )
+  if (groupsResult.length === 0 || groupsResult[0].values.length === 0) {
+    return { groupsMerged: 0, productsMerged: 0 }
+  }
+
+  const safeRun = (sql: string, params: any[]): void => {
+    try {
+      db.run(sql, params)
+    } catch {}
+  }
+
+  let groupsMerged = 0
+  let productsMerged = 0
+  db.run('BEGIN TRANSACTION')
+  try {
+    for (const row of groupsResult[0].values) {
+      const nameKey = String(row[0] || '')
+      const engineKey = String(row[1] || '')
+      const typeKey = String(row[2] || '')
+
+      const products = db.exec(
+        `SELECT id, name, quantity, updated_at, created_at
+         FROM products
+         WHERE business_id = ?
+           AND COALESCE(is_active, 1) = 1
+           AND LOWER(TRIM(name)) = ?
+           AND COALESCE(engine_type_id, '') = ?
+           AND LOWER(COALESCE(type, 'other')) = ?
+         ORDER BY datetime(COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)) DESC, id ASC`,
+        [businessId, nameKey, engineKey, typeKey]
+      )
+      if (products.length === 0 || products[0].values.length < 2) continue
+
+      const canonicalId = String(products[0].values[0][0])
+      for (let i = 1; i < products[0].values.length; i += 1) {
+        const duplicateId = String(products[0].values[i][0])
+        if (!duplicateId || duplicateId === canonicalId) continue
+
+        const dupVariants = db.exec(
+          `SELECT variant_id, label, COALESCE(quantity, 0) as quantity
+           FROM product_variants
+           WHERE business_id = ? AND product_id = ?`,
+          [businessId, duplicateId]
+        )
+        if (dupVariants.length > 0) {
+          for (const vRow of dupVariants[0].values) {
+            const dupVariantId = String(vRow[0])
+            const dupLabel = String(vRow[1] || 'STD')
+            const dupQty = Number(vRow[2] || 0)
+            const canonicalVariant = db.exec(
+              `SELECT variant_id
+               FROM product_variants
+               WHERE business_id = ? AND product_id = ? AND LOWER(TRIM(label)) = LOWER(TRIM(?))
+               LIMIT 1`,
+              [businessId, canonicalId, dupLabel]
+            )
+            if (canonicalVariant.length > 0 && canonicalVariant[0].values.length > 0) {
+              const canonicalVariantId = String(canonicalVariant[0].values[0][0])
+              if (dupQty !== 0) {
+                db.run(
+                  'UPDATE product_variants SET quantity = COALESCE(quantity, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+                  [dupQty, canonicalVariantId]
+                )
+              }
+              safeRun('UPDATE sale_items SET variant_id = ? WHERE variant_id = ?', [canonicalVariantId, dupVariantId])
+              safeRun('UPDATE sale_return_items SET variant_id = ? WHERE variant_id = ?', [canonicalVariantId, dupVariantId])
+              safeRun('UPDATE inventory_logs SET variant_id = ?, product_id = ? WHERE variant_id = ?', [canonicalVariantId, canonicalId, dupVariantId])
+              db.run('DELETE FROM product_variants WHERE variant_id = ?', [dupVariantId])
+            } else {
+              db.run(
+                'UPDATE product_variants SET product_id = ?, business_id = ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+                [canonicalId, businessId, dupVariantId]
+              )
+            }
+          }
+        }
+
+        safeRun('UPDATE inventory_logs SET product_id = ? WHERE product_id = ?', [canonicalId, duplicateId])
+        safeRun('UPDATE inventory_batches SET product_id = ? WHERE product_id = ?', [canonicalId, duplicateId])
+        safeRun('UPDATE sale_items SET product_id = ? WHERE product_id = ?', [canonicalId, duplicateId])
+        safeRun('UPDATE set_items SET product_id = ? WHERE product_id = ?', [canonicalId, duplicateId])
+        safeRun('UPDATE sale_return_items SET product_id = ? WHERE product_id = ?', [canonicalId, duplicateId])
+
+        db.run(
+          'UPDATE products SET is_active = 0, quantity = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+          [duplicateId]
+        )
+        productsMerged += 1
+      }
+
+      db.run(
+        `UPDATE products
+         SET quantity = COALESCE((
+           SELECT SUM(COALESCE(pv.quantity, 0))
+           FROM product_variants pv
+           WHERE pv.product_id = ?
+             AND COALESCE(pv.is_active, 1) = 1
+         ), 0),
+         updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [canonicalId, canonicalId]
+      )
+      groupsMerged += 1
+    }
+
+    db.run('COMMIT')
+    if (groupsMerged > 0) {
+      safeLog('warn', `[AutoStock Desktop] Product dedupe merged ${productsMerged} duplicate product row(s) across ${groupsMerged} key group(s).`)
+    }
+    return { groupsMerged, productsMerged }
+  } catch (error) {
+    try { db.run('ROLLBACK') } catch {}
+    throw error
   }
 }
 
@@ -397,8 +1095,13 @@ async function tryRefreshToken(): Promise<boolean> {
     // Update cached auth
     const db = getDatabase()
     db.run(
-      'UPDATE cached_auth SET access_token_encrypted = ?, token_expires_at = ?, last_online_login = ? WHERE id = 1',
-      [accessToken, data.token_expires_at, new Date().toISOString()]
+      `UPDATE cached_auth
+       SET access_token_encrypted = ?,
+           refresh_token_encrypted = COALESCE(?, refresh_token_encrypted),
+           token_expires_at = ?,
+           last_online_login = ?
+       WHERE id = 1`,
+      [accessToken, data.refresh_token || null, data.token_expires_at, new Date().toISOString()]
     )
     saveDatabase()
 
@@ -408,14 +1111,1570 @@ async function tryRefreshToken(): Promise<boolean> {
   }
 }
 
+function markReadyEventsAsSending(events: any[]): void {
+  if (events.length === 0) return
+  const db = getDatabase()
+  const now = nowIso()
+  for (const event of events) {
+    db.run(
+      `UPDATE sync_outbox
+       SET status = 'sending',
+           last_attempt_at = ?,
+           last_error = NULL,
+           last_error_code = NULL,
+           last_error_message = NULL
+       WHERE event_id = ?`,
+      [now, event.event_id]
+    )
+  }
+}
+
+function resetStuckSendingEvents(): number {
+  const db = getDatabase()
+  const cutoff = new Date(Date.now() - STUCK_SENDING_MS).toISOString()
+  const stuck = db.exec(
+    `SELECT event_id, retry_count
+     FROM sync_outbox
+     WHERE status = 'sending'
+       AND last_attempt_at IS NOT NULL
+       AND datetime(last_attempt_at) <= datetime(?)`,
+    [cutoff]
+  )
+  if (stuck.length === 0 || stuck[0].values.length === 0) return 0
+  let count = 0
+  for (const row of stuck[0].values) {
+    const eventId = String(row[0])
+    const retryCount = Number(row[1] || 0) + 1
+    const retryAt = new Date(Date.now() + computeBackoff(retryCount)).toISOString()
+    db.run(
+      `UPDATE sync_outbox
+       SET status = 'failed',
+           retry_count = ?,
+           next_retry_at = ?,
+           last_error = 'Timed out while sending. Marked for retry.',
+           last_error_code = 'TIMEOUT',
+           last_error_message = 'Timed out while sending. Marked for retry.'
+       WHERE event_id = ?`,
+      [retryCount, retryAt, eventId]
+    )
+    count += 1
+  }
+  return count
+}
+
+function readReadyOutboxEvents(limit: number): any[] {
+  const db = getDatabase()
+  const rows = db.exec(
+    `SELECT event_id, business_id, device_id, seq, event_type, payload_json, created_at, retry_count, correlation_id
+     FROM sync_outbox
+     WHERE status IN ('pending', 'failed')
+       AND (next_retry_at IS NULL OR datetime(next_retry_at) <= datetime('now'))
+     ORDER BY seq
+     LIMIT ${limit}`
+  )
+  if (rows.length === 0) return []
+  return rows[0].values.map((row: any[]) => ({
+    event_id: row[0],
+    business_id: row[1],
+    device_id: row[2],
+    seq: row[3],
+    event_type: row[4],
+    payload_json: row[5],
+    created_at: row[6],
+    retry_count: Number(row[7] || 0),
+    correlation_id: row[8] || null,
+  }))
+}
+
+function handlePushResults(events: any[], results: SyncEventResult[]): number {
+  const db = getDatabase()
+  const now = nowIso()
+  const eventById = new Map(events.map((event) => [event.event_id, event]))
+  const handled = new Set<string>()
+  let ackLastSeq = 0
+
+  for (const result of results) {
+    const eventId = String(result?.eventId || '')
+    if (!eventId) continue
+    const event = eventById.get(eventId)
+    if (!event) continue
+    handled.add(eventId)
+
+    if (result.status === 'applied' || result.status === 'duplicate') {
+      db.run(
+        `UPDATE sync_outbox
+         SET status = 'sent',
+             server_ack_at = ?,
+             next_retry_at = NULL,
+             last_error = NULL,
+             last_error_code = NULL,
+             last_error_message = NULL
+         WHERE event_id = ?`,
+        [now, eventId]
+      )
+      ackLastSeq = Math.max(ackLastSeq, Number(event.seq || 0))
+      let parsedPayload: any = null
+      try {
+        parsedPayload = JSON.parse(event.payload_json || '{}')
+      } catch {}
+      appendActivityLog({
+        source: 'push',
+        eventId,
+        eventType: event.event_type,
+        payload: parsedPayload,
+        summary: result.status === 'duplicate'
+          ? `Duplicate acknowledged: ${summarizeEvent(event.event_type, parsedPayload)}`
+          : `Pushed: ${summarizeEvent(event.event_type, parsedPayload)}`,
+      })
+      continue
+    }
+
+    if (result.status === 'conflict') {
+      const message = result.message || 'Conflicting edits found. Choose which version to keep.'
+      db.run(
+        `UPDATE sync_outbox
+         SET status = 'blocked',
+             next_retry_at = NULL,
+             last_error = ?,
+             last_error_code = COALESCE(?, 'CONFLICT'),
+             last_error_message = ?
+         WHERE event_id = ?`,
+        [message, result.errorCode || 'CONFLICT', message, eventId]
+      )
+      let localPayload = '{}'
+      try {
+        localPayload = JSON.stringify(JSON.parse(event.payload_json || '{}'))
+      } catch {
+        localPayload = JSON.stringify({ raw: event.payload_json || '' })
+      }
+      const serverPayload = JSON.stringify(result.conflict?.serverSnapshot || {})
+      const conflictId = require('crypto').randomUUID()
+      db.run(
+        `INSERT INTO conflict_cases
+          (id, event_id, entity_type, entity_id, local_payload_json, server_payload_json, created_at, resolved_at, resolution_choice)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+        [
+          conflictId,
+          eventId,
+          result.conflict?.entityType || 'unknown',
+          result.conflict?.entityId || '',
+          localPayload,
+          serverPayload,
+          now,
+        ]
+      )
+      continue
+    }
+
+    const rejected = classifyRejection(result.errorCode)
+    const retryCount = Number(event.retry_count || 0) + 1
+    const retryAt = rejected.retryable ? new Date(Date.now() + computeBackoff(retryCount)).toISOString() : null
+    const message = result.message || 'Event rejected by server.'
+    db.run(
+      `UPDATE sync_outbox
+       SET status = 'failed',
+           retry_count = ?,
+           next_retry_at = ?,
+           last_error = ?,
+           last_error_code = ?,
+           last_error_message = ?
+       WHERE event_id = ?`,
+      [retryCount, retryAt, message, rejected.errorCode, message, eventId]
+    )
+  }
+
+  // Any sending event without explicit result is treated as failed safely.
+  for (const event of events) {
+    if (handled.has(event.event_id)) continue
+    const retryCount = Number(event.retry_count || 0) + 1
+    const retryAt = new Date(Date.now() + computeBackoff(retryCount)).toISOString()
+    db.run(
+      `UPDATE sync_outbox
+       SET status = 'failed',
+           retry_count = ?,
+           next_retry_at = ?,
+           last_error = 'No server result returned for event.',
+           last_error_code = 'MISSING_RESULT',
+           last_error_message = 'No server result returned for event.'
+       WHERE event_id = ?`,
+      [retryCount, retryAt, event.event_id]
+    )
+  }
+
+  db.run("DELETE FROM sync_outbox WHERE status = 'sent'")
+  return ackLastSeq
+}
+
+const SNAPSHOT_DOMAIN_ORDER = ['settings', 'catalog', 'sales', 'payments', 'customers', 'inventory']
+
+function isSnapshotSyncEnabled(): boolean {
+  const raw =
+    process.env.SYNC_SNAPSHOT_MODE ||
+    process.env.VITE_SYNC_SNAPSHOT_MODE ||
+    readEnvValueFromFile('SYNC_SNAPSHOT_MODE') ||
+    readEnvValueFromFile('VITE_SYNC_SNAPSHOT_MODE')
+  return parseSnapshotMode(raw)
+}
+
+function getEnabledSnapshotDomains(): string[] {
+  const rawDomains =
+    process.env.SNAPSHOT_DOMAINS ||
+    process.env.VITE_SNAPSHOT_DOMAINS ||
+    readEnvValueFromFile('SNAPSHOT_DOMAINS') ||
+    readEnvValueFromFile('VITE_SNAPSHOT_DOMAINS')
+  const rawPhase =
+    process.env.SNAPSHOT_ROLLOUT_PHASE ||
+    process.env.VITE_SNAPSHOT_ROLLOUT_PHASE ||
+    readEnvValueFromFile('SNAPSHOT_ROLLOUT_PHASE') ||
+    readEnvValueFromFile('VITE_SNAPSHOT_ROLLOUT_PHASE')
+  const resolved = resolveSnapshotDomains({
+    rawDomains: rawDomains || '',
+    rawPhase: rawPhase || '',
+  })
+  if (!resolved || resolved.length === 0) return SNAPSHOT_DOMAIN_ORDER
+  return resolved
+}
+
+function getSnapshotRolloutPhase(): 1 | 2 | 3 | 4 {
+  const raw =
+    process.env.SNAPSHOT_ROLLOUT_PHASE ||
+    process.env.VITE_SNAPSHOT_ROLLOUT_PHASE ||
+    readEnvValueFromFile('SNAPSHOT_ROLLOUT_PHASE') ||
+    readEnvValueFromFile('VITE_SNAPSHOT_ROLLOUT_PHASE') ||
+    '1'
+  const parsed = Number.parseInt(String(raw || '1').trim(), 10)
+  if (!Number.isFinite(parsed) || parsed <= 1) return 1
+  if (parsed >= 4) return 4
+  if (parsed >= 3) return 3
+  return 2
+}
+
+function getBusinessIdFromCache(): string {
+  const db = getDatabase()
+  const authResult = db.exec('SELECT business_id FROM cached_auth WHERE id = 1')
+  if (authResult.length === 0 || authResult[0].values.length === 0) {
+    throw new Error('Cannot sync: business not loaded. Please login online.')
+  }
+  const businessId = String(authResult[0].values[0][0] || '')
+  if (!businessId) throw new Error('Cannot sync: business not loaded. Please login online.')
+  return businessId
+}
+
+async function fetchJsonWithAuth(pathname: string, timeoutMs: number = SYNC_REQUEST_TIMEOUT_MS): Promise<any> {
+  let token = accessToken
+  if (!token) {
+    hydrateTokensFromCache()
+    token = accessToken
+  }
+  if (!token) throw new Error('Not authenticated')
+
+  let response = await fetchWithBaseFallback(pathname, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  }, timeoutMs)
+
+  if (response.status === 401) {
+    const refreshed = await tryRefreshToken()
+    if (!refreshed || !accessToken) {
+      clearTokens()
+      notifySessionInvalidated('Authentication expired')
+      throw new Error('Authentication expired')
+    }
+    response = await fetchWithBaseFallback(pathname, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }, timeoutMs)
+  }
+
+  if (!response.ok) {
+    const errorText = await response.text()
+    throw new Error(`Snapshot request failed: ${response.status} ${errorText}`)
+  }
+
+  return response.json()
+}
+
+function applySnapshotTombstones(db: any, domain: string, tombstones: any[]): void {
+  if (!Array.isArray(tombstones) || tombstones.length === 0) return
+  const deleteByEntity = (entityType: string, entityId: string) => {
+    if (!entityType || !entityId) return
+    if (entityType === 'product') {
+      db.run('DELETE FROM products WHERE id = ?', [entityId])
+      db.run('DELETE FROM product_variants WHERE product_id = ?', [entityId])
+      db.run('DELETE FROM set_items WHERE product_id = ?', [entityId])
+      return
+    }
+    if (entityType === 'variant') {
+      db.run('DELETE FROM product_variants WHERE variant_id = ?', [entityId])
+      return
+    }
+    if (entityType === 'set') {
+      db.run('DELETE FROM set_items WHERE set_id = ?', [entityId])
+      db.run('DELETE FROM sets WHERE id = ?', [entityId])
+      return
+    }
+    if (entityType === 'engine_type') {
+      db.run('DELETE FROM engine_types WHERE id = ?', [entityId])
+      return
+    }
+    if (entityType === 'customer') {
+      db.run('DELETE FROM customers WHERE id = ?', [entityId])
+      return
+    }
+    if (entityType === 'sale') {
+      db.run('DELETE FROM sale_return_items WHERE return_id IN (SELECT id FROM sale_returns WHERE sale_id = ?)', [entityId])
+      db.run('DELETE FROM sale_returns WHERE sale_id = ?', [entityId])
+      db.run('DELETE FROM sale_items WHERE sale_id = ?', [entityId])
+      db.run('DELETE FROM invoices WHERE sale_id = ?', [entityId])
+      db.run('DELETE FROM sales WHERE id = ?', [entityId])
+      return
+    }
+    if (entityType === 'payment') {
+      db.run('DELETE FROM payments WHERE id = ?', [entityId])
+      return
+    }
+    if (entityType === 'user') {
+      db.run('DELETE FROM users WHERE id = ?', [entityId])
+      return
+    }
+  }
+
+  for (const tombstone of tombstones) {
+    const entityType = String(tombstone?.entity_type || '')
+    const entityId = String(tombstone?.entity_id || '')
+    if (!entityType || !entityId) continue
+    deleteByEntity(entityType, entityId)
+    db.run(
+      `INSERT OR REPLACE INTO tombstones_local (entity_type, entity_id, deleted_at)
+       VALUES (?, ?, ?)`,
+      [entityType, entityId, tombstone?.deleted_at || nowIso()]
+    )
+  }
+}
+
+function upsertById(db: any, table: string, conflictTarget: string, columns: string[], rows: any[]): void {
+  if (!Array.isArray(rows) || rows.length === 0) return
+  const placeholders = columns.map(() => '?').join(', ')
+  const updates = columns
+    .filter((column) => column !== conflictTarget)
+    .map((column) => `${column} = excluded.${column}`)
+    .join(', ')
+  const sql = `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT(${conflictTarget}) DO UPDATE SET ${updates}`
+  for (const row of rows) {
+    const values = columns.map((column) => (row as any)?.[column] ?? null)
+    db.run(sql, values)
+  }
+}
+
+type SnapshotTableSpec = {
+  dataKey: string
+  table: string
+  keyColumns: string[]
+}
+
+const SNAPSHOT_INTEGRITY_TABLES: Record<string, SnapshotTableSpec[]> = {
+  catalog: [
+    { dataKey: 'products', table: 'products', keyColumns: ['id'] },
+    { dataKey: 'variants', table: 'product_variants', keyColumns: ['variant_id'] },
+    { dataKey: 'engineTypes', table: 'engine_types', keyColumns: ['id'] },
+    { dataKey: 'sets', table: 'sets', keyColumns: ['id'] },
+    { dataKey: 'setItems', table: 'set_items', keyColumns: ['id'] },
+    { dataKey: 'variantLabels', table: 'business_variant_labels', keyColumns: ['id'] },
+  ],
+  customers: [
+    { dataKey: 'customers', table: 'customers', keyColumns: ['id'] },
+    { dataKey: 'customerLedger', table: 'customer_ledger', keyColumns: ['id'] },
+  ],
+  sales: [
+    { dataKey: 'sales', table: 'sales', keyColumns: ['id'] },
+    { dataKey: 'saleItems', table: 'sale_items', keyColumns: ['id'] },
+    { dataKey: 'saleReturns', table: 'sale_returns', keyColumns: ['id'] },
+    { dataKey: 'saleReturnItems', table: 'sale_return_items', keyColumns: ['id'] },
+    { dataKey: 'invoices', table: 'invoices', keyColumns: ['id'] },
+  ],
+  payments: [
+    { dataKey: 'payments', table: 'payments', keyColumns: ['id'] },
+  ],
+  inventory: [
+    { dataKey: 'stockOnHand', table: 'stock_on_hand', keyColumns: ['business_id', 'product_id', 'variant_id'] },
+  ],
+  settings: [
+    { dataKey: 'businesses', table: 'businesses', keyColumns: ['id'] },
+    { dataKey: 'paymentDetails', table: 'payment_details', keyColumns: ['id'] },
+    { dataKey: 'users', table: 'users', keyColumns: ['id'] },
+  ],
+}
+
+function assertSafeIdentifier(value: string): void {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
+    throw new Error(`Unsafe SQL identifier: ${value}`)
+  }
+}
+
+function sqlResultToObjects(result: any[]): Record<string, any>[] {
+  if (!Array.isArray(result) || result.length === 0) return []
+  const first = result[0]
+  const columns = Array.isArray(first.columns) ? first.columns : []
+  const values = Array.isArray(first.values) ? first.values : []
+  return values.map((row: any[]) => {
+    const mapped: Record<string, any> = {}
+    for (let i = 0; i < columns.length; i += 1) {
+      mapped[String(columns[i])] = row[i]
+    }
+    return mapped
+  })
+}
+
+function normalizeIntegrityKeyPart(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  return String(value)
+}
+
+function buildIntegrityCompositeKey(row: Record<string, any>, keyColumns: string[]): string {
+  return keyColumns.map((column) => normalizeIntegrityKeyPart(row?.[column])).join('|')
+}
+
+function selectRowsForIntegrity(
+  db: any,
+  table: string,
+  keyColumns: string[],
+  payloadRows: any[],
+): Record<string, any>[] {
+  if (!Array.isArray(payloadRows) || payloadRows.length === 0) return []
+  assertSafeIdentifier(table)
+  for (const column of keyColumns) assertSafeIdentifier(column)
+
+  const selectedColumns = Array.from(
+    new Set(
+      payloadRows.flatMap((row) =>
+        row && typeof row === 'object'
+          ? Object.keys(row as Record<string, any>)
+          : []
+      ),
+    ),
+  ).sort()
+  if (selectedColumns.length === 0) {
+    selectedColumns.push(...keyColumns)
+  }
+  for (const column of selectedColumns) assertSafeIdentifier(column)
+
+  const expectedTypeByColumn = new Map<string, string>()
+  for (const column of selectedColumns) {
+    for (const row of payloadRows) {
+      const next = row?.[column]
+      if (next === null || next === undefined) continue
+      expectedTypeByColumn.set(column, typeof next)
+      break
+    }
+  }
+
+  const keySet = new Set<string>()
+  for (const row of payloadRows) {
+    if (!row || typeof row !== 'object') continue
+    keySet.add(buildIntegrityCompositeKey(row as Record<string, any>, keyColumns))
+  }
+  if (keySet.size === 0) return []
+
+  const keys = Array.from(keySet)
+  const keyExpr = keyColumns
+    .map((column) => `COALESCE(CAST(${column} AS TEXT), '')`)
+    .join(` || '|' || `)
+  const placeholders = keys.map(() => '?').join(', ')
+  const orderBy = keyColumns.join(', ')
+  const sql = `SELECT ${selectedColumns.join(', ')} FROM ${table} WHERE (${keyExpr}) IN (${placeholders}) ORDER BY ${orderBy}`
+  const rows = sqlResultToObjects(db.exec(sql, keys))
+  return rows.map((row) => {
+    const normalized: Record<string, any> = {}
+    for (const column of selectedColumns) {
+      const raw = row[column]
+      if (raw === undefined || raw === null) {
+        normalized[column] = null
+        continue
+      }
+      const expectedType = expectedTypeByColumn.get(column)
+      if (expectedType === 'boolean') {
+        normalized[column] = Number(raw) !== 0
+      } else if (expectedType === 'number') {
+        normalized[column] = Number(raw)
+      } else if (expectedType === 'string') {
+        normalized[column] = String(raw)
+      } else {
+        normalized[column] = raw
+      }
+    }
+    return normalized
+  })
+}
+
+function selectTombstonesForIntegrity(db: any, domain: string, payloadTombstones: any[]): Record<string, any>[] {
+  if (!Array.isArray(payloadTombstones) || payloadTombstones.length === 0) return []
+  const keySet = new Set<string>()
+  for (const row of payloadTombstones) {
+    const entityType = String(row?.entity_type || '')
+    const entityId = String(row?.entity_id || '')
+    if (!entityType || !entityId) continue
+    keySet.add(`${entityType}|${entityId}`)
+  }
+  if (keySet.size === 0) return []
+  const keys = Array.from(keySet)
+  const placeholders = keys.map(() => '?').join(', ')
+  const rows = sqlResultToObjects(
+    db.exec(
+      `SELECT entity_type, entity_id, deleted_at
+       FROM tombstones_local
+       WHERE (COALESCE(entity_type, '') || '|' || COALESCE(entity_id, '')) IN (${placeholders})
+       ORDER BY entity_type ASC, entity_id ASC, deleted_at ASC`,
+      keys,
+    ),
+  )
+  return rows.map((row) => ({
+    domain,
+    entity_type: String(row.entity_type || ''),
+    entity_id: String(row.entity_id || ''),
+    deleted_at: String(row.deleted_at || ''),
+  }))
+}
+
+function normalizeSnapshotIntegrityData(domain: string, data: any): any {
+  if (!data || typeof data !== 'object') return {}
+  const normalized: Record<string, any> = {}
+  const keys = Object.keys(data).sort()
+  for (const key of keys) {
+    const value = (data as Record<string, any>)[key]
+    if (!Array.isArray(value)) {
+      normalized[key] = value ?? null
+      continue
+    }
+    if (key === 'tombstones') {
+      normalized[key] = value
+        .map((row: any) => ({
+          domain: String(row?.domain || domain),
+          entity_type: String(row?.entity_type || ''),
+          entity_id: String(row?.entity_id || ''),
+          deleted_at: String(row?.deleted_at || ''),
+        }))
+        .sort((a: any, b: any) => {
+          const left = `${a.domain}|${a.entity_type}|${a.entity_id}|${a.deleted_at}`
+          const right = `${b.domain}|${b.entity_type}|${b.entity_id}|${b.deleted_at}`
+          return left.localeCompare(right)
+        })
+      continue
+    }
+    normalized[key] = value
+      .map((row: any) => (row && typeof row === 'object' ? row : {}))
+      .sort((a: any, b: any) => checksumObject(a).localeCompare(checksumObject(b)))
+  }
+  return normalized
+}
+
+function buildLocalSnapshotIntegrityData(db: any, domain: string, data: any): any {
+  const next: Record<string, any> = {}
+  const specs = SNAPSHOT_INTEGRITY_TABLES[domain] || []
+  for (const spec of specs) {
+    const payloadRows = Array.isArray(data?.[spec.dataKey]) ? data[spec.dataKey] : []
+    const rows = selectRowsForIntegrity(db, spec.table, spec.keyColumns, payloadRows)
+    if (spec.dataKey === 'stockOnHand') {
+      next[spec.dataKey] = rows.map((row) => ({
+        ...row,
+        variant_id: row.variant_id === '' ? null : row.variant_id,
+      }))
+    } else {
+      next[spec.dataKey] = rows
+    }
+  }
+  next.tombstones = selectTombstonesForIntegrity(db, domain, Array.isArray(data?.tombstones) ? data.tombstones : [])
+  return normalizeSnapshotIntegrityData(domain, next)
+}
+
+function countSnapshotRows(value: any): number {
+  if (!value || typeof value !== 'object') return 0
+  return Object.values(value as Record<string, unknown>).reduce<number>((sum, entry) => {
+    if (Array.isArray(entry)) return sum + entry.length
+    return sum
+  }, 0)
+}
+
+function applyDomainSnapshotLocal(domain: string, snapshot: any): {
+  domain: string
+  version: string
+  generatedAt?: string
+  expectedChecksum: string
+  computedChecksum: string
+  expectedRowCount: number
+  actualRowCount: number
+  applyDurationMs: number
+  status: 'ok' | 'failed'
+  error?: string
+} {
+  const db = getDatabase()
+  const data = snapshot?.data || {}
+  const meta = snapshot?.meta || {}
+  const startedAt = Date.now()
+
+  db.run('BEGIN TRANSACTION')
+  try {
+    applySnapshotTombstones(db, domain, data.tombstones || [])
+
+    if (domain === 'catalog') {
+      upsertById(db, 'products', 'id', ['id', 'business_id', 'engine_type_id', 'name', 'type', 'price', 'cost_price', 'quantity', 'is_active', 'updated_at'], data.products || [])
+      upsertById(db, 'product_variants', 'variant_id', ['variant_id', 'business_id', 'product_id', 'label', 'numeric_value', 'price_override', 'quantity', 'is_active', 'updated_at'], data.variants || [])
+      upsertById(db, 'engine_types', 'id', ['id', 'business_id', 'name', 'is_active', 'updated_at'], data.engineTypes || [])
+      upsertById(db, 'sets', 'id', ['id', 'business_id', 'engine_type_id', 'name', 'price', 'is_active', 'updated_at'], data.sets || [])
+
+      const setIds = new Set((data.sets || []).map((row: any) => String(row?.id || '')).filter(Boolean))
+      for (const setId of setIds) {
+        db.run('DELETE FROM set_items WHERE set_id = ?', [setId])
+      }
+      for (const row of (data.setItems || [])) {
+        db.run(
+          `INSERT OR REPLACE INTO set_items (id, set_id, product_id, qty_required, created_at)
+           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+          [row?.id || `${row?.set_id || ''}:${row?.product_id || ''}`, row?.set_id || null, row?.product_id || null, Number(row?.qty_required || 1)]
+        )
+      }
+
+      for (const row of (data.variantLabels || [])) {
+        db.run(
+          `INSERT INTO business_variant_labels (id, business_id, label, numeric_value, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
+           ON CONFLICT(business_id, label) DO UPDATE SET
+             id = excluded.id,
+             numeric_value = excluded.numeric_value,
+             is_active = excluded.is_active,
+             updated_at = excluded.updated_at`,
+          [
+            row?.id || require('crypto').randomUUID(),
+            row?.business_id || getBusinessIdFromCache(),
+            row?.label || null,
+            row?.numeric_value ?? null,
+            row?.is_active ? 1 : 0,
+            row?.created_at || null,
+            row?.updated_at || nowIso(),
+          ]
+        )
+      }
+    } else if (domain === 'customers') {
+      upsertById(db, 'customers', 'id', ['id', 'business_id', 'name', 'phone', 'business_name', 'address', 'is_active', 'is_blocked', 'credit_limit', 'credit_balance', 'updated_at'], data.customers || [])
+    } else if (domain === 'sales') {
+      const saleIds = new Set((data.sales || []).map((row: any) => String(row?.id || '')).filter(Boolean))
+      for (const saleId of saleIds) {
+        db.run('DELETE FROM sale_return_items WHERE return_id IN (SELECT id FROM sale_returns WHERE sale_id = ?)', [saleId])
+        db.run('DELETE FROM sale_returns WHERE sale_id = ?', [saleId])
+        db.run('DELETE FROM sale_items WHERE sale_id = ?', [saleId])
+        db.run('DELETE FROM invoices WHERE sale_id = ?', [saleId])
+      }
+      upsertById(db, 'sales', 'id', ['id', 'business_id', 'customer_id', 'customer_name', 'subtotal', 'total', 'status', 'payment_method', 'created_by', 'created_by_name', 'created_by_role', 'created_at'], data.sales || [])
+      for (const row of (data.saleItems || [])) {
+        db.run(
+          `INSERT OR REPLACE INTO sale_items (id, sale_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, profit_total, item_name, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            row?.id || require('crypto').randomUUID(),
+            row?.sale_id || null,
+            row?.product_id || null,
+            row?.set_id || null,
+            row?.variant_id || null,
+            Number(row?.quantity || 0),
+            Number(row?.unit_price || 0),
+            Number(row?.subtotal || 0),
+            Number(row?.cost_total || 0),
+            Number((row as any)?.profit_total || (Number(row?.subtotal || 0) - Number(row?.cost_total || 0))),
+            row?.item_name || 'Item',
+            row?.created_at || nowIso(),
+          ]
+        )
+      }
+      upsertById(db, 'sale_returns', 'id', ['id', 'business_id', 'sale_id', 'customer_id', 'return_type', 'total_refund', 'note', 'created_by', 'created_by_name', 'created_at'], data.saleReturns || [])
+      for (const row of (data.saleReturnItems || [])) {
+        db.run(
+          `INSERT OR REPLACE INTO sale_return_items (id, return_id, sale_item_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, item_name, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [row?.id || require('crypto').randomUUID(), row?.return_id || null, row?.sale_item_id || null, row?.product_id || null, row?.set_id || null, row?.variant_id || null, Number(row?.quantity || 0), Number(row?.unit_price || 0), Number(row?.subtotal || 0), Number(row?.cost_total || 0), row?.item_name || 'Returned item', row?.created_at || nowIso()]
+        )
+      }
+      upsertById(db, 'invoices', 'id', ['id', 'business_id', 'sale_id', 'invoice_number', 'created_at'], data.invoices || [])
+    } else if (domain === 'payments') {
+      upsertById(db, 'payments', 'id', ['id', 'business_id', 'customer_id', 'amount', 'payment_method', 'note', 'recorded_by', 'created_at'], data.payments || [])
+    } else if (domain === 'settings') {
+      upsertById(db, 'businesses', 'id', ['id', 'name', 'address_street', 'address_city', 'address_state', 'phone', 'email', 'allow_oversell', 'updated_at'], data.businesses || [])
+      for (const row of (data.paymentDetails || [])) {
+        db.run(
+          `INSERT INTO payment_details (id, business_id, bank_name, account_name, account_number, notes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
+           ON CONFLICT(business_id) DO UPDATE SET
+            id = excluded.id,
+            bank_name = excluded.bank_name,
+            account_name = excluded.account_name,
+            account_number = excluded.account_number,
+            notes = excluded.notes,
+            updated_at = excluded.updated_at`,
+          [row?.id || require('crypto').randomUUID(), row?.business_id || getBusinessIdFromCache(), row?.bank_name || null, row?.account_name || null, row?.account_number || null, row?.notes || null, row?.created_at || null, row?.updated_at || nowIso()]
+        )
+      }
+      for (const row of (data.users || [])) {
+        db.run(
+          `INSERT INTO users (id, business_id, full_name, email, phone, password_hash, role, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'synced-placeholder', ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
+           ON CONFLICT(id) DO UPDATE SET
+             business_id = excluded.business_id,
+             full_name = excluded.full_name,
+             email = excluded.email,
+             phone = excluded.phone,
+             role = excluded.role,
+             is_active = excluded.is_active,
+             updated_at = excluded.updated_at`,
+          [row?.id || null, row?.business_id || getBusinessIdFromCache(), row?.full_name || 'Synced User', row?.email || null, row?.phone || null, row?.role || 'employee', row?.is_active ? 1 : 0, row?.created_at || null, row?.updated_at || null]
+        )
+      }
+    } else if (domain === 'inventory') {
+      const businessId = getBusinessIdFromCache()
+      db.run('DELETE FROM stock_on_hand WHERE business_id = ?', [businessId])
+      db.run('UPDATE product_variants SET quantity = 0, updated_at = CURRENT_TIMESTAMP WHERE business_id = ?', [businessId])
+      db.run('UPDATE products SET quantity = 0, updated_at = CURRENT_TIMESTAMP WHERE business_id = ?', [businessId])
+      const totals = new Map<string, number>()
+      for (const row of (data.stockOnHand || [])) {
+        const productId = String(row?.product_id || '')
+        if (!productId) continue
+        const qty = Number(row?.qty_on_hand || 0)
+        const variantId = row?.variant_id == null ? '' : String(row?.variant_id || '')
+        db.run(
+          `INSERT OR REPLACE INTO stock_on_hand (business_id, product_id, variant_id, qty_on_hand, updated_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          [businessId, productId, variantId, qty, row?.updated_at || nowIso()]
+        )
+        totals.set(productId, (totals.get(productId) || 0) + qty)
+        if (row?.variant_id) {
+          db.run(
+            'UPDATE product_variants SET quantity = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE variant_id = ?',
+            [qty, row?.updated_at || nowIso(), row.variant_id]
+          )
+        }
+      }
+      for (const [productId, qty] of totals.entries()) {
+        db.run('UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [qty, productId])
+      }
+    }
+
+    const normalizedExpectedData = normalizeSnapshotIntegrityData(domain, data)
+    const normalizedLocalData = buildLocalSnapshotIntegrityData(db, domain, data)
+    const expectedChecksum = String(meta?.checksum || '')
+    const computedChecksum = checksumObject(normalizedLocalData)
+    const expectedRowCount = Number.isFinite(Number(meta?.rowCount))
+      ? Number(meta?.rowCount)
+      : countSnapshotRows(normalizedExpectedData)
+    const actualRowCount = countSnapshotRows(normalizedLocalData)
+
+    if (!expectedChecksum || computedChecksum !== expectedChecksum) {
+      const error: any = new Error(`Integrity failure: domain ${domain}`)
+      error.code = 'SNAPSHOT_INTEGRITY_CHECKSUM_MISMATCH'
+      error.integrity = {
+        domain,
+        version: String(meta?.version || '0'),
+        generatedAt: meta?.generatedAt || nowIso(),
+        expectedChecksum: expectedChecksum || '(missing)',
+        computedChecksum,
+        expectedRowCount,
+        actualRowCount,
+        applyDurationMs: Date.now() - startedAt,
+        status: 'failed',
+        error: 'checksum mismatch',
+      }
+      throw error
+    }
+
+    if (actualRowCount !== expectedRowCount) {
+      const error: any = new Error(`Integrity failure: domain ${domain}`)
+      error.code = 'SNAPSHOT_INTEGRITY_ROWCOUNT_MISMATCH'
+      error.integrity = {
+        domain,
+        version: String(meta?.version || '0'),
+        generatedAt: meta?.generatedAt || nowIso(),
+        expectedChecksum,
+        computedChecksum,
+        expectedRowCount,
+        actualRowCount,
+        applyDurationMs: Date.now() - startedAt,
+        status: 'failed',
+        error: 'row count mismatch',
+      }
+      throw error
+    }
+
+    db.run(
+      `INSERT INTO domain_versions (domain, version, generated_at, checksum)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(domain) DO UPDATE SET
+         version = excluded.version,
+         generated_at = excluded.generated_at,
+         checksum = excluded.checksum`,
+      [domain, meta?.version || '0', meta?.generatedAt || nowIso(), meta?.checksum || checksumObject(data)]
+    )
+    db.run(
+      `INSERT OR REPLACE INTO snapshot_cache (domain, version, generated_at, checksum, payload_json)
+       VALUES (?, ?, ?, ?, ?)`,
+      [domain, meta?.version || '0', meta?.generatedAt || nowIso(), meta?.checksum || checksumObject(data), JSON.stringify(snapshot || {})]
+    )
+
+    db.run('COMMIT')
+    return {
+      domain,
+      version: String(meta?.version || '0'),
+      generatedAt: meta?.generatedAt || nowIso(),
+      expectedChecksum,
+      computedChecksum,
+      expectedRowCount,
+      actualRowCount,
+      applyDurationMs: Date.now() - startedAt,
+      status: 'ok',
+    }
+  } catch (error) {
+    try { db.run('ROLLBACK') } catch {}
+    const message = String((error as any)?.message || error || `Failed to apply ${domain} snapshot`)
+    if ((error as any)?.integrity) {
+      throw error
+    }
+    const wrapped: any = new Error(message)
+    wrapped.code = 'SNAPSHOT_APPLY_FAILED'
+    wrapped.integrity = {
+      domain,
+      version: String(meta?.version || '0'),
+      generatedAt: meta?.generatedAt || nowIso(),
+      expectedChecksum: String(meta?.checksum || ''),
+      computedChecksum: '',
+      expectedRowCount: Number.isFinite(Number(meta?.rowCount)) ? Number(meta?.rowCount) : 0,
+      actualRowCount: 0,
+      applyDurationMs: Date.now() - startedAt,
+      status: 'failed',
+      error: message,
+    }
+    throw wrapped
+  }
+}
+
+function rebuildDashboardStatsFromReadModels(): void {
+  const db = getDatabase()
+  const businessId = getBusinessIdFromCache()
+  const now = nowIso()
+  const today = new Date().toISOString().slice(0, 10)
+
+  // Sale-level query (no sale_items join) to avoid fan-out on salesCount/revenue.
+  // Void detection: check BOTH sale_returns AND sales.status = 'VOID'.
+  const saleLevelToday = db.exec(
+    `WITH refund_totals AS (
+       SELECT sale_id, COALESCE(SUM(total_refund), 0) AS refunded_total
+       FROM sale_returns WHERE business_id = ? AND return_type = 'refund' GROUP BY sale_id
+     ),
+     void_sales AS (
+       SELECT DISTINCT sale_id FROM sale_returns WHERE business_id = ? AND return_type = 'void'
+       UNION
+       SELECT id FROM sales WHERE business_id = ? AND UPPER(COALESCE(status, '')) = 'VOID'
+     )
+     SELECT
+       COALESCE(SUM(CASE WHEN vs.sale_id IS NULL THEN 1 ELSE 0 END), 0) AS c,
+       COALESCE(SUM(CASE
+         WHEN vs.sale_id IS NOT NULL THEN 0
+         WHEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0)) > 0
+           THEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0))
+         ELSE 0 END), 0) AS revenue
+     FROM sales s
+     LEFT JOIN refund_totals rt ON rt.sale_id = s.id
+     LEFT JOIN void_sales vs ON vs.sale_id = s.id
+     WHERE s.business_id = ? AND date(s.created_at) = ?`,
+    [businessId, businessId, businessId, businessId, today]
+  )
+  // Item-level query for profit (JOIN fan-out is correct here since profit is per-item)
+  const profitTodayRows = db.exec(
+    `WITH void_sales AS (
+       SELECT DISTINCT sale_id FROM sale_returns WHERE business_id = ? AND return_type = 'void'
+       UNION
+       SELECT id FROM sales WHERE business_id = ? AND UPPER(COALESCE(status, '')) = 'VOID'
+     ),
+     return_item_totals AS (
+       SELECT sri.sale_item_id,
+              COALESCE(SUM(sri.subtotal), 0) AS returned_subtotal,
+              COALESCE(SUM(sri.cost_total), 0) AS returned_cost_total
+       FROM sale_return_items sri
+       JOIN sale_returns sr ON sr.id = sri.return_id
+       WHERE sr.business_id = ? AND sr.return_type = 'refund'
+       GROUP BY sri.sale_item_id
+     )
+     SELECT COALESCE(SUM(CASE
+       WHEN vs.sale_id IS NOT NULL THEN 0
+       ELSE
+         (CASE WHEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) > 0
+           THEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) ELSE 0 END)
+         -
+         (CASE WHEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0)) > 0
+           THEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0)) ELSE 0 END)
+     END), 0) AS profit
+     FROM sales s
+     LEFT JOIN void_sales vs ON vs.sale_id = s.id
+     LEFT JOIN sale_items si ON si.sale_id = s.id
+     LEFT JOIN return_item_totals ri ON ri.sale_item_id = si.id
+     WHERE s.business_id = ? AND date(s.created_at) = ?`,
+    [businessId, businessId, businessId, businessId, today]
+  )
+
+  const nowDate = new Date()
+  const rangeEnd = nowDate.toISOString()
+  const weekStartDate = new Date(nowDate)
+  weekStartDate.setDate(weekStartDate.getDate() - weekStartDate.getDay())
+  weekStartDate.setHours(0, 0, 0, 0)
+  const monthStartDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1)
+  monthStartDate.setHours(0, 0, 0, 0)
+
+  const readRangeMetrics = (startIso: string, endIso: string): { salesCount: number; revenue: number; profit: number } => {
+    // Sale-level: salesCount + revenue (no sale_items join)
+    const saleLevel = db.exec(
+      `WITH refund_totals AS (
+         SELECT sale_id, COALESCE(SUM(total_refund), 0) AS refunded_total
+         FROM sale_returns WHERE business_id = ? AND return_type = 'refund' GROUP BY sale_id
+       ),
+       void_sales AS (
+         SELECT DISTINCT sale_id FROM sale_returns WHERE business_id = ? AND return_type = 'void'
+         UNION
+         SELECT id FROM sales WHERE business_id = ? AND UPPER(COALESCE(status, '')) = 'VOID'
+       )
+       SELECT
+         COALESCE(SUM(CASE WHEN vs.sale_id IS NULL THEN 1 ELSE 0 END), 0) AS c,
+         COALESCE(SUM(CASE
+           WHEN vs.sale_id IS NOT NULL THEN 0
+           WHEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0)) > 0
+             THEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0))
+           ELSE 0 END), 0) AS revenue
+       FROM sales s
+       LEFT JOIN refund_totals rt ON rt.sale_id = s.id
+       LEFT JOIN void_sales vs ON vs.sale_id = s.id
+       WHERE s.business_id = ?
+         AND datetime(s.created_at) >= datetime(?)
+         AND datetime(s.created_at) <= datetime(?)`,
+      [businessId, businessId, businessId, businessId, startIso, endIso]
+    )
+    // Item-level: profit
+    const profitRows = db.exec(
+      `WITH void_sales AS (
+         SELECT DISTINCT sale_id FROM sale_returns WHERE business_id = ? AND return_type = 'void'
+         UNION
+         SELECT id FROM sales WHERE business_id = ? AND UPPER(COALESCE(status, '')) = 'VOID'
+       ),
+       return_item_totals AS (
+         SELECT sri.sale_item_id,
+                COALESCE(SUM(sri.subtotal), 0) AS returned_subtotal,
+                COALESCE(SUM(sri.cost_total), 0) AS returned_cost_total
+         FROM sale_return_items sri
+         JOIN sale_returns sr ON sr.id = sri.return_id
+         WHERE sr.business_id = ? AND sr.return_type = 'refund'
+         GROUP BY sri.sale_item_id
+       )
+       SELECT COALESCE(SUM(CASE
+         WHEN vs.sale_id IS NOT NULL THEN 0
+         ELSE
+           (CASE WHEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) > 0
+             THEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) ELSE 0 END)
+           -
+           (CASE WHEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0)) > 0
+             THEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0)) ELSE 0 END)
+       END), 0) AS profit
+       FROM sales s
+       LEFT JOIN void_sales vs ON vs.sale_id = s.id
+       LEFT JOIN sale_items si ON si.sale_id = s.id
+       LEFT JOIN return_item_totals ri ON ri.sale_item_id = si.id
+       WHERE s.business_id = ?
+         AND datetime(s.created_at) >= datetime(?)
+         AND datetime(s.created_at) <= datetime(?)`,
+      [businessId, businessId, businessId, businessId, startIso, endIso]
+    )
+    return {
+      salesCount: Number(saleLevel[0]?.values?.[0]?.[0] || 0),
+      revenue: Number(saleLevel[0]?.values?.[0]?.[1] || 0),
+      profit: Number(profitRows[0]?.values?.[0]?.[0] || 0),
+    }
+  }
+
+  const weekPayload = readRangeMetrics(weekStartDate.toISOString(), rangeEnd)
+  const monthPayload = readRangeMetrics(monthStartDate.toISOString(), rangeEnd)
+  const stockSummary = db.exec(
+    `SELECT COALESCE(SUM(qty_on_hand), 0) AS total_qty,
+            COALESCE(SUM(CASE WHEN qty_on_hand < 0 THEN 1 ELSE 0 END), 0) AS negative_variants
+     FROM stock_on_hand
+     WHERE business_id = ?`,
+    [businessId]
+  )
+  const outstanding = db.exec(
+    `SELECT COUNT(*) AS c FROM customers
+     WHERE business_id = ? AND COALESCE(is_active, 1) = 1 AND COALESCE(credit_balance, 0) > 0`,
+    [businessId]
+  )
+
+  const todayPayload = {
+    salesCount: Number(saleLevelToday[0]?.values?.[0]?.[0] || 0),
+    revenue: Number(saleLevelToday[0]?.values?.[0]?.[1] || 0),
+    profit: Number(profitTodayRows[0]?.values?.[0]?.[0] || 0),
+  }
+  const inventoryPayload = {
+    totalQty: Number(stockSummary[0]?.values?.[0]?.[0] || 0),
+    negativeVariants: Number(stockSummary[0]?.values?.[0]?.[1] || 0),
+    outstandingCreditCustomers: Number(outstanding[0]?.values?.[0]?.[0] || 0),
+  }
+
+  // Employee breakdown (week) — grouped by created_by_name
+  const employeeBreakdownRows = db.exec(
+    `WITH void_sales AS (
+       SELECT DISTINCT sale_id FROM sale_returns WHERE business_id = ? AND return_type = 'void'
+       UNION
+       SELECT id FROM sales WHERE business_id = ? AND UPPER(COALESCE(status, '')) = 'VOID'
+     )
+     SELECT
+       COALESCE(s.created_by_name, 'Unknown') AS name,
+       COUNT(*) AS sales_count,
+       COALESCE(SUM(s.total), 0) AS revenue
+     FROM sales s
+     LEFT JOIN void_sales vs ON vs.sale_id = s.id
+     WHERE s.business_id = ?
+       AND vs.sale_id IS NULL
+       AND datetime(s.created_at) >= datetime(?)
+       AND datetime(s.created_at) <= datetime(?)
+       AND COALESCE(s.created_by_name, '') <> ''
+     GROUP BY s.created_by_name
+     ORDER BY revenue DESC`,
+    [businessId, businessId, businessId, weekStartDate.toISOString(), rangeEnd]
+  )
+  const employeeBreakdown = sqlResultToObjects(employeeBreakdownRows).map((r: any) => ({
+    name: String(r.name || 'Unknown'),
+    salesCount: Number(r.sales_count || 0),
+    revenue: Number(r.revenue || 0),
+  }))
+
+  // Top products (week) — by revenue from sale_items
+  const topProductsWeekRows = db.exec(
+    `WITH void_sales AS (
+       SELECT DISTINCT sale_id FROM sale_returns WHERE business_id = ? AND return_type = 'void'
+       UNION
+       SELECT id FROM sales WHERE business_id = ? AND UPPER(COALESCE(status, '')) = 'VOID'
+     )
+     SELECT
+       COALESCE(p.name, si.item_name, 'Unknown') AS name,
+       COALESCE(SUM(si.quantity), 0) AS qty,
+       COALESCE(SUM(si.subtotal), 0) AS revenue
+     FROM sale_items si
+     JOIN sales s ON s.id = si.sale_id
+     LEFT JOIN products p ON p.id = si.product_id
+     LEFT JOIN void_sales vs ON vs.sale_id = s.id
+     WHERE s.business_id = ?
+       AND vs.sale_id IS NULL
+       AND datetime(s.created_at) >= datetime(?)
+       AND datetime(s.created_at) <= datetime(?)
+     GROUP BY COALESCE(si.product_id, si.set_id, si.item_name)
+     ORDER BY revenue DESC
+     LIMIT 5`,
+    [businessId, businessId, businessId, weekStartDate.toISOString(), rangeEnd]
+  )
+  const topProductsWeek = sqlResultToObjects(topProductsWeekRows).map((r: any) => ({
+    name: String(r.name || 'Unknown'),
+    qty: Number(r.qty || 0),
+    revenue: Number(r.revenue || 0),
+  }))
+
+  // Top products (month)
+  const topProductsMonthRows = db.exec(
+    `WITH void_sales AS (
+       SELECT DISTINCT sale_id FROM sale_returns WHERE business_id = ? AND return_type = 'void'
+       UNION
+       SELECT id FROM sales WHERE business_id = ? AND UPPER(COALESCE(status, '')) = 'VOID'
+     )
+     SELECT
+       COALESCE(p.name, si.item_name, 'Unknown') AS name,
+       COALESCE(SUM(si.quantity), 0) AS qty,
+       COALESCE(SUM(si.subtotal), 0) AS revenue
+     FROM sale_items si
+     JOIN sales s ON s.id = si.sale_id
+     LEFT JOIN products p ON p.id = si.product_id
+     LEFT JOIN void_sales vs ON vs.sale_id = s.id
+     WHERE s.business_id = ?
+       AND vs.sale_id IS NULL
+       AND datetime(s.created_at) >= datetime(?)
+       AND datetime(s.created_at) <= datetime(?)
+     GROUP BY COALESCE(si.product_id, si.set_id, si.item_name)
+     ORDER BY revenue DESC
+     LIMIT 5`,
+    [businessId, businessId, businessId, monthStartDate.toISOString(), rangeEnd]
+  )
+  const topProductsMonth = sqlResultToObjects(topProductsMonthRows).map((r: any) => ({
+    name: String(r.name || 'Unknown'),
+    qty: Number(r.qty || 0),
+    revenue: Number(r.revenue || 0),
+  }))
+
+  db.run('DELETE FROM dashboard_stats')
+  db.run('INSERT INTO dashboard_stats (key, value_json, computed_at) VALUES (?, ?, ?)', ['today', JSON.stringify(todayPayload), now])
+  db.run('INSERT INTO dashboard_stats (key, value_json, computed_at) VALUES (?, ?, ?)', ['week', JSON.stringify(weekPayload), now])
+  db.run('INSERT INTO dashboard_stats (key, value_json, computed_at) VALUES (?, ?, ?)', ['month', JSON.stringify(monthPayload), now])
+  db.run('INSERT INTO dashboard_stats (key, value_json, computed_at) VALUES (?, ?, ?)', ['inventory', JSON.stringify(inventoryPayload), now])
+  db.run('INSERT INTO dashboard_stats (key, value_json, computed_at) VALUES (?, ?, ?)', ['employeeBreakdown', JSON.stringify(employeeBreakdown), now])
+  db.run('INSERT INTO dashboard_stats (key, value_json, computed_at) VALUES (?, ?, ?)', ['topProductsWeek', JSON.stringify(topProductsWeek), now])
+  db.run('INSERT INTO dashboard_stats (key, value_json, computed_at) VALUES (?, ?, ?)', ['topProductsMonth', JSON.stringify(topProductsMonth), now])
+}
+
+function runSnapshotInvariantChecks(db: any, businessId: string): Array<{
+  code: string
+  ok: boolean
+  details?: string
+  sampleIds?: string[]
+}> {
+  const toSampleIds = (result: any[], colName: string): string[] =>
+    sqlResultToObjects(result)
+      .map((row) => String(row?.[colName] || ''))
+      .filter(Boolean)
+      .slice(0, 50)
+
+  const orphanLineItemSamples = toSampleIds(
+    db.exec(
+      `SELECT si.id
+       FROM sale_items si
+       LEFT JOIN sales s ON s.id = si.sale_id
+       WHERE s.id IS NULL
+       ORDER BY si.id ASC
+       LIMIT 50`,
+    ),
+    'id',
+  )
+
+  const orphanPaymentAllocSamples = toSampleIds(
+    db.exec(
+      `SELECT cl.id
+       FROM customer_ledger cl
+       LEFT JOIN payments p ON p.id = cl.reference_id
+       WHERE cl.reference_type = 'payment'
+         AND (
+           p.id IS NULL
+           OR COALESCE(p.customer_id, '') <> COALESCE(cl.customer_id, '')
+         )
+       ORDER BY cl.id ASC
+       LIMIT 50`,
+    ),
+    'id',
+  )
+
+  const missingStockCoverageSamples = toSampleIds(
+    db.exec(
+      `SELECT pv.variant_id
+       FROM product_variants pv
+       LEFT JOIN stock_on_hand soh
+         ON soh.business_id = pv.business_id
+        AND soh.product_id = pv.product_id
+        AND soh.variant_id = COALESCE(pv.variant_id, '')
+       WHERE pv.business_id = ?
+         AND COALESCE(pv.is_active, 1) = 1
+         AND soh.variant_id IS NULL
+       ORDER BY pv.variant_id ASC
+       LIMIT 50`,
+      [businessId],
+    ),
+    'variant_id',
+  )
+
+  const allowOversellResult = db.exec(
+    `SELECT COALESCE(allow_oversell, 0)
+     FROM businesses
+     WHERE id = ?
+     LIMIT 1`,
+    [businessId],
+  )
+  const allowOversell = allowOversellResult.length > 0
+    ? Number(allowOversellResult[0].values?.[0]?.[0] || 0) === 1
+    : false
+  const negativeStockSamples = allowOversell
+    ? []
+    : toSampleIds(
+        db.exec(
+          `SELECT
+             CASE
+               WHEN COALESCE(variant_id, '') <> '' THEN variant_id
+               ELSE product_id
+             END AS id
+           FROM stock_on_hand
+           WHERE business_id = ?
+             AND COALESCE(qty_on_hand, 0) < 0
+           ORDER BY id ASC
+           LIMIT 50`,
+          [businessId],
+        ),
+        'id',
+      )
+
+  const customerBalanceMismatchSamples = toSampleIds(
+    db.exec(
+      `WITH ledger AS (
+         SELECT customer_id, COALESCE(SUM(COALESCE(balance_delta, 0)), 0) AS ledger_sum
+         FROM customer_ledger
+         WHERE business_id = ?
+         GROUP BY customer_id
+       )
+       SELECT c.id
+       FROM customers c
+       LEFT JOIN ledger l ON l.customer_id = c.id
+       WHERE c.business_id = ?
+         AND ABS(COALESCE(c.credit_balance, 0) - COALESCE(l.ledger_sum, 0)) > 0.01
+       ORDER BY c.id ASC
+       LIMIT 50`,
+      [businessId, businessId],
+    ),
+    'id',
+  )
+
+  return [
+    {
+      code: 'NO_ORPHAN_LINE_ITEMS',
+      ok: orphanLineItemSamples.length === 0,
+      details: orphanLineItemSamples.length > 0
+        ? `${orphanLineItemSamples.length} orphan line_items found.`
+        : undefined,
+      sampleIds: orphanLineItemSamples.length > 0 ? orphanLineItemSamples : undefined,
+    },
+    {
+      code: 'NO_ORPHAN_PAYMENT_ALLOCATIONS',
+      ok: orphanPaymentAllocSamples.length === 0,
+      details: orphanPaymentAllocSamples.length > 0
+        ? `${orphanPaymentAllocSamples.length} orphan payment allocation refs in customer_ledger.`
+        : undefined,
+      sampleIds: orphanPaymentAllocSamples.length > 0 ? orphanPaymentAllocSamples : undefined,
+    },
+    {
+      code: 'STOCK_ROWS_FOR_ACTIVE_SKUS',
+      ok: missingStockCoverageSamples.length === 0,
+      details: missingStockCoverageSamples.length > 0
+        ? `${missingStockCoverageSamples.length} active SKUs missing stock_on_hand rows.`
+        : undefined,
+      sampleIds: missingStockCoverageSamples.length > 0 ? missingStockCoverageSamples : undefined,
+    },
+    {
+      code: 'NO_NEGATIVE_STOCK',
+      ok: allowOversell || negativeStockSamples.length === 0,
+      details: allowOversell
+        ? 'allow_oversell enabled; negative stock invariant skipped.'
+        : negativeStockSamples.length > 0
+          ? `${negativeStockSamples.length} stock_on_hand rows have qty_on_hand < 0.`
+          : undefined,
+      sampleIds: !allowOversell && negativeStockSamples.length > 0 ? negativeStockSamples : undefined,
+    },
+    {
+      code: 'CUSTOMER_BALANCE_MATCH',
+      ok: customerBalanceMismatchSamples.length === 0,
+      details: customerBalanceMismatchSamples.length > 0
+        ? `${customerBalanceMismatchSamples.length} customers have credit_balance mismatches.`
+        : undefined,
+      sampleIds: customerBalanceMismatchSamples.length > 0 ? customerBalanceMismatchSamples : undefined,
+    },
+  ]
+}
+
+function buildSyncDiagnosticsReport(params: {
+  syncAttemptId?: string
+  serverCursor?: string
+  domainIntegrity?: Array<{
+    domain: string
+    version: string
+    generatedAt?: string
+    expectedChecksum: string
+    computedChecksum: string
+    expectedRowCount: number
+    actualRowCount: number
+    applyDurationMs: number
+    status: 'ok' | 'failed'
+    error?: string
+  }>
+  invariants?: Array<{ code: string; ok: boolean; details?: string; sampleIds?: string[] }>
+} = {}): any {
+  const db = getDatabase()
+  const businessId = getBusinessIdFromCache()
+  const generatedAt = nowIso()
+  const cursorResult = db.exec('SELECT COALESCE(last_cursor, cursor, \'\') FROM sync_state WHERE id = 1')
+  const lastCursor = cursorResult.length > 0 ? String(cursorResult[0].values[0][0] || '') : ''
+
+  const counts = {
+    products: Number(db.exec('SELECT COUNT(*) FROM products')[0]?.values?.[0]?.[0] || 0),
+    customers: Number(db.exec('SELECT COUNT(*) FROM customers')[0]?.values?.[0]?.[0] || 0),
+    sales: Number(db.exec('SELECT COUNT(*) FROM sales')[0]?.values?.[0]?.[0] || 0),
+    payments: Number(db.exec('SELECT COUNT(*) FROM payments')[0]?.values?.[0]?.[0] || 0),
+    stockRows: Number(db.exec('SELECT COUNT(*) FROM stock_on_hand')[0]?.values?.[0]?.[0] || 0),
+  }
+
+  const domainVersionRows = db.exec('SELECT domain, version, checksum FROM domain_versions ORDER BY domain ASC')
+  const domainVersions: Record<string, string> = {}
+  const checksums: Record<string, string> = {}
+  if (domainVersionRows.length > 0) {
+    for (const row of domainVersionRows[0].values) {
+      const domain = String(row[0] || '')
+      if (!domain) continue
+      domainVersions[domain] = String(row[1] || '')
+      checksums[domain] = String(row[2] || '')
+    }
+  }
+
+  const invariantResults = params.invariants || runSnapshotInvariantChecks(db, businessId)
+  return {
+    generatedAt,
+    syncAttemptId: params.syncAttemptId,
+    businessId,
+    lastCursor,
+    serverCursor: params.serverCursor || undefined,
+    domainVersions,
+    counts,
+    checksums,
+    domainIntegrity: params.domainIntegrity && params.domainIntegrity.length > 0
+      ? params.domainIntegrity
+      : undefined,
+    invariants: invariantResults,
+  }
+}
+
+function persistSyncDiagnosticsReport(report: any): void {
+  const db = getDatabase()
+  db.run(
+    `INSERT OR REPLACE INTO sync_diagnostic_reports (id, created_at, report_json)
+     VALUES (?, ?, ?)`,
+    [require('crypto').randomUUID(), nowIso(), JSON.stringify(report)]
+  )
+}
+
+async function runSnapshotSyncCycle(options: { attemptedAt: string }): Promise<{ success: boolean; error?: string }> {
+  const syncAttemptId = require('crypto').randomUUID()
+  const domainIntegrity: Array<{
+    domain: string
+    version: string
+    generatedAt?: string
+    expectedChecksum: string
+    computedChecksum: string
+    expectedRowCount: number
+    actualRowCount: number
+    applyDurationMs: number
+    status: 'ok' | 'failed'
+    error?: string
+  }> = []
+  let invariantsFromApply: Array<{ code: string; ok: boolean; details?: string; sampleIds?: string[] }> = []
+  let serverCursor = ''
+
+  const result = await runSnapshotConvergentSync({
+    enabled: isSnapshotSyncEnabled(),
+    enabledDomains: getEnabledSnapshotDomains() as any,
+    adapter: {
+      getLastCursor: async () => {
+        const db = getDatabase()
+        const cursorResult = db.exec('SELECT COALESCE(last_cursor, cursor, \'\') FROM sync_state WHERE id = 1')
+        return cursorResult.length > 0 ? String(cursorResult[0].values[0][0] || '') : ''
+      },
+      pushOutbox: async () => {
+        const db = getDatabase()
+        const deviceId = getDeviceId()
+        const businessId = getBusinessIdFromCache()
+        const events = readReadyOutboxEvents(BATCH_SIZE)
+        if (events.length === 0) {
+          return {
+            results: [],
+            serverTime: nowIso(),
+            serverCursorAfterApply: '0',
+            canPullSnapshots: true,
+          }
+        }
+
+        markReadyEventsAsSending(events)
+        let token = accessToken as string
+        const payload = buildSyncRequestPayload({
+          businessId,
+          deviceId,
+          cursor: '',
+          events,
+        })
+        let response = await fetchWithBaseFallback('/sync/events', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payload),
+        }, SYNC_REQUEST_TIMEOUT_MS)
+
+        if (response.status === 401) {
+          const refreshed = await tryRefreshToken()
+          if (!refreshed || !accessToken) {
+            clearTokens()
+            notifySessionInvalidated('Authentication expired')
+            throw new Error('Authentication expired')
+          }
+          token = accessToken
+          response = await fetchWithBaseFallback('/sync/events', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(payload),
+          }, SYNC_REQUEST_TIMEOUT_MS)
+        }
+        if (!response.ok) {
+          const errorText = await response.text()
+          throw new Error(`Sync push failed: ${response.status} ${errorText}`)
+        }
+
+        const body: any = await response.json()
+        const results = Array.isArray(body?.results)
+          ? body.results.map((row: any) => ({
+            eventId: String(row?.eventId || row?.event_id || ''),
+            status: row?.status,
+            errorCode: row?.errorCode,
+            message: row?.message,
+            conflict: row?.conflict,
+          }))
+          : []
+        const ackLastSeq = handlePushResults(events, results as any)
+        db.run(
+          `UPDATE sync_state
+           SET last_seq_sent = CASE WHEN ? > last_seq_sent THEN ? ELSE last_seq_sent END
+           WHERE id = 1`,
+          [ackLastSeq, ackLastSeq]
+        )
+        return {
+          results,
+          serverTime: String(body?.serverTime || nowIso()),
+          serverCursorAfterApply: String(body?.serverCursorAfterApply || '0'),
+          canPullSnapshots: body?.canPullSnapshots !== false,
+        }
+      },
+      fetchSnapshotManifest: async (sinceCursor: string) =>
+        fetchJsonWithAuth(`/sync/snapshots/manifest?sinceCursor=${encodeURIComponent(sinceCursor || '')}`),
+      fetchDomainSnapshot: async (domain: string, sinceCursor: string) =>
+        fetchJsonWithAuth(`/sync/snapshots/${domain}?sinceCursor=${encodeURIComponent(sinceCursor || '')}`),
+      applyDomainSnapshot: async (domain: string, snapshot: any) => {
+        try {
+          const integrity = applyDomainSnapshotLocal(domain, snapshot)
+          domainIntegrity.push(integrity)
+        } catch (error: any) {
+          const fallback = error?.integrity || {
+            domain,
+            version: String(snapshot?.meta?.version || '0'),
+            generatedAt: snapshot?.meta?.generatedAt || nowIso(),
+            expectedChecksum: String(snapshot?.meta?.checksum || ''),
+            computedChecksum: '',
+            expectedRowCount: Number.isFinite(Number(snapshot?.meta?.rowCount))
+              ? Number(snapshot?.meta?.rowCount)
+              : 0,
+            actualRowCount: 0,
+            applyDurationMs: 0,
+            status: 'failed',
+            error: String(error?.message || 'snapshot apply failed'),
+          }
+          domainIntegrity.push(fallback)
+          throw error
+        }
+      },
+      postApplyRebuild: async () => {
+        const db = getDatabase()
+        const businessId = getBusinessIdFromCache()
+        // Backfill missing cost/profit on sale_items (same as mobile's backfillSaleItemCostsAndProfit)
+        db.run(
+          `UPDATE sale_items
+           SET cost_total = (
+             SELECT COALESCE(p.cost_price, 0) * sale_items.quantity
+             FROM products p WHERE p.id = sale_items.product_id
+           )
+           WHERE product_id IS NOT NULL AND subtotal > 0 AND (cost_total IS NULL OR cost_total = 0)`
+        )
+        db.run(
+          `UPDATE sale_items
+           SET cost_total = (
+             SELECT COALESCE(SUM(si.qty_required * sale_items.quantity * p.cost_price), 0)
+             FROM set_items si JOIN products p ON p.id = si.product_id
+             WHERE si.set_id = sale_items.set_id
+           )
+           WHERE set_id IS NOT NULL AND subtotal > 0 AND (cost_total IS NULL OR cost_total = 0)`
+        )
+        db.run(
+          `UPDATE sale_items
+           SET profit_total = subtotal - COALESCE(cost_total, 0)
+           WHERE subtotal > 0 AND (profit_total IS NULL OR profit_total = 0 OR ABS(profit_total - subtotal) < 0.0001)`
+        )
+        db.run(
+          `UPDATE sales
+           SET created_by_name = (
+             SELECT COALESCE(u.full_name, sales.created_by_name)
+             FROM users u WHERE u.id = sales.created_by
+           )
+           WHERE created_by IS NOT NULL AND (created_by_name IS NULL OR TRIM(created_by_name) = '')`
+        )
+        recalculateProductQuantitiesFromVariants(businessId)
+        repairCustomerProjectionLocal(businessId)
+        rebuildDashboardStatsFromReadModels()
+        invariantsFromApply = runSnapshotInvariantChecks(db, businessId)
+        const firstFailure = invariantsFromApply.find((entry) => !entry.ok)
+        if (firstFailure) {
+          const error: any = new Error(`Integrity failure: invariant ${firstFailure.code}`)
+          error.code = 'SNAPSHOT_INVARIANT_FAILED'
+          error.invariants = invariantsFromApply
+          throw error
+        }
+      },
+      updateSyncState: async (next: any) => {
+        const db = getDatabase()
+        serverCursor = String(next?.lastCursor || serverCursor || '')
+        db.run(
+          `UPDATE sync_state
+           SET cursor = ?,
+               last_cursor = ?,
+               last_sync_at = CASE WHEN ? <> '' THEN ? ELSE last_sync_at END,
+               last_attempted_sync_at = ?,
+               last_successful_sync_at = CASE WHEN ? <> '' THEN ? ELSE last_successful_sync_at END,
+               last_sync_error = ?,
+               last_snapshot_manifest_json = ?
+           WHERE id = 1`,
+          [
+            next?.lastCursor || '',
+            next?.lastCursor || '',
+            next?.lastSuccessfulSyncAt || '',
+            next?.lastSuccessfulSyncAt || '',
+            next?.lastAttemptedSyncAt || options.attemptedAt,
+            next?.lastSuccessfulSyncAt || '',
+            next?.lastSuccessfulSyncAt || '',
+            next?.lastError || null,
+            next?.lastSnapshotManifestJson || null,
+          ]
+        )
+        saveDatabase()
+      },
+    },
+  } as any)
+
+  const report = buildSyncDiagnosticsReport({
+    syncAttemptId,
+    serverCursor: result.success
+      ? (result.cursorAfter || serverCursor || '')
+      : (serverCursor || ''),
+    domainIntegrity,
+    invariants: invariantsFromApply.length > 0 ? invariantsFromApply : undefined,
+  })
+  persistSyncDiagnosticsReport(report)
+  saveDatabase()
+
+  if (!result.success) {
+    return { success: false, error: result.error || 'Snapshot sync failed' }
+  }
+  return { success: true }
+}
+
 // ============================================
 // Core Sync Logic
 // ============================================
 
-export async function syncNow(): Promise<{ success: boolean; error?: string }> {
+export async function syncNow(options: { reason?: string; forcePull?: boolean } = {}): Promise<{ success: boolean; error?: string }> {
   if (isSyncing) {
     return { success: false, error: 'Sync already in progress' }
   }
+
+  clearOrphanedSyncLockIfIdle()
+  const lockToken = acquireSyncLock()
+  if (!lockToken) {
+    return { success: false, error: 'Sync already in progress' }
+  }
+
   isSyncing = true
   notifyRenderer('sync:status-changed', { isSyncing: true })
 
@@ -424,53 +2683,79 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
   }
 
   if (!accessToken) {
+    releaseSyncLock(lockToken)
     isSyncing = false
     notifyRenderer('sync:status-changed', { isSyncing: false })
     return { success: false, error: 'Not authenticated' }
   }
 
+  const db = getDatabase()
+  db.run(
+    `UPDATE sync_state
+     SET last_attempted_sync_at = ?,
+         last_sync_error = NULL
+     WHERE id = 1`,
+    [nowIso()]
+  )
+
   const online = await checkOnline()
+  lastKnownOnline = online
   if (!online) {
-    safeLog('warn', '[AutoStock Desktop] health check failed, attempting /sync anyway')
+    const offlineMessage = "You're offline. Showing last synced data."
+    db.run(
+      `UPDATE sync_state
+       SET last_sync_error = ?
+       WHERE id = 1`,
+      [offlineMessage]
+    )
+    saveDatabase()
+    releaseSyncLock(lockToken)
+    isSyncing = false
+    notifyRenderer('sync:status-changed', { isSyncing: false })
+    return { success: false, error: offlineMessage }
   }
 
   try {
-    const db = getDatabase()
     const deviceId = getDeviceId()
 
-    // Get business_id from cached_auth
     const authResult = db.exec('SELECT business_id FROM cached_auth WHERE id = 1')
     if (authResult.length === 0 || authResult[0].values.length === 0) {
       return { success: false, error: 'Cannot sync: business not loaded. Please login online.' }
     }
+
     const businessId = authResult[0].values[0][0] as string
     ensureOneTimeVariantResyncRepair()
     ensureOneTimeFullStatePush(businessId, deviceId)
     ensureOneTimePaymentReplayPush(businessId, deviceId)
+    ensureOneTimeCustomerReplayPush(businessId, deviceId)
+    resetStuckSendingEvents()
 
-    // Get pending events
-    const pendingResult = db.exec(
-      `SELECT event_id, business_id, device_id, seq, event_type, payload_json, created_at
-       FROM sync_outbox WHERE status IN ('pending', 'failed') ORDER BY seq LIMIT ${BATCH_SIZE}`
-    )
+    if (isSnapshotSyncEnabled()) {
+      const snapshotResult = await runSnapshotSyncCycle({ attemptedAt: nowIso() })
+      if (!snapshotResult.success) {
+        const message = snapshotResult.error || 'Snapshot sync failed'
+        throw new Error(message)
+      }
+      rebuildDashboardStatsFromReadModels()
+      saveDatabase()
+      notifyRenderer('sync:status-changed', getSyncStatus())
+      return { success: true }
+    }
 
-    const events = pendingResult.length > 0
-      ? pendingResult[0].values.map((row: any[]) => ({
-          event_id: row[0],
-          business_id: row[1],
-          device_id: row[2],
-          seq: row[3],
-          event_type: row[4],
-          payload_json: row[5],
-          created_at: row[6],
-        }))
-      : []
+    const readyCount = getReadyOutboxCount()
+    const shouldPull = options.forcePull || options.reason === 'manual' || readyCount > 0 || isPullDue()
+    if (readyCount === 0 && !shouldPull) {
+      rebuildDashboardStatsFromReadModels()
+      saveDatabase()
+      notifyRenderer('sync:status-changed', getSyncStatus())
+      return { success: true }
+    }
 
-    safeLog('log', `[AutoStock Desktop] syncNow: ${events.length} pending outbox events, business=${businessId}`)
+    const events = readReadyOutboxEvents(BATCH_SIZE)
+    markReadyEventsAsSending(events)
 
-    // Get cursor
-    const cursorResult = db.exec('SELECT cursor FROM sync_state WHERE id = 1')
-    const cursor = cursorResult.length > 0 ? (cursorResult[0].values[0][0] as string) : ''
+    const cursorResult = db.exec('SELECT COALESCE(last_cursor, cursor, \'\') FROM sync_state WHERE id = 1')
+    const cursor = cursorResult.length > 0 ? String(cursorResult[0].values[0][0] || '') : ''
 
     let token = accessToken as string
     let nextCursor = cursor
@@ -518,12 +2803,52 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
       }
 
       const syncResponse: any = await response.json()
-      safeLog('log', `[AutoStock Desktop] /sync response status=${response.status} ack=${syncResponse.ack?.last_seq_accepted ?? 0} remote_events=${syncResponse.events?.length ?? 0}`)
-      ackLastSeq = Math.max(ackLastSeq, syncResponse.ack?.last_seq_accepted ?? 0)
       nextCursor = syncResponse.cursor ?? nextCursor
+
+      if (page === 0 && Array.isArray(syncResponse.results) && events.length > 0) {
+        const mappedResults: SyncEventResult[] = syncResponse.results.map((result: any) => ({
+          eventId: String(result?.eventId || result?.event_id || ''),
+          status: result?.status,
+          errorCode: result?.errorCode,
+          message: result?.message,
+          conflict: result?.conflict,
+        }))
+        ackLastSeq = Math.max(ackLastSeq, handlePushResults(events, mappedResults))
+      } else if (page === 0 && syncResponse.ack?.last_seq_accepted) {
+        ackLastSeq = Math.max(ackLastSeq, Number(syncResponse.ack.last_seq_accepted || 0))
+        if (ackLastSeq > 0) {
+          db.run(
+            `UPDATE sync_outbox
+             SET status = 'sent',
+                 server_ack_at = ?,
+                 next_retry_at = NULL,
+                 last_error = NULL,
+                 last_error_code = NULL,
+                 last_error_message = NULL
+             WHERE seq <= ? AND status IN ('sending', 'pending', 'failed')`,
+            [nowIso(), ackLastSeq]
+          )
+          db.run("DELETE FROM sync_outbox WHERE status = 'sent'")
+        }
+      }
 
       if (syncResponse.events && syncResponse.events.length > 0) {
         await applyRemoteEventsWithRetry(syncResponse.events)
+        for (const remoteEvent of syncResponse.events) {
+          let payload: any = null
+          try {
+            payload = typeof remoteEvent.payload_json === 'string'
+              ? JSON.parse(remoteEvent.payload_json)
+              : remoteEvent.payload_json
+          } catch {}
+          appendActivityLog({
+            source: 'pull',
+            eventId: remoteEvent.event_id,
+            eventType: remoteEvent.event_type,
+            payload,
+            summary: `Pulled: ${summarizeEvent(remoteEvent.event_type, payload)}`,
+          })
+        }
         appliedAnyRemoteEvents = true
       }
 
@@ -532,38 +2857,90 @@ export async function syncNow(): Promise<{ success: boolean; error?: string }> {
       }
     }
 
-    if (appliedAnyRemoteEvents || events.length > 0) {
-      recalculateProductQuantitiesFromVariants(businessId)
+    if (appliedAnyRemoteEvents) {
+      db.run(
+        `UPDATE sale_items
+         SET cost_total = (
+           SELECT COALESCE(p.cost_price, 0) * sale_items.quantity
+           FROM products p WHERE p.id = sale_items.product_id
+         )
+         WHERE product_id IS NOT NULL AND subtotal > 0 AND (cost_total IS NULL OR cost_total = 0)`
+      )
+      db.run(
+        `UPDATE sale_items
+         SET cost_total = (
+           SELECT COALESCE(SUM(si.qty_required * sale_items.quantity * p.cost_price), 0)
+           FROM set_items si JOIN products p ON p.id = si.product_id
+           WHERE si.set_id = sale_items.set_id
+         )
+         WHERE set_id IS NOT NULL AND subtotal > 0 AND (cost_total IS NULL OR cost_total = 0)`
+      )
+      db.run(
+        `UPDATE sale_items
+         SET profit_total = subtotal - COALESCE(cost_total, 0)
+         WHERE subtotal > 0 AND (profit_total IS NULL OR profit_total = 0 OR ABS(profit_total - subtotal) < 0.0001)`
+      )
+      db.run(
+        `UPDATE sales
+         SET created_by_name = (
+           SELECT COALESCE(u.full_name, sales.created_by_name)
+           FROM users u WHERE u.id = sales.created_by
+         )
+         WHERE created_by IS NOT NULL AND (created_by_name IS NULL OR TRIM(created_by_name) = '')`
+      )
     }
 
-    if (ackLastSeq > 0) {
-      db.run(
-        "UPDATE sync_outbox SET status = 'sent' WHERE seq <= ? AND status IN ('pending', 'failed')",
-        [ackLastSeq]
-      )
-      db.run("DELETE FROM sync_outbox WHERE status = 'sent'")
-    }
+    await ensureOneTimePaymentReapplyRepair()
+    await ensureOneTimeInventoryRebuildRepair(businessId)
+    dedupeProductsByNaturalKey(businessId)
+    recalculateProductQuantitiesFromVariants(businessId)
+    repairCustomerProjectionLocal(businessId)
+    rebuildDashboardStatsFromReadModels()
+
+    const syncCompletedAt = nowIso()
+    const readyAfterSync = getReadyOutboxCount()
+    const failedAfterSync = db.exec("SELECT COUNT(*) FROM sync_outbox WHERE status = 'failed'")
+    const failedCount = failedAfterSync.length > 0 ? Number(failedAfterSync[0].values[0][0] || 0) : 0
 
     db.run(
-      'UPDATE sync_state SET cursor = ?, last_sync_at = ?, last_seq_sent = CASE WHEN ? > last_seq_sent THEN ? ELSE last_seq_sent END WHERE id = 1',
-      [nextCursor, new Date().toISOString(), ackLastSeq, ackLastSeq]
+      `UPDATE sync_state
+       SET cursor = ?,
+           last_cursor = ?,
+           last_sync_at = ?,
+           last_seq_sent = CASE WHEN ? > last_seq_sent THEN ? ELSE last_seq_sent END,
+           last_successful_sync_at = CASE WHEN ? = 0 AND ? = 0 THEN ? ELSE last_successful_sync_at END,
+           last_sync_error = CASE WHEN ? = 0 AND ? = 0 THEN NULL ELSE last_sync_error END
+       WHERE id = 1`,
+      [
+        nextCursor,
+        nextCursor,
+        syncCompletedAt,
+        ackLastSeq,
+        ackLastSeq,
+        readyAfterSync,
+        failedCount,
+        syncCompletedAt,
+        readyAfterSync,
+        failedCount,
+      ]
     )
 
     saveDatabase()
-
     notifyRenderer('sync:status-changed', getSyncStatus())
     return { success: true }
   } catch (err: any) {
-    // Mark failed events
-    const db = getDatabase()
+    const message = err?.message || 'Sync failed'
+    setFailedStateForSending(message, 'SYNC_ERROR')
     db.run(
-      "UPDATE sync_outbox SET status = 'failed', retry_count = retry_count + 1, last_error = ? WHERE status = 'pending'",
-      [err.message]
+      `UPDATE sync_state
+       SET last_sync_error = ?
+       WHERE id = 1`,
+      [message]
     )
     saveDatabase()
-
-    return { success: false, error: err.message }
+    return { success: false, error: message }
   } finally {
+    releaseSyncLock(lockToken)
     isSyncing = false
     notifyRenderer('sync:status-changed', { isSyncing: false })
   }
@@ -767,6 +3144,78 @@ function ensureOneTimePaymentReplayPush(businessId: string, deviceId: string): v
   }
 }
 
+function ensureOneTimeCustomerReplayPush(businessId: string, deviceId: string): void {
+  const db = getDatabase()
+  const marker = db.exec('SELECT event_id FROM applied_events WHERE event_id = ?', [CUSTOMER_REPLAY_PUSH_MARKER])
+  if (marker.length > 0 && marker[0].values.length > 0) return
+
+  const rows = db.exec(
+    `SELECT id, name, phone, business_name, address, is_active, is_blocked, credit_limit, credit_balance, created_at, updated_at
+     FROM customers
+     WHERE business_id = ?
+     ORDER BY datetime(COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)) ASC, id ASC`,
+    [businessId]
+  )
+  const customers = rows.length > 0 ? rows[0].values : []
+
+  let nextSeq = getNextSeq()
+  const crypto = require('crypto')
+  for (const row of customers) {
+    const customerId = String(row[0])
+    const createdAt = String(row[9] || row[10] || new Date().toISOString())
+    const updatedAt = String(row[10] || row[9] || new Date().toISOString())
+
+    const createdPayload = {
+      customer_id: customerId,
+      business_id: businessId,
+      name: String(row[1] || ''),
+      phone: row[2] ? String(row[2]) : null,
+      business_name: row[3] ? String(row[3]) : null,
+      address: row[4] ? String(row[4]) : null,
+      is_active: Number(row[5]) === 1,
+      is_blocked: Number(row[6]) === 1,
+      credit_limit: Number(row[7] || 0),
+      created_at: createdAt,
+    }
+    db.run(
+      `INSERT INTO sync_outbox (event_id, business_id, device_id, seq, event_type, payload_json, created_at, status, retry_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
+      [crypto.randomUUID(), businessId, deviceId, nextSeq++, 'CUSTOMER_CREATED', JSON.stringify(createdPayload), createdAt]
+    )
+
+    const updatedPayload = {
+      customer_id: customerId,
+      business_id: businessId,
+      name: String(row[1] || ''),
+      phone: row[2] ? String(row[2]) : null,
+      business_name: row[3] ? String(row[3]) : null,
+      address: row[4] ? String(row[4]) : null,
+      is_active: Number(row[5]) === 1,
+      is_blocked: Number(row[6]) === 1,
+      credit_limit: Number(row[7] || 0),
+      // credit_balance intentionally omitted — each device derives it locally
+      // from SUM(customer_ledger.balance_delta). Pushing a snapshot here would
+      // overwrite correctly-computed balances on other devices.
+      updated_at: updatedAt,
+      force: true,
+    }
+    db.run(
+      `INSERT INTO sync_outbox (event_id, business_id, device_id, seq, event_type, payload_json, created_at, status, retry_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
+      [crypto.randomUUID(), businessId, deviceId, nextSeq++, 'CUSTOMER_UPDATED', JSON.stringify(updatedPayload), updatedAt]
+    )
+  }
+
+  db.run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [
+    CUSTOMER_REPLAY_PUSH_MARKER,
+    new Date().toISOString(),
+  ])
+  saveDatabase()
+  if (customers.length > 0) {
+    safeLog('log', `[AutoStock Desktop] Repair: queued ${customers.length} customer replay event(s)`)
+  }
+}
+
 // ============================================
 // Apply Remote Events
 // ============================================
@@ -875,10 +3324,7 @@ async function applyRemoteEvent(event: any): Promise<void> {
   }
 
   // Mark as applied
-  db.run('INSERT INTO applied_events (event_id, applied_at) VALUES (?, ?)', [
-    event.event_id,
-    new Date().toISOString(),
-  ])
+  insertAppliedEvent(db, event.event_id, 'pull_apply')
 }
 
 async function applyRemoteEventsWithRetry(events: any[]): Promise<void> {
@@ -1102,6 +3548,7 @@ function applyCustomerCreated(p: any): string {
   if (resolvedCustomerId !== String(p.customer_id)) {
     db.run('UPDATE sales SET customer_id = ? WHERE customer_id = ?', [resolvedCustomerId, p.customer_id])
     db.run('UPDATE customer_ledger SET customer_id = ? WHERE customer_id = ?', [resolvedCustomerId, p.customer_id])
+    db.run('UPDATE payments SET customer_id = ? WHERE customer_id = ?', [resolvedCustomerId, p.customer_id])
   }
 
   db.run(
@@ -1154,6 +3601,10 @@ function applyCustomerCreated(p: any): string {
 function applyCustomerUpdated(p: any): void {
   if (!p?.customer_id || !p?.business_id) return
   const db = getDatabase()
+  // Do NOT accept credit_balance from remote events — the local ledger is the
+  // sole source of truth for credit_balance.  postPullRecompute derives it from
+  // SUM(customer_ledger.balance_delta).  Accepting a remote value would overwrite
+  // the locally-computed balance with a potentially stale snapshot from another device.
   db.run(
     `UPDATE customers
      SET name = COALESCE(NULLIF(?, ''), name),
@@ -1163,7 +3614,6 @@ function applyCustomerUpdated(p: any): void {
          is_active = COALESCE(?, is_active),
          is_blocked = COALESCE(?, is_blocked),
          credit_limit = COALESCE(?, credit_limit),
-         credit_balance = COALESCE(?, credit_balance),
          updated_at = COALESCE(?, CURRENT_TIMESTAMP)
      WHERE id = ? AND business_id = ?`,
     [
@@ -1174,7 +3624,6 @@ function applyCustomerUpdated(p: any): void {
       typeof p.is_active === 'boolean' ? (p.is_active ? 1 : 0) : null,
       typeof p.is_blocked === 'boolean' ? (p.is_blocked ? 1 : 0) : null,
       typeof p.credit_limit === 'number' ? p.credit_limit : null,
-      typeof p.credit_balance === 'number' ? p.credit_balance : null,
       p.updated_at || new Date().toISOString(),
       p.customer_id,
       p.business_id,
@@ -1230,13 +3679,29 @@ function applyPaymentRecorded(p: any): void {
       )
     }
   }
-  if (!(customerRow.length > 0 && customerRow[0].values.length > 0)) return
+  if (!(customerRow.length > 0 && customerRow[0].values.length > 0) && p.customer_name && String(p.customer_name).trim()) {
+    const createdId = applyCustomerCreated({
+      customer_id: resolvedCustomerId,
+      business_id: p.business_id,
+      name: String(p.customer_name).trim(),
+      created_at: p.created_at || new Date().toISOString(),
+    })
+    resolvedCustomerId = createdId || resolvedCustomerId
+    customerRow = db.exec(
+      'SELECT id, COALESCE(credit_balance, 0), COALESCE(is_blocked, 0) FROM customers WHERE id = ? AND business_id = ? LIMIT 1',
+      [resolvedCustomerId, p.business_id]
+    )
+  }
+  if (!(customerRow.length > 0 && customerRow[0].values.length > 0)) {
+    throw new Error(`dependency_missing:customer:${String(resolvedCustomerId || p.customer_id || '')}`)
+  }
   if (Number(customerRow[0].values[0][2]) === 1) return
 
+  // Always record payment with the full amount. postPullRecompute will
+  // recalculate the canonical credit_balance from ledger SUM, so we don't
+  // need to clip to the current (possibly stale) balance.
   const previousBalance = Number(customerRow[0].values[0][1]) || 0
   const nextBalance = Math.max(0, previousBalance - amount)
-  const appliedAmount = previousBalance - nextBalance
-  if (appliedAmount <= 0) return
 
   db.run(
     `INSERT OR IGNORE INTO payments (id, business_id, customer_id, amount, payment_method, note, recorded_by, created_at)
@@ -1245,7 +3710,7 @@ function applyPaymentRecorded(p: any): void {
       p.payment_id,
       p.business_id,
       resolvedCustomerId,
-      appliedAmount,
+      amount,
       p.payment_method || 'Cash',
       p.note || null,
       p.recorded_by_user_id || null,
@@ -1266,8 +3731,8 @@ function applyPaymentRecorded(p: any): void {
         require('crypto').randomUUID(),
         p.business_id,
         resolvedCustomerId,
-        appliedAmount,
-        -appliedAmount,
+        amount,
+        -amount,
         nextBalance,
         p.payment_id,
         p.note || 'Payment received',
@@ -1312,9 +3777,9 @@ function appendCustomerLedgerForSale(p: any): void {
     [p.business_id, customerId, p.sale_id]
   )
   if (existingEntry.length > 0 && existingEntry[0].values.length > 0) return
-  const paymentMethod = String(p.payment_method || '').toLowerCase()
+  const paymentMethod = String(p.payment_method ?? p.paymentMethod ?? '').toLowerCase()
   const total = Number(p.totals?.total ?? p.total ?? 0) || 0
-  const delta = paymentMethod === 'credit' ? total : 0
+  const delta = paymentMethod.includes('credit') ? total : 0
   const balanceResult = db.exec('SELECT COALESCE(credit_balance, 0) FROM customers WHERE id = ?', [customerId])
   const previousBalance = balanceResult.length > 0 && balanceResult[0].values.length > 0
     ? Number(balanceResult[0].values[0][0]) || 0
@@ -1372,7 +3837,7 @@ function applySaleCreated(p: any): void {
         p.customer_name || null,
         p.totals?.subtotal ?? p.total ?? 0,
         p.totals?.total ?? p.total ?? p.totals?.subtotal ?? 0,
-        p.payment_method || null,
+        (p.payment_method ?? p.paymentMethod ?? null),
         p.sold_by_user_id,
         p.sold_by_name || '',
         p.sold_by_role,
@@ -2031,6 +4496,282 @@ function recalculateProductQuantitiesFromVariants(businessId: string): void {
   )
 }
 
+// ============================================
+// Post-Pull Recompute (customer credit balances)
+// Mirrors mobile repairCustomerProjectionLocal
+// ============================================
+
+function relinkPaymentReferencesToCanonicalCustomers(businessId: string): number {
+  const db = getDatabase()
+  let updated = 0
+  db.run(
+    `UPDATE payments
+     SET customer_id = (
+       SELECT cl.customer_id
+       FROM customer_ledger cl
+       WHERE cl.business_id = payments.business_id
+         AND cl.reference_type = 'payment'
+         AND cl.reference_id = payments.id
+         AND cl.customer_id IS NOT NULL
+       ORDER BY datetime(COALESCE(cl.created_at, CURRENT_TIMESTAMP)) DESC
+       LIMIT 1
+     )
+     WHERE payments.business_id = ?
+       AND (
+         payments.customer_id IS NULL OR
+         NOT EXISTS (
+           SELECT 1
+           FROM customers c
+           WHERE c.business_id = payments.business_id
+             AND c.id = payments.customer_id
+         )
+       )
+       AND EXISTS (
+         SELECT 1
+         FROM customer_ledger cl
+         JOIN customers c ON c.business_id = cl.business_id AND c.id = cl.customer_id
+         WHERE cl.business_id = payments.business_id
+           AND cl.reference_type = 'payment'
+           AND cl.reference_id = payments.id
+       )`,
+    [businessId]
+  )
+  const changesResult1 = db.exec('SELECT changes()')
+  updated += changesResult1.length > 0 ? Number(changesResult1[0].values[0][0]) || 0 : 0
+
+  db.run(
+    `UPDATE customer_ledger
+     SET customer_id = (
+       SELECT p.customer_id
+       FROM payments p
+       WHERE p.business_id = customer_ledger.business_id
+         AND p.id = customer_ledger.reference_id
+         AND p.customer_id IS NOT NULL
+       LIMIT 1
+     )
+     WHERE customer_ledger.business_id = ?
+       AND customer_ledger.reference_type = 'payment'
+       AND (
+         customer_ledger.customer_id IS NULL OR
+         NOT EXISTS (
+           SELECT 1
+           FROM customers c
+           WHERE c.business_id = customer_ledger.business_id
+             AND c.id = customer_ledger.customer_id
+         )
+       )
+       AND EXISTS (
+         SELECT 1
+         FROM payments p
+         JOIN customers c ON c.business_id = p.business_id AND c.id = p.customer_id
+         WHERE p.business_id = customer_ledger.business_id
+           AND p.id = customer_ledger.reference_id
+       )`,
+    [businessId]
+  )
+  const changesResult2 = db.exec('SELECT changes()')
+  updated += changesResult2.length > 0 ? Number(changesResult2[0].values[0][0]) || 0 : 0
+  return updated
+}
+
+function backfillMissingPaymentLedgerEntries(businessId: string): number {
+  const db = getDatabase()
+  const missingResult = db.exec(
+    `SELECT
+       p.id AS payment_id,
+       p.customer_id,
+       COALESCE(p.amount, 0) AS amount,
+       p.note,
+       p.recorded_by,
+       p.created_at
+     FROM payments p
+     LEFT JOIN customer_ledger cl
+       ON cl.business_id = p.business_id
+      AND cl.customer_id = p.customer_id
+      AND cl.reference_type = 'payment'
+      AND cl.reference_id = p.id
+     WHERE p.business_id = ?
+       AND p.customer_id IS NOT NULL
+       AND cl.id IS NULL
+     ORDER BY datetime(COALESCE(p.created_at, CURRENT_TIMESTAMP)) ASC, p.id ASC`,
+    [businessId]
+  )
+  if (missingResult.length === 0 || missingResult[0].values.length === 0) return 0
+
+  const crypto = require('crypto')
+  let inserted = 0
+  for (const row of missingResult[0].values) {
+    const paymentId = String(row[0])
+    const customerId = String(row[1] || '').trim()
+    if (!customerId) continue
+    const customerExists = db.exec('SELECT 1 FROM customers WHERE id = ? AND business_id = ?', [customerId, businessId])
+    if (!(customerExists.length > 0 && customerExists[0].values.length > 0)) continue
+    const amount = Math.max(0, Number(row[2] || 0))
+    if (amount <= 0) continue
+
+    const balanceResult = db.exec(
+      'SELECT COALESCE(SUM(balance_delta), 0) FROM customer_ledger WHERE business_id = ? AND customer_id = ?',
+      [businessId, customerId]
+    )
+    const runningBalance = balanceResult.length > 0 ? Number(balanceResult[0].values[0][0]) || 0 : 0
+    const nextBalance = Math.max(0, runningBalance - amount)
+
+    db.run(
+      `INSERT INTO customer_ledger
+        (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
+       VALUES (?, ?, ?, 'payment', ?, ?, ?, 'payment', ?, ?, ?, ?)`,
+      [
+        crypto.randomUUID(),
+        businessId,
+        customerId,
+        amount,
+        -amount,
+        nextBalance,
+        paymentId,
+        String(row[3] || 'Payment received'),
+        row[4] || null,
+        row[5] || new Date().toISOString(),
+      ]
+    )
+    inserted += 1
+  }
+  return inserted
+}
+
+function recalculateCustomerBalancesFromLedger(businessId: string): void {
+  const db = getDatabase()
+  // Recalculate from ledger for customers that have ledger entries
+  db.run(
+    `UPDATE customers
+     SET credit_balance = (
+       SELECT COALESCE(SUM(cl.balance_delta), 0)
+       FROM customer_ledger cl
+       WHERE cl.business_id = customers.business_id
+         AND cl.customer_id = customers.id
+     ),
+     updated_at = CURRENT_TIMESTAMP
+     WHERE business_id = ?
+       AND EXISTS (
+         SELECT 1
+         FROM customer_ledger cl
+         WHERE cl.business_id = customers.business_id
+           AND cl.customer_id = customers.id
+       )`,
+    [businessId]
+  )
+  // Zero out customers that have credit_balance > 0 but NO ledger entries at all.
+  // This catches ghost balances set by stale CUSTOMER_UPDATED events from other devices.
+  db.run(
+    `UPDATE customers
+     SET credit_balance = 0,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE business_id = ?
+       AND COALESCE(credit_balance, 0) > 0
+       AND NOT EXISTS (
+         SELECT 1
+         FROM customer_ledger cl
+         WHERE cl.business_id = customers.business_id
+           AND cl.customer_id = customers.id
+       )`,
+    [businessId]
+  )
+}
+
+function repairCustomerProjectionLocal(businessId: string): { relinked: number; backfilled: number } {
+  const relinked = relinkPaymentReferencesToCanonicalCustomers(businessId)
+  const backfilled = backfillMissingPaymentLedgerEntries(businessId)
+  recalculateCustomerBalancesFromLedger(businessId)
+  return { relinked, backfilled }
+}
+
+/**
+ * One-time async repair: fetch ALL events from server, find PAYMENT_RECORDED events
+ * that were "applied" (in applied_events) but silently dropped by the old appliedAmount<=0
+ * guard (no row in payments table). Remove from applied_events and re-apply so the
+ * payment + ledger rows are created. Must run BEFORE repairCustomerProjectionLocal so
+ * the subsequent balance recalc picks up the newly-created ledger entries.
+ */
+async function ensureOneTimePaymentReapplyRepair(): Promise<void> {
+  const db = getDatabase()
+  const markerResult = db.exec('SELECT event_id FROM applied_events WHERE event_id = ?', [PAYMENT_REAPPLY_REPAIR_MARKER])
+  if (markerResult.length > 0 && markerResult[0].values.length > 0) return
+
+  let cursor = ''
+  let reappliedCount = 0
+
+  for (let page = 0; page < MAX_REMOTE_PAGES; page++) {
+    let response: Response
+    try {
+      response = await fetchWithAuthRefresh(
+        `/sync/changes?cursor=${encodeURIComponent(cursor)}&limit=${REMOTE_PAGE_SIZE}`,
+        { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+      )
+    } catch {
+      break // Offline — skip repair, will retry next sync
+    }
+    if (!response.ok) break
+    let data: any
+    try {
+      data = await response.json() as any
+    } catch {
+      break
+    }
+    const changes = Array.isArray(data?.changes) ? data.changes : []
+    if (changes.length === 0) break
+
+    for (const event of changes) {
+      if (String(event?.event_type) !== 'PAYMENT_RECORDED') continue
+      try {
+        const payload = typeof event.payload_json === 'string'
+          ? JSON.parse(event.payload_json)
+          : event.payload_json
+        if (!payload?.payment_id) continue
+        const paymentExists = db.exec('SELECT 1 FROM payments WHERE id = ? LIMIT 1', [payload.payment_id])
+        if (!(paymentExists.length > 0 && paymentExists[0].values.length > 0)) {
+          // Event was marked as applied but payment was silently dropped — clear and re-apply
+          db.run('DELETE FROM applied_events WHERE event_id = ?', [event.event_id])
+          applyRemoteEvent(event)
+          reappliedCount++
+        }
+      } catch {}
+    }
+
+    const nextCursor = String(data?.nextCursor || cursor || '')
+    if (!nextCursor || nextCursor === cursor) break
+    cursor = nextCursor
+    if (changes.length < REMOTE_PAGE_SIZE) break
+  }
+
+  db.run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [
+    PAYMENT_REAPPLY_REPAIR_MARKER,
+    new Date().toISOString(),
+  ])
+  saveDatabase()
+  if (reappliedCount > 0) {
+    safeLog('log', `[AutoStock Desktop] Repair: re-applied ${reappliedCount} previously-dropped PAYMENT_RECORDED event(s)`)
+  }
+}
+
+async function ensureOneTimeInventoryRebuildRepair(businessId: string): Promise<void> {
+  const db = getDatabase()
+  const markerResult = db.exec('SELECT event_id FROM applied_events WHERE event_id = ?', [INVENTORY_REBUILD_REPAIR_MARKER])
+  if (markerResult.length > 0 && markerResult[0].values.length > 0) return
+
+  try {
+    const result = await rebuildInventoryProjectionFromServerForRepair(businessId)
+    safeLog('log', `[AutoStock Desktop] One-time inventory rebuild: adjusted ${result.productsAdjusted} products, ${result.variantsAdjusted} variants`)
+  } catch (err: any) {
+    safeLog('warn', `[AutoStock Desktop] One-time inventory rebuild failed (will retry next sync): ${err?.message || err}`)
+    return // Do not set marker — retry next sync
+  }
+
+  db.run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [
+    INVENTORY_REBUILD_REPAIR_MARKER,
+    new Date().toISOString(),
+  ])
+  saveDatabase()
+}
+
 function applyEmployeeDeactivated(p: any): void {
   if (!p?.user_id) return
   const db = getDatabase()
@@ -2219,12 +4960,14 @@ function applyProductVariantUpdated(p: any): void {
   if (!targetVariantId) {
     throw new Error(`dependency_missing:variant:${String(p?.variant_id || '')}:${String(p?.label || '')}`)
   }
+  // Do NOT accept quantity from remote events — variant quantity is derived
+  // locally from INVENTORY_MOVEMENT_CREATED deltas.  Accepting a remote snapshot
+  // would overwrite the locally-computed stock with a potentially stale value.
   db.run(
     `UPDATE product_variants
      SET label = COALESCE(?, label),
          numeric_value = CASE WHEN ? = 1 THEN ? ELSE numeric_value END,
          price_override = CASE WHEN ? = 1 THEN ? ELSE price_override END,
-         quantity = COALESCE(?, quantity),
          is_active = COALESCE(?, is_active),
          updated_at = COALESCE(?, CURRENT_TIMESTAMP)
      WHERE variant_id = ?`,
@@ -2234,7 +4977,6 @@ function applyProductVariantUpdated(p: any): void {
       p.numeric_value ?? null,
       hasPriceOverride ? 1 : 0,
       p.price_override ?? null,
-      p.quantity ?? null,
       p.is_active === undefined ? null : (p.is_active ? 1 : 0),
       p.updated_at || null,
       targetVariantId,
@@ -2261,6 +5003,8 @@ function applyInventoryResetAll(p: any): void {
   const resetAt = p.reset_at || new Date().toISOString()
   db.run('UPDATE product_variants SET quantity = 0, updated_at = ? WHERE business_id = ?', [resetAt, p.business_id])
   db.run('UPDATE products SET quantity = 0, updated_at = ? WHERE business_id = ?', [resetAt, p.business_id])
+  // Reset remaining batch quantities to keep FIFO baseline aligned after full resets.
+  db.run('UPDATE inventory_batches SET qty_remaining = 0 WHERE business_id = ?', [p.business_id])
   saveDatabase()
   safeLog('log', `[AutoStock Desktop] Applied INVENTORY_RESET_ALL for business ${p.business_id}`)
 }
@@ -2299,6 +5043,8 @@ function applyInventoryResetApplied(p: any): void {
   // Zero all variant and product quantities for this business
   db.run('UPDATE product_variants SET quantity = 0, updated_at = ? WHERE business_id = ?', [resetAt, p.business_id])
   db.run('UPDATE products SET quantity = 0, updated_at = ? WHERE business_id = ?', [resetAt, p.business_id])
+  // Reset remaining batch quantities to keep FIFO baseline aligned after full resets.
+  db.run('UPDATE inventory_batches SET qty_remaining = 0 WHERE business_id = ?', [p.business_id])
   saveDatabase()
   safeLog('log', `[AutoStock Desktop] Applied INVENTORY_RESET_APPLIED for business ${p.business_id} (${Array.isArray(p.movements) ? p.movements.length : 0} movements)`)
 }
@@ -2387,9 +5133,18 @@ function applySetUpdated(p: any): void {
 export function startAutoSync(): void {
   if (syncTimer) return
   scheduleImmediateSync('startup')
-  syncTimer = setInterval(() => {
+  syncTimer = setInterval(async () => {
     if (accessToken) {
-      syncNow().catch(() => {})
+      const previousOnline = lastKnownOnline
+      const online = await checkOnline().catch(() => false)
+      lastKnownOnline = online
+      if (online && !previousOnline) {
+        scheduleImmediateSync('network_regained')
+      }
+      const hasWork = getReadyOutboxCount() > 0 || isPullDue()
+      if (hasWork) {
+        syncNow({ reason: 'interval' }).catch(() => {})
+      }
     }
   }, SYNC_INTERVAL_MS)
 }
@@ -2401,11 +5156,593 @@ export function stopAutoSync(): void {
   }
 }
 
+export function setLowBandwidthMode(enabled: boolean): void {
+  const db = getDatabase()
+  db.run('UPDATE sync_state SET low_bandwidth_mode = ? WHERE id = 1', [enabled ? 1 : 0])
+  saveDatabase()
+  notifyRenderer('sync:status-changed', getSyncStatus())
+}
+
+export function retryOutboxEvent(eventId: string): void {
+  if (!eventId) return
+  const db = getDatabase()
+  db.run(
+    `UPDATE sync_outbox
+     SET status = 'pending',
+         next_retry_at = NULL,
+         last_error = NULL,
+         last_error_code = NULL,
+         last_error_message = NULL
+     WHERE event_id = ?`,
+    [eventId]
+  )
+  saveDatabase()
+  scheduleImmediateSync('manual_retry')
+}
+
+export function resolveConflictCase(caseId: string, resolutionChoice: 'keep_local' | 'keep_server' | 'merge'): { success: boolean; error?: string } {
+  if (!caseId) {
+    return { success: false, error: 'Conflict case is required.' }
+  }
+  const db = getDatabase()
+  const rows = db.exec(
+    `SELECT event_id, local_payload_json, server_payload_json
+     FROM conflict_cases
+     WHERE id = ? AND resolved_at IS NULL`,
+    [caseId]
+  )
+  if (rows.length === 0 || rows[0].values.length === 0) {
+    return { success: false, error: 'Conflict case not found.' }
+  }
+
+  const eventId = String(rows[0].values[0][0])
+  const localPayloadRaw = String(rows[0].values[0][1] || '{}')
+  const serverPayloadRaw = String(rows[0].values[0][2] || '{}')
+  const resolvedAt = nowIso()
+
+  if (resolutionChoice === 'keep_server') {
+    db.run(
+      `UPDATE sync_outbox
+       SET status = 'sent',
+           server_ack_at = ?,
+           next_retry_at = NULL,
+           last_error = NULL,
+           last_error_code = NULL,
+           last_error_message = NULL
+       WHERE event_id = ?`,
+      [resolvedAt, eventId]
+    )
+    db.run(
+      `UPDATE conflict_cases
+       SET resolved_at = ?, resolution_choice = ?
+       WHERE id = ?`,
+      [resolvedAt, resolutionChoice, caseId]
+    )
+
+    try {
+      const snapshot = JSON.parse(serverPayloadRaw)
+      const payload = snapshot?.payload
+      const eventType = snapshot?.eventType
+      if (eventType && payload) {
+        applyRemoteEvent({
+          event_id: snapshot.eventId || `manual_conflict_${caseId}`,
+          event_type: eventType,
+          payload_json: JSON.stringify(payload),
+          business_id: payload.business_id || '',
+          created_at: snapshot.updatedAt || resolvedAt,
+        }).catch(() => {})
+      }
+    } catch {}
+
+    db.run('DELETE FROM sync_outbox WHERE status = \'sent\'')
+    saveDatabase()
+    return { success: true }
+  }
+
+  let localPayload: any = {}
+  try {
+    localPayload = JSON.parse(localPayloadRaw)
+  } catch {
+    localPayload = { raw: localPayloadRaw }
+  }
+
+  const existing = db.exec(
+    `SELECT business_id, device_id, seq, event_type, created_at, correlation_id
+     FROM sync_outbox
+     WHERE event_id = ?`,
+    [eventId]
+  )
+  if (existing.length === 0 || existing[0].values.length === 0) {
+    return { success: false, error: 'Outbox event for conflict not found.' }
+  }
+  const row = existing[0].values[0]
+  const businessId = String(row[0] || '')
+  const deviceId = String(row[1] || getDeviceId())
+  const eventType = String(row[3] || '')
+  const originalCorrelationId = row[5] ? String(row[5]) : null
+  const nextSeq = getNextSeq()
+  const newEventId = require('crypto').randomUUID()
+  const payload = {
+    ...localPayload,
+    force: true,
+    conflict_ref_event_id: eventId,
+  }
+  const correlationId = originalCorrelationId || eventId
+  db.run(
+    `INSERT INTO sync_outbox
+      (event_id, business_id, device_id, seq, event_type, payload_json, created_at, status, retry_count, correlation_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?)`,
+    [newEventId, businessId, deviceId, nextSeq, eventType, JSON.stringify(payload), nowIso(), correlationId]
+  )
+  db.run(
+    `UPDATE sync_outbox
+     SET status = 'sent',
+         server_ack_at = ?,
+         next_retry_at = NULL,
+         last_error = NULL,
+         last_error_code = NULL,
+         last_error_message = NULL
+     WHERE event_id = ?`,
+    [resolvedAt, eventId]
+  )
+  db.run(
+    `UPDATE conflict_cases
+     SET resolved_at = ?, resolution_choice = ?
+     WHERE id = ?`,
+    [resolvedAt, resolutionChoice, caseId]
+  )
+  db.run('DELETE FROM sync_outbox WHERE status = \'sent\'')
+  saveDatabase()
+  scheduleImmediateSync('conflict_resolution')
+  return { success: true }
+}
+
+// ============================================
+// Inventory Rebuild from Server Events
+// Replays ALL inventory-affecting events from server to compute
+// authoritative per-variant quantities and overwrites local state.
+// ============================================
+
+const INVENTORY_REPAIR_EVENT_TYPES = new Set([
+  'PRODUCT_CREATED',
+  'PRODUCT_VARIANT_CREATED',
+  'PRODUCT_VARIANT_UPDATED',
+  'SET_CREATED',
+  'SET_UPDATED',
+  'INVENTORY_MOVEMENT_CREATED',
+  'SALE_RETURNED',
+  'SALE_VOIDED',
+  'INVENTORY_RESET_ALL',
+  'INVENTORY_RESET_APPLIED',
+])
+
+async function rebuildInventoryProjectionFromServerForRepair(
+  businessId: string
+): Promise<{ productsAdjusted: number; variantsAdjusted: number }> {
+  const db = getDatabase()
+  const toInt = (value: any): number => {
+    const num = Number(value)
+    return Number.isFinite(num) ? Math.trunc(num) : 0
+  }
+
+  type VariantState = {
+    variantId: string
+    productId: string
+    label: string
+    qty: number
+    isActive: boolean
+  }
+
+  const variantById = new Map<string, VariantState>()
+  const variantIdsByProduct = new Map<string, Set<string>>()
+  const productFallbackQty = new Map<string, number>()
+  const setComponentsBySetId = new Map<string, Array<{ productId: string; qtyRequired: number }>>()
+
+  const registerVariant = (state: VariantState): VariantState => {
+    variantById.set(state.variantId, state)
+    if (!variantIdsByProduct.has(state.productId)) {
+      variantIdsByProduct.set(state.productId, new Set<string>())
+    }
+    variantIdsByProduct.get(state.productId)!.add(state.variantId)
+    return state
+  }
+
+  const findVariantByLabel = (productId: string, label: string): VariantState | undefined => {
+    const ids = variantIdsByProduct.get(productId)
+    if (!ids || ids.size === 0) return undefined
+    const target = String(label || '').trim().toLowerCase()
+    for (const variantId of ids) {
+      const state = variantById.get(variantId)
+      if (!state) continue
+      if (String(state.label || '').trim().toLowerCase() === target) return state
+    }
+    return undefined
+  }
+
+  const applyQtyDelta = (
+    productId: string,
+    qtyDelta: number,
+    incomingVariantId: string,
+    incomingVariantLabel: string
+  ) => {
+    let target = incomingVariantId ? variantById.get(incomingVariantId) : undefined
+    if (!target && incomingVariantLabel) {
+      target = findVariantByLabel(productId, incomingVariantLabel)
+    }
+    if (!target) {
+      target = findVariantByLabel(productId, 'STD')
+    }
+    if (!target) {
+      const syntheticId = incomingVariantId || `__repair__${productId}__${incomingVariantLabel || 'STD'}`
+      target = registerVariant({
+        variantId: syntheticId,
+        productId,
+        label: incomingVariantLabel || 'STD',
+        qty: 0,
+        isActive: true,
+      })
+    }
+    target.qty += qtyDelta
+    registerVariant(target)
+  }
+
+  // Pull ALL events from server using a shadow device_id so include_self
+  // filtering does not hide this device's own events.
+  const remoteEvents: any[] = []
+  const shadowDeviceId = `repair-shadow-${getDeviceId()}`
+  let cursor = ''
+  const token = accessToken as string
+  if (!token) {
+    safeLog('warn', '[AutoStock Desktop] rebuildInventory: no access token, skipping')
+    return { productsAdjusted: 0, variantsAdjusted: 0 }
+  }
+
+  for (let page = 0; page < MAX_REMOTE_PAGES * 20; page += 1) {
+    const syncPayload = buildSyncRequestPayload({
+      businessId,
+      deviceId: shadowDeviceId,
+      cursor,
+      events: [],
+    })
+    const response = await fetchWithBaseFallback('/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+      },
+      body: JSON.stringify(syncPayload),
+    }, SYNC_REQUEST_TIMEOUT_MS)
+
+    if (!response.ok) break
+    const syncResponse: any = await response.json()
+    const changes = Array.isArray(syncResponse.events) ? syncResponse.events : []
+    if (changes.length === 0) break
+
+    for (const event of changes) {
+      if (INVENTORY_REPAIR_EVENT_TYPES.has(String(event?.event_type || ''))) {
+        remoteEvents.push(event)
+      }
+    }
+
+    const nextCursor = String(syncResponse.cursor || cursor || '')
+    if (!nextCursor || nextCursor === cursor) break
+    cursor = nextCursor
+    if (changes.length < REMOTE_PAGE_SIZE) break
+  }
+
+  // Replay events in server order to build authoritative variant state
+  for (const event of remoteEvents) {
+    let payload: any = null
+    try {
+      payload = typeof event?.payload_json === 'string' ? JSON.parse(event.payload_json) : event?.payload_json
+    } catch {
+      payload = null
+    }
+    if (!payload || payload.business_id !== businessId) continue
+
+    const eventType = String(event?.event_type || '')
+    if (eventType === 'PRODUCT_CREATED') {
+      const productId = String(payload.product_id || '')
+      if (!productId) continue
+      productFallbackQty.set(productId, toInt(payload.quantity))
+      continue
+    }
+
+    if (eventType === 'PRODUCT_VARIANT_CREATED') {
+      const variantId = String(payload.variant_id || '')
+      const productId = String(payload.product_id || '')
+      if (!variantId || !productId) continue
+      registerVariant({
+        variantId,
+        productId,
+        label: String(payload.label || 'STD'),
+        qty: toInt(payload.quantity),
+        isActive: payload.is_active === undefined ? true : !!payload.is_active,
+      })
+      continue
+    }
+
+    if (eventType === 'PRODUCT_VARIANT_UPDATED') {
+      const productId = String(payload.product_id || '')
+      const variantId = payload.variant_id ? String(payload.variant_id) : ''
+      const label = payload.label ? String(payload.label) : ''
+
+      let target = variantId ? variantById.get(variantId) : undefined
+      if (!target && productId && label) {
+        target = findVariantByLabel(productId, label)
+      }
+      if (!target && variantId && productId) {
+        target = registerVariant({
+          variantId,
+          productId,
+          label: label || 'STD',
+          qty: 0,
+          isActive: true,
+        })
+      }
+      if (!target) continue
+
+      if (label) target.label = label
+      if (payload.is_active !== undefined) target.isActive = !!payload.is_active
+      if (Object.prototype.hasOwnProperty.call(payload, 'quantity') && payload.quantity !== null) {
+        target.qty = toInt(payload.quantity)
+      }
+      registerVariant(target)
+      continue
+    }
+
+    if (eventType === 'SET_CREATED' || eventType === 'SET_UPDATED') {
+      const setId = String(payload.set_id || '')
+      if (!setId) continue
+      const components: Array<{ productId: string; qtyRequired: number }> = []
+      for (const raw of (Array.isArray(payload.items) ? payload.items : [])) {
+        const componentProductId = String(raw?.product_id || '')
+        if (!componentProductId) continue
+        const qtyRequired = Math.max(1, toInt(raw?.qty_required))
+        components.push({ productId: componentProductId, qtyRequired })
+      }
+      setComponentsBySetId.set(setId, components)
+      continue
+    }
+
+    if (eventType === 'INVENTORY_RESET_ALL' || eventType === 'INVENTORY_RESET_APPLIED') {
+      for (const state of variantById.values()) {
+        state.qty = 0
+      }
+      for (const productId of productFallbackQty.keys()) {
+        productFallbackQty.set(productId, 0)
+      }
+      continue
+    }
+
+    if (eventType === 'INVENTORY_MOVEMENT_CREATED') {
+      const productId = String(payload.product_id || '')
+      if (!productId) continue
+      const qtyDelta = toInt(payload.qty_delta)
+      const incomingVariantId = payload.variant_id ? String(payload.variant_id) : ''
+      const incomingVariantLabel = payload.variant_label ? String(payload.variant_label) : ''
+      applyQtyDelta(productId, qtyDelta, incomingVariantId, incomingVariantLabel)
+      continue
+    }
+
+    if (eventType === 'SALE_RETURNED' || eventType === 'SALE_VOIDED') {
+      const items = Array.isArray(payload.items) ? payload.items : []
+      for (const item of items) {
+        const qty = toInt(item?.qty)
+        if (qty <= 0) continue
+
+        const incomingVariantId = item?.variant_id ? String(item.variant_id) : ''
+        const incomingVariantLabel = item?.variant_label ? String(item.variant_label) : ''
+        const productId = item?.product_id ? String(item.product_id) : ''
+        if (productId) {
+          applyQtyDelta(productId, qty, incomingVariantId, incomingVariantLabel)
+          continue
+        }
+
+        const setId = item?.set_id ? String(item.set_id) : ''
+        if (!setId) continue
+        const components = setComponentsBySetId.get(setId) || []
+        for (const component of components) {
+          applyQtyDelta(
+            component.productId,
+            qty * Math.max(1, toInt(component.qtyRequired)),
+            '',
+            incomingVariantLabel
+          )
+        }
+      }
+    }
+  }
+
+  // Compute authoritative per-product quantities
+  const productTargetQty = new Map<string, number>()
+  for (const [productId, qty] of productFallbackQty.entries()) {
+    productTargetQty.set(productId, toInt(qty))
+  }
+  for (const [productId, variantIds] of variantIdsByProduct.entries()) {
+    let hasActiveVariant = false
+    let sum = 0
+    for (const variantId of variantIds) {
+      const state = variantById.get(variantId)
+      if (!state || !state.isActive) continue
+      hasActiveVariant = true
+      sum += toInt(state.qty)
+    }
+    if (hasActiveVariant || !productTargetQty.has(productId)) {
+      productTargetQty.set(productId, sum)
+    }
+  }
+
+  // Overwrite local variant & product quantities with computed values
+  const localProductsResult = db.exec(
+    'SELECT id, COALESCE(quantity, 0) FROM products WHERE business_id = ?',
+    [businessId]
+  )
+  const localProducts = localProductsResult.length > 0
+    ? localProductsResult[0].values.map((row: any) => ({ id: String(row[0]), quantity: Number(row[1]) || 0 }))
+    : []
+
+  let productsAdjusted = 0
+  let variantsAdjusted = 0
+
+  for (const product of localProducts) {
+    const productId = String(product.id)
+    const targetProductQty = productTargetQty.has(productId)
+      ? toInt(productTargetQty.get(productId))
+      : toInt(product.quantity)
+
+    const localVariantsResult = db.exec(
+      `SELECT variant_id, label, COALESCE(quantity, 0), COALESCE(is_active, 1)
+       FROM product_variants
+       WHERE business_id = ? AND product_id = ? AND COALESCE(is_active, 1) = 1
+       ORDER BY CASE WHEN label = 'STD' THEN 0 ELSE 1 END, variant_id`,
+      [businessId, productId]
+    )
+    const localVariants = localVariantsResult.length > 0
+      ? localVariantsResult[0].values.map((row: any) => ({
+          variant_id: String(row[0]),
+          label: String(row[1]),
+          quantity: Number(row[2]) || 0,
+          is_active: Number(row[3]),
+        }))
+      : []
+
+    if (localVariants.length > 0) {
+      const variantIds = variantIdsByProduct.get(productId) || new Set<string>()
+      const serverById = new Map<string, VariantState>()
+      const serverByLabel = new Map<string, VariantState[]>()
+      for (const variantId of variantIds) {
+        const state = variantById.get(variantId)
+        if (!state || !state.isActive) continue
+        serverById.set(variantId, state)
+        const labelKey = String(state.label || '').trim().toLowerCase()
+        if (!serverByLabel.has(labelKey)) {
+          serverByLabel.set(labelKey, [])
+        }
+        serverByLabel.get(labelKey)!.push(state)
+      }
+
+      const consumedServerIds = new Set<string>()
+      const localNext = new Map<string, number>()
+      let assigned = 0
+
+      for (const localVariant of localVariants) {
+        let matched = serverById.get(localVariant.variant_id)
+        if (!matched) {
+          const labelKey = String(localVariant.label || '').trim().toLowerCase()
+          const bucket = serverByLabel.get(labelKey) || []
+          matched = bucket.find((state) => !consumedServerIds.has(state.variantId))
+        }
+        const nextQty = matched ? toInt(matched.qty) : 0
+        localNext.set(localVariant.variant_id, nextQty)
+        if (matched) consumedServerIds.add(matched.variantId)
+        assigned += nextQty
+      }
+
+      const delta = targetProductQty - assigned
+      if (delta !== 0) {
+        const preferred = localVariants.find((v: any) => String(v.label || '').toUpperCase() === 'STD') || localVariants[0]
+        localNext.set(preferred.variant_id, toInt((localNext.get(preferred.variant_id) || 0) + delta))
+      }
+
+      for (const localVariant of localVariants) {
+        const currentQty = toInt(localVariant.quantity)
+        const nextQty = toInt(localNext.get(localVariant.variant_id))
+        if (currentQty !== nextQty) {
+          db.run(
+            'UPDATE product_variants SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+            [nextQty, localVariant.variant_id]
+          )
+          variantsAdjusted += 1
+        }
+      }
+    }
+
+    if (toInt(product.quantity) !== targetProductQty) {
+      db.run('UPDATE products SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [targetProductQty, productId])
+      productsAdjusted += 1
+    }
+  }
+
+  safeLog('log', `[AutoStock Desktop] rebuildInventory: adjusted ${productsAdjusted} products, ${variantsAdjusted} variants`)
+  return { productsAdjusted, variantsAdjusted }
+}
+
+export async function repairSync(): Promise<{
+  success: boolean
+  report?: { eventsRetried: number; eventsStillFailing: number; conflictsFound: number; invalidEvents: number; resetFromSending: number }
+  error?: string
+}> {
+  try {
+    const db = getDatabase()
+    let invalidEvents = 0
+    const invalid = db.exec(
+      `SELECT event_id
+       FROM sync_outbox
+       WHERE event_id IS NULL OR TRIM(event_id) = ''
+          OR event_type IS NULL OR TRIM(event_type) = ''`
+    )
+    if (invalid.length > 0 && invalid[0].values.length > 0) {
+      invalidEvents = invalid[0].values.length
+      for (const row of invalid[0].values) {
+        db.run('DELETE FROM sync_outbox WHERE event_id = ?', [row[0]])
+      }
+    }
+
+    const resetFromSending = resetStuckSendingEvents()
+    db.run(
+      `UPDATE sync_outbox
+       SET status = 'pending',
+           next_retry_at = NULL
+       WHERE status = 'failed'`
+    )
+    // Safe full re-pull: reset cursor only. Keep applied_events dedupe history
+    // so already-applied remote events are not re-applied.
+    db.run("UPDATE sync_state SET cursor = '', last_cursor = '' WHERE id = 1")
+    const readyBefore = getReadyOutboxCount()
+    const pullResult = await syncNow({ reason: 'repair_sync', forcePull: true })
+    if (!pullResult.success) {
+      return { success: false, error: pullResult.error || 'Repair sync failed.' }
+    }
+    const stillFailingRows = db.exec("SELECT COUNT(*) FROM sync_outbox WHERE status = 'failed'")
+    const eventsStillFailing = stillFailingRows.length > 0 ? Number(stillFailingRows[0].values[0][0] || 0) : 0
+    const conflictRows = db.exec('SELECT COUNT(*) FROM conflict_cases WHERE resolved_at IS NULL')
+    const conflictsFound = conflictRows.length > 0 ? Number(conflictRows[0].values[0][0] || 0) : 0
+
+    const repairBusinessId = String(
+      db.exec('SELECT business_id FROM cached_auth WHERE id = 1')[0]?.values?.[0]?.[0] || ''
+    )
+    if (repairBusinessId) {
+      try {
+        await rebuildInventoryProjectionFromServerForRepair(repairBusinessId)
+      } catch (rebuildErr: any) {
+        safeLog('warn', `[AutoStock Desktop] rebuildInventory failed during repair: ${rebuildErr?.message || rebuildErr}`)
+      }
+    }
+    recalculateProductQuantitiesFromVariants(repairBusinessId)
+    repairCustomerProjectionLocal(repairBusinessId)
+    saveDatabase()
+
+    return {
+      success: true,
+      report: {
+        eventsRetried: readyBefore,
+        eventsStillFailing,
+        conflictsFound,
+        invalidEvents,
+        resetFromSending,
+      },
+    }
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Repair sync failed.' }
+  }
+}
+
 function ensureOneTimeVariantResyncRepair(): void {
   const db = getDatabase()
   const marker = db.exec('SELECT event_id FROM applied_events WHERE event_id = ?', [VARIANT_RESYNC_REPAIR_MARKER])
   if (marker.length > 0 && marker[0].values.length > 0) return
-  db.run("UPDATE sync_state SET cursor = '' WHERE id = 1")
+  db.run("UPDATE sync_state SET cursor = '', last_cursor = '' WHERE id = 1")
   db.run('INSERT OR IGNORE INTO applied_events (event_id, applied_at) VALUES (?, ?)', [VARIANT_RESYNC_REPAIR_MARKER, new Date().toISOString()])
   saveDatabase()
   safeLog('log', '[AutoStock Desktop] Repair: cursor reset for full re-sync (v5)')
@@ -2808,6 +6145,12 @@ export function loginOffline(emailOrPhone: string, password: string): any {
   if (tokenResult.length > 0 && tokenResult[0].values.length > 0) {
     refreshToken = tokenResult[0].values[0][0] as string
     accessToken = tokenResult[0].values[0][1] as string
+  }
+
+  // Keep desktop behavior aligned with mobile: if cached tokens exist after offline login,
+  // start background auto-sync so attempted/success timestamps continue updating.
+  if (accessToken) {
+    startAutoSync()
   }
 
   return {

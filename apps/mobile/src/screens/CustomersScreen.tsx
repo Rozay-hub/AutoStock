@@ -3,7 +3,9 @@ import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { generateUUID, query, run } from '../lib/db';
+import { getCustomerBalance } from '../lib/read-model';
 import { emitCustomerBlocked, emitCustomerCreated, emitCustomerUpdated, emitPaymentRecorded } from '../lib/sync-events';
+import { runLocalCustomerProjectionRepair } from '../lib/sync-engine';
 
 type CustomerRow = {
   id: string;
@@ -15,6 +17,7 @@ type CustomerRow = {
   credit_limit: number;
   credit_balance: number;
   ledger_entries: number;
+  updated_at?: string | null;
 };
 
 type LedgerRow = {
@@ -76,6 +79,7 @@ export function CustomersScreen({ navigation, route }: any) {
     if (!businessId) return;
     const data = query<CustomerRow>(
       `SELECT c.id, c.name, c.phone, c.business_name, c.address, c.is_blocked, c.credit_limit, c.credit_balance,
+              c.updated_at,
               COALESCE((SELECT COUNT(*) FROM customer_ledger cl WHERE cl.business_id = c.business_id AND cl.customer_id = c.id), 0) AS ledger_entries
        FROM customers c
        WHERE c.business_id = ?
@@ -85,7 +89,12 @@ export function CustomersScreen({ navigation, route }: any) {
     setRows(data);
   }, [businessId]);
 
-  useFocusEffect(useCallback(() => { loadRows(); }, [loadRows]));
+  useFocusEffect(
+    useCallback(() => {
+      runLocalCustomerProjectionRepair();
+      loadRows();
+    }, [loadRows])
+  );
 
   const filteredRows = (outstandingFilterActive && outstandingRows.length > 0 ? outstandingRows : rows).filter((row) => {
     const q = search.trim().toLowerCase();
@@ -171,6 +180,7 @@ export function CustomersScreen({ navigation, route }: any) {
         isActive: true,
         isBlocked: existing?.is_blocked === 1,
         updatedAt: now,
+        clientLastSeenUpdatedAt: existing?.updated_at || null,
       });
     }
 
@@ -241,7 +251,7 @@ export function CustomersScreen({ navigation, route }: any) {
       return;
     }
     const latest = rows.find((r) => r.id === paymentCustomer.id) || paymentCustomer;
-    const currentBalance = Number(latest.credit_balance || 0);
+    const currentBalance = getCustomerBalance(latest.id);
     if (currentBalance <= 0) {
       Alert.alert('No debt', 'Customer has no outstanding balance.');
       return;
@@ -295,6 +305,7 @@ export function CustomersScreen({ navigation, route }: any) {
         isActive: true,
         isBlocked: latest.is_blocked === 1,
         updatedAt: now,
+        clientLastSeenUpdatedAt: latest.updated_at || null,
       });
       if (outstandingFilterActive && nextBalance <= 0 && outstandingRows.length <= 1) {
         navigation.setParams({ filter: undefined });

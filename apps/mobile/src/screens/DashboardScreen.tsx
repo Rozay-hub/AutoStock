@@ -5,7 +5,8 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
-import { query, getOne } from '../lib/db';
+import { getOne } from '../lib/db';
+import { getDashboardStats } from '../lib/read-model';
 import { formatNaira } from '../lib/currency';
 import { syncNow, getSyncStatus, type SyncStatus } from '../lib/sync-engine';
 import { colorTokens, typographyTokens } from '../theme/tokens';
@@ -29,138 +30,34 @@ export function DashboardScreen({ navigation }: any) {
 
   const loadData = useCallback(() => {
     if (!businessId) return;
-    const today = new Date().toISOString().slice(0, 10);
-
-    const salesRow = getOne<{ c: number; t: number }>(
-      `WITH refund_totals AS (
-         SELECT sale_id, COALESCE(SUM(total_refund), 0) AS refunded_total
-         FROM sale_returns
-         WHERE business_id = ? AND return_type = 'refund'
-         GROUP BY sale_id
-       ),
-       void_sales AS (
-         SELECT DISTINCT sale_id
-         FROM sale_returns
-         WHERE business_id = ? AND return_type = 'void'
-       )
-       SELECT
-         COALESCE(SUM(CASE WHEN vs.sale_id IS NULL THEN 1 ELSE 0 END), 0) as c,
-         COALESCE(SUM(
-           CASE
-             WHEN vs.sale_id IS NOT NULL THEN 0
-             WHEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0)) > 0 THEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0))
-             ELSE 0
-           END
-         ), 0) as t
-       FROM sales s
-       LEFT JOIN refund_totals rt ON rt.sale_id = s.id
-       LEFT JOIN void_sales vs ON vs.sale_id = s.id
-       WHERE s.business_id = ? AND date(s.created_at) = ?`,
-      [businessId, businessId, businessId, today]
-    );
-    setTodaySales(salesRow?.c ?? 0);
-    setTodayRevenue(salesRow?.t ?? 0);
-
-    const profitRow = getOne<{ p: number }>(
-      `WITH return_item_totals AS (
-         SELECT sri.sale_item_id,
-                COALESCE(SUM(sri.subtotal), 0) AS returned_subtotal,
-                COALESCE(SUM(sri.cost_total), 0) AS returned_cost_total
-         FROM sale_return_items sri
-         JOIN sale_returns sr ON sr.id = sri.return_id
-         WHERE sr.business_id = ? AND sr.return_type = 'refund'
-         GROUP BY sri.sale_item_id
-       ),
-       void_sales AS (
-         SELECT DISTINCT sale_id
-         FROM sale_returns
-         WHERE business_id = ? AND return_type = 'void'
-       )
-       SELECT COALESCE(SUM(
-         CASE
-           WHEN vs.sale_id IS NOT NULL THEN 0
-           ELSE
-             (CASE WHEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) > 0 THEN (COALESCE(si.subtotal, 0) - COALESCE(ri.returned_subtotal, 0)) ELSE 0 END)
-             -
-             (CASE WHEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0)) > 0 THEN (COALESCE(si.cost_total, 0) - COALESCE(ri.returned_cost_total, 0)) ELSE 0 END)
-         END
-       ), 0) as p
-       FROM sale_items si
-       JOIN sales s ON si.sale_id = s.id
-       LEFT JOIN return_item_totals ri ON ri.sale_item_id = si.id
-       LEFT JOIN void_sales vs ON vs.sale_id = s.id
-       WHERE s.business_id = ? AND date(s.created_at) = ?`,
-      [businessId, businessId, businessId, today]
-    );
-    setTodayProfit(profitRow?.p ?? 0);
+    const stats = getDashboardStats(businessId);
+    setTodaySales(Number(stats.today?.salesCount ?? 0));
+    setTodayRevenue(Number(stats.today?.revenue ?? 0));
+    setTodayProfit(Number(stats.today?.profit ?? 0));
 
     const pcRow = getOne<{ c: number }>('SELECT COUNT(*) as c FROM products WHERE business_id = ? AND is_active = 1', [businessId]);
     setProductCount(pcRow?.c ?? 0);
 
     const lsRow = getOne<{ c: number }>('SELECT COUNT(*) as c FROM products WHERE business_id = ? AND is_active = 1 AND quantity < 50 AND quantity >= 0', [businessId]);
     setLowStock(lsRow?.c ?? 0);
-
-    const nsRow = getOne<{ c: number }>(
-      'SELECT COUNT(*) as c FROM product_variants WHERE business_id = ? AND is_active = 1 AND quantity < 0',
-      [businessId]
-    );
-    setNegativeStock(nsRow?.c ?? 0);
-
-    const outstandingRow = getOne<{ c: number }>(
-      'SELECT COUNT(*) as c FROM customers WHERE business_id = ? AND is_active = 1 AND COALESCE(credit_balance, 0) > 0',
-      [businessId]
-    );
-    setOutstandingCreditCustomers(outstandingRow?.c ?? 0);
-
-    if (user?.role === 'owner') {
-      const weekStart = new Date();
-      weekStart.setDate(weekStart.getDate() - weekStart.getDay());
-      weekStart.setHours(0, 0, 0, 0);
-      const weekEnd = new Date();
-      weekEnd.setHours(23, 59, 59, 999);
-      const empRows = query<{ name: string; salesCount: number; revenue: number }>(
-        `WITH refund_totals AS (
-           SELECT sale_id, COALESCE(SUM(total_refund), 0) AS refunded_total
-           FROM sale_returns
-           WHERE business_id = ? AND return_type = 'refund'
-           GROUP BY sale_id
-         ),
-         void_sales AS (
-           SELECT DISTINCT sale_id
-           FROM sale_returns
-           WHERE business_id = ? AND return_type = 'void'
-         )
-         SELECT
-          COALESCE(s.created_by_name, 'Unknown') as name,
-          COALESCE(SUM(CASE WHEN vs.sale_id IS NULL THEN 1 ELSE 0 END), 0) as salesCount,
-          COALESCE(SUM(
-            CASE
-              WHEN vs.sale_id IS NOT NULL THEN 0
-              WHEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0)) > 0 THEN (COALESCE(s.total, 0) - COALESCE(rt.refunded_total, 0))
-              ELSE 0
-            END
-          ), 0) as revenue
-         FROM sales s
-         LEFT JOIN refund_totals rt ON rt.sale_id = s.id
-         LEFT JOIN void_sales vs ON vs.sale_id = s.id
-         WHERE s.business_id = ?
-           AND datetime(s.created_at) >= datetime(?)
-           AND datetime(s.created_at) <= datetime(?)
-         GROUP BY s.created_by
-         ORDER BY revenue DESC`,
-        [businessId, businessId, businessId, weekStart.toISOString(), weekEnd.toISOString()]
-      );
-      setEmployeeBreakdown(empRows);
-    }
+    setNegativeStock(Number(stats.inventory?.negativeVariants ?? 0));
+    setOutstandingCreditCustomers(Number(stats.inventory?.outstandingCreditCustomers ?? 0));
+    setEmployeeBreakdown(stats.employeeBreakdown || []);
 
     setSyncStatus(getSyncStatus());
-  }, [businessId, user]);
+  }, [businessId]);
 
-  useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+      const id = setInterval(loadData, 3000);
+      return () => clearInterval(id);
+    }, [loadData])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
-    const result = await syncNow().catch((e: any) => ({ success: false, error: e?.message || 'Sync failed' }));
+    const result = await syncNow({ reason: 'manual', forcePull: true }).catch((e: any) => ({ success: false, error: e?.message || 'Sync failed' }));
     if (result.success) {
       Alert.alert('Sync Complete', 'All data synced successfully');
     } else if (result.error && result.error !== 'Sync already in progress') {
@@ -186,17 +83,33 @@ export function DashboardScreen({ navigation }: any) {
       <View style={styles.screenHeader}>
         <Text style={styles.screenTitle}>Dashboard</Text>
         {syncStatus && (
-          <View style={styles.inlineSyncPill}>
+          <TouchableOpacity style={styles.inlineSyncPill} onPress={() => navigation.navigate('SyncCenter')} activeOpacity={0.8}>
             <View
               style={[
                 styles.inlineSyncDot,
-                { backgroundColor: syncStatus.pendingCount > 0 ? colorTokens.warning : colorTokens.success },
+                {
+                  backgroundColor: !syncStatus.isOnline
+                    ? '#9ca3af'
+                    : syncStatus.isSyncing || syncStatus.pendingCount > 0
+                      ? colorTokens.warning
+                      : (syncStatus.failedCount > 0 || syncStatus.conflictCount > 0)
+                        ? colorTokens.danger
+                        : colorTokens.success,
+                },
               ]}
             />
             <Text style={styles.inlineSyncText}>
-              {syncStatus.pendingCount > 0 ? `${syncStatus.pendingCount} pending` : 'Synced'}
+              {!syncStatus.isOnline
+                ? 'Offline'
+                : syncStatus.isSyncing
+                  ? 'Syncing'
+                  : syncStatus.failedCount > 0 || syncStatus.conflictCount > 0
+                    ? 'Error'
+                    : syncStatus.pendingCount > 0
+                      ? `${syncStatus.pendingCount} pending`
+                      : 'Synced'}
             </Text>
-          </View>
+          </TouchableOpacity>
         )}
       </View>
 

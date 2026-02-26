@@ -218,6 +218,7 @@ export function emitCustomerUpdated(params: {
   isActive?: boolean;
   isBlocked?: boolean;
   updatedAt?: string;
+  clientLastSeenUpdatedAt?: string | null;
 }): void {
   emitSyncEvent('CUSTOMER_UPDATED', {
     customer_id: params.customerId,
@@ -231,6 +232,7 @@ export function emitCustomerUpdated(params: {
     is_active: params.isActive,
     is_blocked: params.isBlocked,
     updated_at: params.updatedAt || new Date().toISOString(),
+    client_last_seen_updated_at: params.clientLastSeenUpdatedAt || null,
   });
 }
 
@@ -279,6 +281,7 @@ export function emitInventoryMovement(params: {
   variantLabel?: string | null;
   unitCost?: number | null;
   reason: string; note: string | null; performedByUserId: string; createdAt: string;
+  clientLastSeenUpdatedAt?: string | null;
 }): void {
   emitSyncEvent('INVENTORY_MOVEMENT_CREATED', {
     business_id: params.businessId,
@@ -288,6 +291,7 @@ export function emitInventoryMovement(params: {
     qty_delta: params.qtyDelta, reason: params.reason, note: params.note,
     unit_cost: params.unitCost ?? null,
     performed_by_user_id: params.performedByUserId, created_at: params.createdAt,
+    client_last_seen_updated_at: params.clientLastSeenUpdatedAt || null,
   });
 }
 
@@ -305,11 +309,13 @@ export function emitProductCreated(params: {
 export function emitProductUpdated(params: {
   productId: string; businessId: string; engineTypeId?: string | null;
   name: string; type?: string; price: number; costPrice: number; isActive: boolean; updatedAt?: string;
+  clientLastSeenUpdatedAt?: string | null;
 }): void {
   emitSyncEvent('PRODUCT_UPDATED', {
     product_id: params.productId, business_id: params.businessId, engine_type_id: params.engineTypeId ?? null,
     name: params.name, type: params.type || 'other', price: params.price, cost_price: params.costPrice,
     is_active: params.isActive, updated_at: params.updatedAt || new Date().toISOString(),
+    client_last_seen_updated_at: params.clientLastSeenUpdatedAt || null,
   });
 }
 

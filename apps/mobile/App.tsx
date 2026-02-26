@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
@@ -26,6 +26,7 @@ import { BusinessSettingsScreen } from './src/screens/BusinessSettingsScreen';
 import { EmployeesScreen } from './src/screens/EmployeesScreen';
 import { VariantLabelsScreen } from './src/screens/VariantLabelsScreen';
 import { CustomersScreen } from './src/screens/CustomersScreen';
+import { SyncCenterScreen } from './src/screens/SyncCenterScreen';
 import { getApiUrl } from './src/lib/api';
 import { getSyncStatus, type SyncStatus } from './src/lib/sync-engine';
 import { colorTokens, touchTokens, typographyTokens } from './src/theme/tokens';
@@ -82,15 +83,29 @@ function TabIcon({
   );
 }
 
-function SyncStatusPill({ status }: { status: SyncStatus }) {
-  const dotStyle = status.pendingCount > 0 ? styles.syncDotWarning : styles.syncDotSuccess;
+function SyncStatusPill({ status, onPress }: { status: SyncStatus; onPress: () => void }) {
+  const dotStyle = !status.isOnline
+    ? styles.syncDotOffline
+    : (status.failedCount > 0 || status.conflictCount > 0)
+      ? styles.syncDotError
+      : status.pendingCount > 0
+        ? styles.syncDotWarning
+        : styles.syncDotSuccess;
   return (
-    <View style={styles.syncPill}>
+    <TouchableOpacity style={styles.syncPill} onPress={onPress} activeOpacity={0.8}>
       <View style={[styles.syncDot, dotStyle]} />
       <Text style={styles.syncPillText}>
-        {status.pendingCount > 0 ? `${status.pendingCount} pending` : 'Synced'}
+        {!status.isOnline
+          ? 'Offline'
+          : status.isSyncing
+            ? 'Syncing'
+            : (status.failedCount > 0 || status.conflictCount > 0)
+              ? 'Error'
+              : status.pendingCount > 0
+                ? `${status.pendingCount} pending`
+                : 'Synced'}
       </Text>
-    </View>
+    </TouchableOpacity>
   );
 }
 
@@ -99,10 +114,12 @@ function SyncTopBar({
   variant,
 }: {
   status: SyncStatus;
-  variant: 'offline' | 'pending' | 'synced';
+  variant: 'offline' | 'pending' | 'error' | 'synced';
 }) {
   const statusText = variant === 'offline'
     ? `Offline | Pending ${status.pendingCount}`
+    : variant === 'error'
+      ? `Sync error | Failed ${status.failedCount}`
     : variant === 'pending'
       ? `Pending ${status.pendingCount}`
       : 'Synced';
@@ -110,7 +127,11 @@ function SyncTopBar({
     <View
       style={[
         styles.syncTopBar,
-        variant === 'synced' ? styles.syncTopBarOnline : styles.syncTopBarWarning,
+        variant === 'synced'
+          ? styles.syncTopBarOnline
+          : variant === 'error'
+            ? styles.syncTopBarError
+            : styles.syncTopBarWarning,
       ]}
     >
       <Text style={styles.syncTopBarText}>{statusText}</Text>
@@ -176,8 +197,11 @@ function MainTabs() {
     prevUnsyncedRef.current = isUnsynced;
   }, [isOnline, hasPending, isUnsynced, triggerSyncedPulse, clearPulseTimer]);
 
-  const topBarVariant: 'offline' | 'pending' | 'synced' | null = !isOnline
+  const hasErrors = syncStatus.failedCount > 0 || syncStatus.conflictCount > 0;
+  const topBarVariant: 'offline' | 'pending' | 'error' | 'synced' | null = !isOnline
     ? 'offline'
+    : hasErrors
+      ? 'error'
     : hasPending
       ? 'pending'
       : showSyncedPulse
@@ -196,7 +220,7 @@ function MainTabs() {
       </View>
       <View style={styles.tabsBody}>
         <Tab.Navigator
-          screenOptions={{
+          screenOptions={({ navigation }) => ({
             tabBarActiveTintColor: colorTokens.brandPrimary,
             tabBarInactiveTintColor: colorTokens.textDim,
             tabBarLabelStyle: labelStyle,
@@ -207,8 +231,13 @@ function MainTabs() {
             headerStyle: NAV_HEADER_STYLE,
             headerStatusBarHeight: 0,
             headerTitleStyle,
-            headerRight: () => <SyncStatusPill status={syncStatus} />,
-          }}
+            headerRight: () => (
+              <SyncStatusPill
+                status={syncStatus}
+                onPress={() => (navigation as any).navigate('SyncCenter')}
+              />
+            ),
+          })}
         >
           <Tab.Screen
             name="Dashboard"
@@ -266,8 +295,15 @@ function MainTabs() {
 function RootNavigator() {
   const { user, isInitialized } = useAuth();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isTablet = width >= 768;
   const headerTitleStyle = isTablet ? styles.headerTitleTablet : styles.headerTitlePhone;
+  const [syncStatus, setSyncStatus] = React.useState<SyncStatus>(getSyncStatus());
+
+  React.useEffect(() => {
+    const id = setInterval(() => setSyncStatus(getSyncStatus()), 1500);
+    return () => clearInterval(id);
+  }, []);
 
   if (!isInitialized) {
     return (
@@ -278,8 +314,19 @@ function RootNavigator() {
     );
   }
 
+  const isOffline = !syncStatus.isOnline;
+
   return (
-    <Stack.Navigator
+    <View style={{ flex: 1 }}>
+      {isOffline && (
+        <View style={{ paddingTop: insets.top }}>
+          <View style={[styles.globalOfflineBanner]}>
+            <Ionicons name="cloud-offline-outline" size={14} color="#ffffff" />
+            <Text style={styles.globalOfflineBannerText}>Offline Mode - Changes will sync when online</Text>
+          </View>
+        </View>
+      )}
+      <Stack.Navigator
       screenOptions={{
         headerStyle: NAV_HEADER_STYLE,
         headerTitleStyle,
@@ -299,6 +346,7 @@ function RootNavigator() {
           <Stack.Screen name="Employees" component={EmployeesScreen} options={{ title: 'Employees' }} />
           <Stack.Screen name="VariantLabels" component={VariantLabelsScreen} options={{ title: 'Variant Labels' }} />
           <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: 'Customers' }} />
+          <Stack.Screen name="SyncCenter" component={SyncCenterScreen} options={{ title: 'Sync Center' }} />
         </>
       ) : (
         <>
@@ -308,6 +356,7 @@ function RootNavigator() {
         </>
       )}
     </Stack.Navigator>
+    </View>
   );
 }
 
@@ -438,11 +487,33 @@ const styles = StyleSheet.create({
     marginRight: 6,
   },
   syncDotSuccess: { backgroundColor: colorTokens.success },
+  syncDotError: { backgroundColor: colorTokens.danger },
+  syncDotOffline: { backgroundColor: colorTokens.textDim },
   syncDotWarning: { backgroundColor: colorTokens.warning },
+  syncTopBarError: {
+    backgroundColor: colorTokens.danger,
+    borderBottomColor: colorTokens.danger,
+  },
   syncPillText: {
     fontSize: typographyTokens.meta,
     color: '#334155',
     fontWeight: '700',
+  },
+  globalOfflineBanner: {
+    backgroundColor: '#f97316',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#ea580c',
+  },
+  globalOfflineBannerText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#ffffff',
+    flex: 1,
   },
 });
 

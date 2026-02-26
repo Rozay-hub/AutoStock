@@ -4,3 +4,6 @@ export { RefreshTokenEntity } from './refresh-token.entity';
 export { InviteCodeEntity } from './invite-code.entity';
 export { DeviceRegistryEntity } from './device-registry.entity';
 export { EventLogEntity } from './event-log.entity';
+export { SyncTombstoneEntity } from './sync-tombstone.entity';
+export { SnapshotRequestAuditEntity } from './snapshot-request-audit.entity';
+export { SyncIngestAuditEntity } from './sync-ingest-audit.entity';

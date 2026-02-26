@@ -112,7 +112,15 @@ export function ReportsPage() {
   }, [normalizedRange])
 
   useEffect(() => {
-    void loadValuationData()
+    let cancelled = false
+    const run = async () => {
+      if (cancelled) return
+      await loadValuationData()
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
   }, [business?.id, periodBounds.previousToIso])
 
   const loadValuationData = async () => {

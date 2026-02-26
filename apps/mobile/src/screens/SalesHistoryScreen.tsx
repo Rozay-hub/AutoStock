@@ -52,7 +52,7 @@ export function SalesHistoryScreen({ navigation }: any) {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await syncNow().catch(() => {});
+    await syncNow({ reason: 'manual', forcePull: true }).catch(() => {});
     loadSales();
     setRefreshing(false);
   };

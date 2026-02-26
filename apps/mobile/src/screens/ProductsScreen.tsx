@@ -4,6 +4,7 @@ import {
   RefreshControl, useWindowDimensions,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID } from '../lib/db';
 import { formatNaira } from '../lib/currency';
@@ -12,7 +13,7 @@ import { syncNow } from '../lib/sync-engine';
 
 interface Product {
   id: string; name: string; type: string; price: number; cost_price: number;
-  quantity: number; engine_type_id: string | null; engine_name: string | null;
+  quantity: number; engine_type_id: string | null; engine_name: string | null; updated_at?: string | null;
 }
 interface VariantRow {
   variant_id: string;
@@ -53,6 +54,10 @@ export function ProductsScreen() {
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('');
   const [newCost, setNewCost] = useState('');
+  const [newQty, setNewQty] = useState('');
+  const [newEngineTypeId, setNewEngineTypeId] = useState('');
+  const [newProductType, setNewProductType] = useState<'main' | 'conrod' | 'other'>('other');
+  const [engineTypes, setEngineTypes] = useState<Array<{ id: string; name: string }>>([]);
   const [refreshing, setRefreshing] = useState(false);
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
@@ -68,19 +73,50 @@ export function ProductsScreen() {
     setProducts(data);
   }, [businessId]);
 
-  useFocusEffect(useCallback(() => { loadProducts(); }, [loadProducts]));
+  const loadEngineTypes = useCallback(() => {
+    if (!businessId) return;
+    const types = query<{ id: string; name: string }>(
+      `SELECT id, name FROM engine_types WHERE business_id = ? AND is_active = 1 ORDER BY name`,
+      [businessId]
+    );
+    setEngineTypes(types);
+  }, [businessId]);
+
+  useFocusEffect(useCallback(() => {
+    loadProducts();
+    loadEngineTypes();
+  }, [loadProducts, loadEngineTypes]));
 
   const filtered = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
 
   const handleAddProduct = () => {
     if (!newName.trim() || !businessId || !user) return;
+    const engineTypeIdVal = newEngineTypeId || null;
+    const productTypeVal = newProductType;
+    const duplicate = query<{ id: string }>(
+      `SELECT id
+       FROM products
+       WHERE business_id = ?
+         AND COALESCE(is_active, 1) = 1
+         AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+         AND COALESCE(engine_type_id, '') = COALESCE(?, '')
+         AND LOWER(COALESCE(type, 'other')) = LOWER(?)
+       LIMIT 1`,
+      [businessId, newName.trim(), engineTypeIdVal || '', productTypeVal]
+    );
+    if (duplicate.length > 0) {
+      Alert.alert('Duplicate Product', 'A product with this name/type already exists for this engine. Edit the existing product and adjust stock instead.');
+      return;
+    }
+
     const id = generateUUID();
     const price = parseFloat(newPrice) || 0;
     const cost = parseFloat(newCost) || 0;
     const now = new Date().toISOString();
 
-    run(`INSERT INTO products (id, business_id, name, type, price, cost_price, quantity, is_active, created_at)
-         VALUES (?, ?, ?, 'other', ?, ?, 0, 1, ?)`, [id, businessId, newName.trim(), price, cost, now]);
+    const initialQty = parseInt(newQty) || 0;
+    run(`INSERT INTO products (id, business_id, engine_type_id, name, type, price, cost_price, quantity, is_active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`, [id, businessId, engineTypeIdVal, newName.trim(), productTypeVal, price, cost, initialQty, now]);
     for (const entry of DEFAULT_VARIANT_LABELS) {
       run(
         `INSERT OR IGNORE INTO business_variant_labels
@@ -109,7 +145,7 @@ export function ProductsScreen() {
     const createdVariants: Array<{ variantId: string; label: string; numericValue: number | null; quantity: number }> = [];
     for (const row of activeLabels) {
       const variantId = generateUUID();
-      const qty = row.label === 'STD' ? 0 : 0;
+      const qty = row.label === 'STD' ? initialQty : 0;
       run(
         `INSERT INTO product_variants
           (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
@@ -119,9 +155,18 @@ export function ProductsScreen() {
       createdVariants.push({ variantId, label: row.label, numericValue: row.numeric_value ?? null, quantity: qty });
     }
 
+    if (initialQty > 0) {
+      const batchId = generateUUID();
+      run(
+        `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [batchId, businessId, id, initialQty, initialQty, cost, now]
+      );
+    }
+
     emitProductCreated({
-      productId: id, businessId, engineTypeId: null, name: newName.trim(),
-      type: 'other', price, costPrice: cost, quantity: 0, isActive: true, createdAt: now,
+      productId: id, businessId, engineTypeId: engineTypeIdVal, name: newName.trim(),
+      type: productTypeVal, price, costPrice: cost, quantity: initialQty, isActive: true, createdAt: now,
     });
     for (const variant of createdVariants) {
       emitProductVariantCreated({
@@ -136,7 +181,23 @@ export function ProductsScreen() {
       });
     }
 
-    setNewName(''); setNewPrice(''); setNewCost('');
+    if (initialQty > 0) {
+      const movementId = generateUUID();
+      run(
+        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, created_at)
+         VALUES (?, ?, 'added', ?, 0, ?, ?, ?, 'Opening stock', ?)`,
+        [movementId, id, initialQty, initialQty, user.id, user.full_name, now]
+      );
+      emitInventoryMovement({
+        businessId,
+        movementId, productId: id, qtyDelta: initialQty,
+        unitCost: cost,
+        reason: 'stock_in', note: 'Opening stock', performedByUserId: user.id, createdAt: now,
+      });
+    }
+
+    setNewName(''); setNewPrice(''); setNewCost(''); setNewQty('');
+    setNewEngineTypeId(''); setNewProductType('other');
     setShowAdd(false);
     loadProducts();
   };
@@ -158,6 +219,7 @@ export function ProductsScreen() {
         productId: showStock.id, businessId,
         name: showStock.name, price: newSellingPrice, costPrice: newCostPrice,
         isActive: true, updatedAt: now,
+        clientLastSeenUpdatedAt: showStock.updated_at || null,
       });
     }
 
@@ -232,6 +294,7 @@ export function ProductsScreen() {
         variantLabel: stockVariantLabel,
         unitCost: cost,
         reason: 'stock_in', note: 'Stock added', performedByUserId: user.id, createdAt: now,
+        clientLastSeenUpdatedAt: showStock.updated_at || null,
       });
     }
 
@@ -247,7 +310,7 @@ export function ProductsScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await syncNow().catch(() => {});
+    await syncNow({ reason: 'manual', forcePull: true }).catch(() => {});
     loadProducts();
     setRefreshing(false);
   };
@@ -328,7 +391,7 @@ export function ProductsScreen() {
           >
             <View style={styles.cardLeft}>
               <View style={styles.productIconBg}>
-                <Text style={styles.productIcon}>🔧</Text>
+                <Ionicons name="disc-outline" size={20} color="#64748b" />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
@@ -397,6 +460,53 @@ export function ProductsScreen() {
             </View>
 
             <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Engine Type (Optional)</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+                <TouchableOpacity
+                  style={[styles.typeChip, newEngineTypeId === '' && styles.typeChipActive]}
+                  onPress={() => { setNewEngineTypeId(''); setNewProductType('other'); }}
+                >
+                  <Text style={[styles.typeChipText, newEngineTypeId === '' && styles.typeChipTextActive]}>None (General)</Text>
+                </TouchableOpacity>
+                {engineTypes.map((et) => (
+                  <TouchableOpacity
+                    key={et.id}
+                    style={[styles.typeChip, newEngineTypeId === et.id && styles.typeChipActive]}
+                    onPress={() => setNewEngineTypeId(et.id)}
+                  >
+                    <Text style={[styles.typeChipText, newEngineTypeId === et.id && styles.typeChipTextActive]}>{et.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
+            {newEngineTypeId !== '' && (
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Product Type</Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                  <TouchableOpacity
+                    style={[styles.typeChip, newProductType === 'main' && styles.typeChipActive]}
+                    onPress={() => setNewProductType('main')}
+                  >
+                    <Text style={[styles.typeChipText, newProductType === 'main' && styles.typeChipTextActive]}>Main Bearing</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.typeChip, newProductType === 'conrod' && styles.typeChipActive]}
+                    onPress={() => setNewProductType('conrod')}
+                  >
+                    <Text style={[styles.typeChipText, newProductType === 'conrod' && styles.typeChipTextActive]}>Conrod Bearing</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.typeChip, newProductType === 'other' && styles.typeChipActive]}
+                    onPress={() => setNewProductType('other')}
+                  >
+                    <Text style={[styles.typeChipText, newProductType === 'other' && styles.typeChipTextActive]}>Other</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            <View style={styles.inputGroup}>
               <Text style={styles.inputLabel}>Product Name *</Text>
               <TextInput style={styles.modalInput} placeholder="e.g. Brake Pad Toyota Camry" placeholderTextColor="#9ca3af" value={newName} onChangeText={setNewName} />
             </View>
@@ -409,6 +519,10 @@ export function ProductsScreen() {
                 <Text style={styles.inputLabel}>Cost Price (₦)</Text>
                 <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={newCost} onChangeText={setNewCost} keyboardType="numeric" />
               </View>
+            </View>
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Initial Stock Quantity</Text>
+              <TextInput style={styles.modalInput} placeholder="0" placeholderTextColor="#9ca3af" value={newQty} onChangeText={setNewQty} keyboardType="numeric" />
             </View>
 
             <View style={styles.modalActions}>
@@ -648,4 +762,26 @@ const styles = StyleSheet.create({
     shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
   },
   confirmBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  typeChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: '#f3f4f6',
+    borderWidth: 1.5,
+    borderColor: '#e5e7eb',
+    marginRight: 8,
+  },
+  typeChipActive: {
+    backgroundColor: '#eff6ff',
+    borderColor: '#0b6ef9',
+  },
+  typeChipText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#6b7280',
+  },
+  typeChipTextActive: {
+    color: '#0b6ef9',
+  },
 });
+

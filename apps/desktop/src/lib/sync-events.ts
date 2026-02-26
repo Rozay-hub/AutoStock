@@ -256,6 +256,7 @@ export async function emitCustomerCreated(params: {
   isActive?: boolean
   isBlocked?: boolean
   createdAt?: string
+  updatedAt?: string
 }): Promise<void> {
   await emitEvent('CUSTOMER_CREATED', {
     customer_id: params.customerId,
@@ -268,6 +269,7 @@ export async function emitCustomerCreated(params: {
     is_active: params.isActive ?? true,
     is_blocked: params.isBlocked ?? false,
     created_at: params.createdAt || new Date().toISOString(),
+    updated_at: params.updatedAt || params.createdAt || new Date().toISOString(),
   })
 }
 
@@ -283,6 +285,7 @@ export async function emitCustomerUpdated(params: {
   isActive?: boolean
   isBlocked?: boolean
   updatedAt?: string
+  clientLastSeenUpdatedAt?: string | null
 }): Promise<void> {
   await emitEvent('CUSTOMER_UPDATED', {
     customer_id: params.customerId,
@@ -296,6 +299,7 @@ export async function emitCustomerUpdated(params: {
     is_active: params.isActive,
     is_blocked: params.isBlocked,
     updated_at: params.updatedAt || new Date().toISOString(),
+    client_last_seen_updated_at: params.clientLastSeenUpdatedAt || null,
   })
 }
 
@@ -353,6 +357,7 @@ export async function emitInventoryMovement(params: {
   note: string | null
   performedByUserId: string
   createdAt: string
+  clientLastSeenUpdatedAt?: string | null
 }): Promise<void> {
   await emitEvent('INVENTORY_MOVEMENT_CREATED', {
     business_id: params.businessId,
@@ -366,6 +371,7 @@ export async function emitInventoryMovement(params: {
     note: params.note,
     performed_by_user_id: params.performedByUserId,
     created_at: params.createdAt,
+    client_last_seen_updated_at: params.clientLastSeenUpdatedAt || null,
   })
 }
 
@@ -408,6 +414,7 @@ export async function emitProductUpdated(params: {
   price: number
   costPrice: number
   isActive: boolean
+  clientLastSeenUpdatedAt?: string | null
 }): Promise<void> {
   await emitEvent('PRODUCT_UPDATED', {
     product_id: params.productId,
@@ -419,6 +426,7 @@ export async function emitProductUpdated(params: {
     cost_price: params.costPrice,
     is_active: params.isActive,
     updated_at: new Date().toISOString(),
+    client_last_seen_updated_at: params.clientLastSeenUpdatedAt || null,
   })
 }
 

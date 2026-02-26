@@ -56,7 +56,13 @@ import {
   setTokens,
   clearTokens,
   getApiBaseUrl,
+  repairSync,
+  setLowBandwidthMode,
+  retryOutboxEvent,
+  resolveConflictCase,
   fetchReportOnline,
+  getInventoryDiagnostics,
+  generateSyncDiagnosticReport,
 } from './sync-engine'
 
 let mainWindow: typeof BrowserWindow.prototype | null = null
@@ -118,7 +124,7 @@ function createWindow() {
 
   // Trigger sync on window focus
   mainWindow.on('focus', () => {
-    syncNow().catch(() => {})
+    syncNow({ reason: 'app_active' }).catch(() => {})
   })
 }
 
@@ -554,6 +560,76 @@ ipcMain.handle('sync:create-event', async (_event: any, { eventId, businessId, d
 ipcMain.handle('sync:next-seq', async () => {
   try {
     return { success: true, data: getNextSeq() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:repair', async () => {
+  try {
+    return await repairSync()
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:inventory-diagnostics', async () => {
+  try {
+    return { success: true, data: getInventoryDiagnostics() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:run-diagnostics', async () => {
+  try {
+    const report = await generateSyncDiagnosticReport()
+    return { success: true, data: report }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:export-diagnostic-report', async (_event: any, { report }: { report?: any }) => {
+  try {
+    const payload = report || (await generateSyncDiagnosticReport())
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: 'Export Sync Diagnostic Report',
+      defaultPath: `autostock-sync-report-${timestamp}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    })
+    if (canceled || !filePath) {
+      return { success: false, canceled: true }
+    }
+    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8')
+    return { success: true, data: { filePath } }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:set-low-bandwidth', async (_event: any, { enabled }: { enabled: boolean }) => {
+  try {
+    setLowBandwidthMode(!!enabled)
+    return { success: true }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:retry-event', async (_event: any, { eventId }: { eventId: string }) => {
+  try {
+    retryOutboxEvent(eventId)
+    return { success: true }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('sync:resolve-conflict', async (_event: any, { caseId, resolutionChoice }: { caseId: string; resolutionChoice: 'keep_local' | 'keep_server' | 'merge' }) => {
+  try {
+    return resolveConflictCase(caseId, resolutionChoice)
   } catch (error: any) {
     return { success: false, error: error.message }
   }

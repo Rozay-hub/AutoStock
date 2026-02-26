@@ -46,14 +46,14 @@ export function EmployeesPage() {
 
     const matchesFilter =
       filter === 'all' ||
-      (filter === 'active' && emp.is_active === 1) ||
-      (filter === 'inactive' && emp.is_active === 0)
+      (filter === 'active' && !!emp.is_active) ||
+      (filter === 'inactive' && !emp.is_active)
 
     return matchesSearch && matchesFilter
   })
 
-  const activeCount = employees.filter((e) => e.is_active === 1).length
-  const inactiveCount = employees.filter((e) => e.is_active === 0).length
+  const activeCount = employees.filter((e) => !!e.is_active).length
+  const inactiveCount = employees.filter((e) => !e.is_active).length
 
   const generateInviteCode = async () => {
     try {

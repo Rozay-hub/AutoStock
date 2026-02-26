@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { Button, Card, Input, Modal, Select } from '@/components/ui'
 import { formatNaira } from '@/lib/currency'
 import { query, transaction, run } from '@/lib/db'
+import { getCustomerBalance, getStockOnHand } from '@/lib/read-model'
 import { useAuthStore } from '@/store/authStore'
 import type { Product, CartItem, Customer, ProductSet, SetItem } from '@/types'
 import { v4 as uuid } from 'uuid'
@@ -788,11 +789,7 @@ export function NewSalePage() {
         // Check variant-level stock for each required product
         for (const [, required] of requiredProducts.entries()) {
           if (required.variantId) {
-            const variantRows = await query<{ quantity: number }>(
-              'SELECT quantity FROM product_variants WHERE variant_id = ?',
-              [required.variantId]
-            )
-            const available = variantRows[0]?.quantity ?? 0
+            const available = await getStockOnHand(required.variantId)
             if (available < required.qty) {
               const pName = productsById[required.productId]?.name ?? 'Unknown'
               alert(`Insufficient stock for "${pName}" (${required.variantLabel ?? 'STD'}): need ${required.qty}, have ${available}. Enable oversell in settings to allow negative stock.`)
@@ -842,7 +839,7 @@ export function NewSalePage() {
           `SELECT id, qty_remaining, unit_cost
            FROM inventory_batches
            WHERE product_id = ? AND qty_remaining > 0
-           ORDER BY created_at ASC`,
+           ORDER BY created_at ASC, id ASC`,
           [productId]
         )
         let batchIndex = 0
@@ -903,8 +900,7 @@ export function NewSalePage() {
       })
 
       if (customerId) {
-        const existingCustomer = resolvedCustomer || customers.find((c) => c.id === customerId) || null
-        const currentBalance = existingCustomer?.credit_balance ?? 0
+        const currentBalance = await getCustomerBalance(customerId)
         const creditDelta = (paymentMethod || '').toLowerCase() === 'credit' ? saleTotal : 0
         const nextBalance = currentBalance + creditDelta
         queries.push({

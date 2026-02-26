@@ -61,10 +61,12 @@ function enqueueReceiptTask(task: () => Promise<void>): Promise<void> {
 }
 
 export function generateReceiptHtml(saleId: string): string {
+  console.log('[INVOICE] generateReceiptHtml called for saleId:', saleId);
   const sale = getOne<SaleRow>(
     'SELECT * FROM sales WHERE id = ?',
     [saleId],
   );
+  console.log('[INVOICE] sale query returned:', sale ? 'found' : 'NOT FOUND');
   if (!sale) throw new Error(`Sale not found: ${saleId}`);
 
   const items = query<SaleItemRow>(
@@ -335,24 +337,35 @@ export function generateReceiptHtml(saleId: string): string {
 }
 
 export async function shareReceipt(saleId: string): Promise<void> {
+  console.log('[INVOICE] shareReceipt called for saleId:', saleId);
   return enqueueReceiptTask(async () => {
+    console.log('[INVOICE] enqueued task starting for share');
     const html = generateReceiptHtml(saleId);
+    console.log('[INVOICE] HTML generated, length:', html.length);
     const { uri } = await Print.printToFileAsync({ html });
+    console.log('[INVOICE] PDF generated at uri:', uri);
     const sharingAvailable = await Sharing.isAvailableAsync();
+    console.log('[INVOICE] Sharing available:', sharingAvailable);
     if (!sharingAvailable) {
       throw new Error('Sharing is not available on this device.');
     }
     await Sharing.shareAsync(uri);
+    console.log('[INVOICE] Share dialog completed');
   });
 }
 
 export async function printReceipt(saleId: string): Promise<void> {
+  console.log('[INVOICE] printReceipt called for saleId:', saleId);
   return enqueueReceiptTask(async () => {
+    console.log('[INVOICE] enqueued task starting for print');
     const html = generateReceiptHtml(saleId);
+    console.log('[INVOICE] HTML generated for print, length:', html.length);
     try {
       await Print.printAsync({ html });
+      console.log('[INVOICE] Print completed successfully');
       return;
     } catch (error: any) {
+      console.error('[INVOICE] Print.printAsync failed:', error?.message, error);
       const message = typeof error?.message === 'string' ? error.message : '';
       if (message.toLowerCase().includes('already in progress')) {
         await new Promise((resolve) => setTimeout(resolve, 400));

@@ -272,6 +272,23 @@ function AddProductModal({
 
     try {
       await ensureCostPriceColumn()
+      const duplicate = await query<{ id: string }>(
+        `SELECT id
+         FROM products
+         WHERE business_id = ?
+           AND COALESCE(is_active, 1) = 1
+           AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+           AND COALESCE(engine_type_id, '') = COALESCE(?, '')
+           AND LOWER(COALESCE(type, 'other')) = LOWER(?)
+         LIMIT 1`,
+        [businessId, formData.name, formData.engineTypeId || '', formData.type]
+      )
+      if (duplicate.length > 0) {
+        alert('A product with this name/type already exists for this engine. Open the existing product and adjust stock instead.')
+        setLoading(false)
+        return
+      }
+
       const productId = uuid()
       const initialQty = parseInt(formData.quantity) || 0
       const unitCost = parseFloat(formData.costPrice) || 0
@@ -645,6 +662,7 @@ function InventoryModal({
         note: note || null,
         performedByUserId: userId,
         createdAt: new Date().toISOString(),
+        clientLastSeenUpdatedAt: (product as any).updated_at || null,
       })
 
       onSuccess()
@@ -799,6 +817,7 @@ function EditProductModal({
         type: product.type as 'main' | 'conrod' | 'other',
         price: parseFloat(price) || 0, costPrice: parseFloat(costPrice) || 0,
         isActive: !!product.is_active,
+        clientLastSeenUpdatedAt: (product as any).updated_at || null,
       })
 
       for (const variant of variantPrices) {

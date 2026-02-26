@@ -1,5 +1,5 @@
 import { query, getOne } from './db';
-import { formatNaira } from './currency';
+import { guardLegacySnapshotReadPath } from './snapshot-read-guard';
 
 interface BasicStats {
   salesCount: number;
@@ -24,6 +24,9 @@ interface PaymentBreakdownRow {
 }
 
 export function getTodayStats(businessId: string): TodayStats {
+  if (guardLegacySnapshotReadPath('analytics.getTodayStats')) {
+    return { salesCount: 0, revenue: 0, costTotal: 0, profit: 0 };
+  }
   const row = getOne<{
     salesCount: number;
     revenue: number;
@@ -45,6 +48,9 @@ export function getTodayStats(businessId: string): TodayStats {
 }
 
 export function getWeeklyStats(businessId: string): BasicStats {
+  if (guardLegacySnapshotReadPath('analytics.getWeeklyStats')) {
+    return { salesCount: 0, revenue: 0, profit: 0 };
+  }
   const row = getOne<BasicStats>(
     `SELECT
        COUNT(DISTINCT s.id) AS salesCount,
@@ -60,6 +66,9 @@ export function getWeeklyStats(businessId: string): BasicStats {
 }
 
 export function getMonthlyStats(businessId: string): BasicStats {
+  if (guardLegacySnapshotReadPath('analytics.getMonthlyStats')) {
+    return { salesCount: 0, revenue: 0, profit: 0 };
+  }
   const row = getOne<BasicStats>(
     `SELECT
        COUNT(DISTINCT s.id) AS salesCount,
@@ -78,6 +87,9 @@ export function getTopProducts(
   businessId: string,
   limit = 5,
 ): TopProduct[] {
+  if (guardLegacySnapshotReadPath('analytics.getTopProducts')) {
+    return [];
+  }
   return query<TopProduct>(
     `SELECT
        COALESCE(p.name, si.item_name) AS name,
@@ -98,6 +110,9 @@ export function getPaymentBreakdown(
   businessId: string,
   days: number,
 ): PaymentBreakdownRow[] {
+  if (guardLegacySnapshotReadPath('analytics.getPaymentBreakdown')) {
+    return [];
+  }
   return query<PaymentBreakdownRow>(
     `SELECT
        COALESCE(s.payment_method, 'Unknown') AS method,
@@ -116,6 +131,9 @@ export function getDateRangeStats(
   startDate: string,
   endDate: string,
 ): BasicStats {
+  if (guardLegacySnapshotReadPath('analytics.getDateRangeStats')) {
+    return { salesCount: 0, revenue: 0, profit: 0 };
+  }
   const row = getOne<BasicStats>(
     `SELECT
        COUNT(DISTINCT s.id) AS salesCount,

@@ -5,6 +5,7 @@ import { InvoiceDocument } from '@/components/invoice/InvoiceDocument'
 import { formatNaira } from '@/lib/currency'
 import { exportInvoicePdfFromElement, printInvoiceFromElement } from '@/lib/printing'
 import { getOne, query, transaction } from '@/lib/db'
+import { getCustomerBalance } from '@/lib/read-model'
 import { useAuthStore } from '@/store/authStore'
 import type { Invoice, PaymentDetails, Sale, SaleItem } from '@/types'
 import { parseAppDate } from '@/lib/datetime'
@@ -439,11 +440,7 @@ export function SaleDetailsPage() {
       }
 
       if (hasCustomersTable && hasCustomerCreditBalanceColumn && sale.customer_id && totalRefund > 0) {
-        const customer = await getOne<{ credit_balance: number }>(
-          'SELECT COALESCE(credit_balance, 0) as credit_balance FROM customers WHERE id = ? AND business_id = ?',
-          [sale.customer_id, business.id]
-        )
-        const currentBalance = Number(customer?.credit_balance || 0)
+        const currentBalance = await getCustomerBalance(String(sale.customer_id || ''))
         const nextBalance = Math.max(0, currentBalance - totalRefund)
         const delta = nextBalance - currentBalance
         if (hasCustomerUpdatedAtColumn) {

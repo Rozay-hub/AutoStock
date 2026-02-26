@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { SyncModule } from './sync/sync.module';
+import { SyncSnapshotsModule } from './sync-snapshots/sync-snapshots.module';
 import { InvitesModule } from './invites/invites.module';
 import { ReportsModule } from './reports/reports.module';
 import {
@@ -12,10 +14,14 @@ import {
   InviteCodeEntity,
   DeviceRegistryEntity,
   EventLogEntity,
+  SnapshotRequestAuditEntity,
+  SyncTombstoneEntity,
+  SyncIngestAuditEntity,
 } from './entities';
 
 @Module({
   imports: [
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRoot({
       type: 'postgres',
       ...(process.env.DATABASE_URL
@@ -34,12 +40,16 @@ import {
         InviteCodeEntity,
         DeviceRegistryEntity,
         EventLogEntity,
+        SnapshotRequestAuditEntity,
+        SyncTombstoneEntity,
+        SyncIngestAuditEntity,
       ],
       synchronize: true,
       logging: process.env.NODE_ENV !== 'production',
     }),
     AuthModule,
     SyncModule,
+    SyncSnapshotsModule,
     InvitesModule,
     ReportsModule,
   ],

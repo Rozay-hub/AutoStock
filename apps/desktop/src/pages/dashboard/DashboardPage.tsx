@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/ui'
 import { formatNaira, formatQuantity } from '@/lib/currency'
-import { getDashboardMetrics, getEmployeeSalesBreakdown } from '@/lib/analytics'
 import { query } from '@/lib/db'
+import { getDashboardStats } from '@/lib/read-model'
 import { useAuthStore } from '@/store/authStore'
 import type { Product } from '@/types'
 
@@ -51,10 +51,8 @@ export function DashboardPage() {
   const loadDashboardData = useCallback(async () => {
     if (!business) return
     try {
-      const [todayMetrics, weekMetrics, monthMetrics, lowStockRows, productCountRows, stockRows, lowStockCountRows] = await Promise.all([
-        getDashboardMetrics(business.id, 'today'),
-        getDashboardMetrics(business.id, 'week'),
-        getDashboardMetrics(business.id, 'month'),
+      const [dashboardStats, lowStockRows, productCountRows, lowStockCountRows] = await Promise.all([
+        getDashboardStats(business.id),
         query<Product>(
           `SELECT * FROM products
            WHERE business_id = ? AND is_active = 1 AND quantity < 50
@@ -66,48 +64,47 @@ export function DashboardPage() {
           `SELECT COUNT(*) as count FROM products WHERE business_id = ? AND is_active = 1`,
           [business.id]
         ),
-        query<{ totalStock: number }>(
-          `SELECT COALESCE(SUM(quantity), 0) as totalStock FROM products WHERE business_id = ? AND is_active = 1`,
-          [business.id]
-        ),
         query<{ count: number }>(
           `SELECT COUNT(*) as count FROM products WHERE business_id = ? AND is_active = 1 AND quantity < 50`,
           [business.id]
         ),
       ])
-
-      setToday(todayMetrics)
-      setWeek(weekMetrics)
-      setMonth(monthMetrics)
+      const todayRevenue = Number(dashboardStats.today?.revenue ?? 0)
+      const todaySalesCount = Number(dashboardStats.today?.salesCount ?? 0)
+      const todayAvgOrder = todaySalesCount > 0
+        ? todayRevenue / todaySalesCount
+        : 0
+      const weekRevenue = Number(dashboardStats.week?.revenue ?? 0)
+      const weekSalesCount = Number(dashboardStats.week?.salesCount ?? 0)
+      const monthRevenue = Number(dashboardStats.month?.revenue ?? 0)
+      const monthSalesCount = Number(dashboardStats.month?.salesCount ?? 0)
+      setToday({
+        revenue: todayRevenue,
+        salesCount: todaySalesCount,
+        avgOrderValue: todayAvgOrder,
+        topProducts: [],
+      })
+      setWeek({
+        revenue: weekRevenue,
+        salesCount: weekSalesCount,
+        avgOrderValue: weekSalesCount > 0 ? weekRevenue / weekSalesCount : 0,
+        topProducts: dashboardStats.topProductsWeek || [],
+      })
+      setMonth({
+        revenue: monthRevenue,
+        salesCount: monthSalesCount,
+        avgOrderValue: monthSalesCount > 0 ? monthRevenue / monthSalesCount : 0,
+        topProducts: dashboardStats.topProductsMonth || [],
+      })
       setLowStock(lowStockRows)
       setInventoryStats({
-        totalStock: stockRows[0]?.totalStock || 0,
+        totalStock: Number(dashboardStats.inventory?.totalQty ?? 0),
         productCount: productCountRows[0]?.count || 0,
         lowStockCount: lowStockCountRows[0]?.count || 0,
       })
-
-      // Load employee sales breakdown (owner only)
-      if (user?.role === 'owner') {
-        const breakdown = await getEmployeeSalesBreakdown(business.id, 'week')
-        setEmployeeBreakdown(breakdown)
-      }
-
-      // Load negative stock count
-      const negativeRows = await query<{ count: number }>(
-        `SELECT COUNT(*) as count
-         FROM product_variants
-         WHERE business_id = ? AND is_active = 1 AND quantity < 0`,
-        [business.id]
-      )
-      setNegativeStockCount(negativeRows[0]?.count || 0)
-
-      const outstandingRows = await query<{ count: number }>(
-        `SELECT COUNT(*) as count
-         FROM customers
-         WHERE business_id = ? AND is_active = 1 AND COALESCE(credit_balance, 0) > 0`,
-        [business.id]
-      )
-      setOutstandingCreditCustomers(outstandingRows[0]?.count || 0)
+      setEmployeeBreakdown(dashboardStats.employeeBreakdown || [])
+      setNegativeStockCount(Number(dashboardStats.inventory?.negativeVariants ?? 0))
+      setOutstandingCreditCustomers(Number(dashboardStats.inventory?.outstandingCreditCustomers ?? 0))
 
       // Load sync status
       try {

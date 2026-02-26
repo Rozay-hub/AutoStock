@@ -125,17 +125,96 @@ function NavGroup({ icon, label, children, defaultOpen = false }: NavGroupProps)
 interface SyncStatus {
   pendingCount: number
   failedCount: number
+  blockedCount: number
+  conflictCount: number
   lastSyncAt: string | null
+  lastSuccessfulSyncAt: string | null
+  lastAttemptedSyncAt: string | null
+  lowBandwidthMode: boolean
+  lastError: string | null
   isSyncing: boolean
   isOnline: boolean
+  snapshotMode: boolean
+  snapshotRolloutPhase: 1 | 2 | 3 | 4
+  enabledSnapshotDomains: string[]
+  snapshotIntegrityByDomain: Record<string, 'ok' | 'failed' | 'unknown'>
+  snapshotDomainVersions: Array<{ domain: string; version: string; generatedAt: string; checksum: string }>
 }
 
-function SyncStatusBar({ onSessionExpired }: { onSessionExpired: (reason?: string) => Promise<void> | void }) {
+type SyncTab = 'pending' | 'failed' | 'conflicts' | 'activity' | 'inventory'
+
+interface InventoryDiagnostics {
+  perSku: Array<{
+    skuKey: string
+    productId: string
+    productName: string
+    variantId: string | null
+    variantLabel: string | null
+    qtyOnHand: number
+    lastDeltas: number[]
+    lastMovementAt: string | null
+  }>
+  driftProducts: Array<{
+    productId: string
+    name: string
+    productQty: number
+    variantSum: number
+    drift: number
+  }>
+  recentMovements: Array<{
+    id: string
+    productId: string
+    productName: string
+    variantId: string | null
+    variantLabel: string | null
+    qtyDelta: number
+    action: string
+    note: string | null
+    createdAt: string
+  }>
+  duplicateProducts: Array<{
+    key: string
+    count: number
+    productIds: string[]
+  }>
+  appliedEventsCount: number
+  ledgerRowsCount: number
+  outboxPendingCount: number
+  lastSyncAt: string | null
+}
+
+function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: string) => Promise<void> | void }) {
   const [status, setStatus] = useState<SyncStatus>({
-    pendingCount: 0, failedCount: 0, lastSyncAt: null, isSyncing: false, isOnline: false,
+    pendingCount: 0,
+    failedCount: 0,
+    blockedCount: 0,
+    conflictCount: 0,
+    lastSyncAt: null,
+    lastSuccessfulSyncAt: null,
+    lastAttemptedSyncAt: null,
+    lowBandwidthMode: false,
+    lastError: null,
+    isSyncing: false,
+    isOnline: false,
+    snapshotMode: false,
+    snapshotRolloutPhase: 1,
+    enabledSnapshotDomains: [],
+    snapshotIntegrityByDomain: {},
+    snapshotDomainVersions: [],
   })
+  const [open, setOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState<SyncTab>('pending')
   const [syncing, setSyncing] = useState(false)
+  const [repairing, setRepairing] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
+  const [repairReport, setRepairReport] = useState<string | null>(null)
+  const [pendingRows, setPendingRows] = useState<any[]>([])
+  const [failedRows, setFailedRows] = useState<any[]>([])
+  const [conflictRows, setConflictRows] = useState<any[]>([])
+  const [activityRows, setActivityRows] = useState<any[]>([])
+  const [inventoryDiagnostics, setInventoryDiagnostics] = useState<InventoryDiagnostics | null>(null)
+  const [domainVersions, setDomainVersions] = useState<Array<{ domain: string; version: string; generated_at: string; checksum: string }>>([])
+  const [diagnosticPreview, setDiagnosticPreview] = useState<string | null>(null)
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -143,6 +222,55 @@ function SyncStatusBar({ onSessionExpired }: { onSessionExpired: (reason?: strin
       if (result.success && result.data) {
         setStatus(result.data)
       }
+    } catch {}
+  }, [])
+
+  const loadDetails = useCallback(async () => {
+    try {
+      const [pending, failed, conflicts, activity, inventory, domainVersionResult] = await Promise.all([
+        window.electronAPI.db.query(
+          `SELECT event_id, event_type, created_at, status
+           FROM sync_outbox
+           WHERE status IN ('pending', 'sending')
+           ORDER BY seq ASC
+           LIMIT 200`
+        ),
+        window.electronAPI.db.query(
+          `SELECT event_id, event_type, created_at,
+                  COALESCE(last_error_message, last_error, 'Sync failed') AS last_error_message,
+                  next_retry_at
+           FROM sync_outbox
+           WHERE status = 'failed'
+           ORDER BY datetime(COALESCE(next_retry_at, created_at)) ASC
+           LIMIT 200`
+        ),
+        window.electronAPI.db.query(
+          `SELECT id, event_id, entity_type, entity_id, local_payload_json, server_payload_json, created_at
+           FROM conflict_cases
+           WHERE resolved_at IS NULL
+           ORDER BY datetime(created_at) DESC
+           LIMIT 200`
+        ),
+        window.electronAPI.db.query(
+          `SELECT source, event_id, summary_text, created_at
+           FROM sync_activity_log
+           ORDER BY datetime(created_at) DESC
+           LIMIT 200`
+        ),
+        window.electronAPI.sync.inventoryDiagnostics(),
+        window.electronAPI.db.query(
+          `SELECT domain, version, generated_at, checksum
+           FROM domain_versions
+           ORDER BY domain ASC`
+        ),
+      ])
+
+      setPendingRows(pending.success ? pending.data || [] : [])
+      setFailedRows(failed.success ? failed.data || [] : [])
+      setConflictRows(conflicts.success ? conflicts.data || [] : [])
+      setActivityRows(activity.success ? activity.data || [] : [])
+      setInventoryDiagnostics(inventory.success ? (inventory.data || null) : null)
+      setDomainVersions(domainVersionResult.success ? domainVersionResult.data || [] : [])
     } catch {}
   }, [])
 
@@ -160,6 +288,12 @@ function SyncStatusBar({ onSessionExpired }: { onSessionExpired: (reason?: strin
     }
   }, [refreshStatus])
 
+  useEffect(() => {
+    if (open) {
+      loadDetails()
+    }
+  }, [open, loadDetails, status.pendingCount, status.failedCount, status.conflictCount])
+
   const handleSync = async () => {
     setSyncing(true)
     setSyncError(null)
@@ -174,42 +308,364 @@ function SyncStatusBar({ onSessionExpired }: { onSessionExpired: (reason?: strin
         }
       }
       await refreshStatus()
+      await loadDetails()
     } catch {} finally {
       setSyncing(false)
     }
   }
 
-  const dotColor = status.isSyncing
-    ? 'bg-warning-500 animate-pulse'
-    : status.failedCount > 0
-    ? 'bg-danger-500'
-    : status.pendingCount > 0
-    ? 'bg-warning-500 animate-pulse'
-    : 'bg-success-500'
+  const handleRepair = async () => {
+    setRepairing(true)
+    setSyncError(null)
+    setRepairReport(null)
+    try {
+      const result = await window.electronAPI.sync.repair()
+      if (!result.success) {
+        setSyncError(result.error || 'Repair Sync failed.')
+      } else if (result.report) {
+        setRepairReport(
+          `Retried ${result.report.eventsRetried}, still failing ${result.report.eventsStillFailing}, conflicts ${result.report.conflictsFound}.`
+        )
+      }
+      await refreshStatus()
+      await loadDetails()
+    } catch (err: any) {
+      setSyncError(err?.message || 'Repair Sync failed.')
+    } finally {
+      setRepairing(false)
+    }
+  }
 
-  const lastSync = status.lastSyncAt
-    ? new Date(status.lastSyncAt).toLocaleTimeString()
+  const handleRetryEvent = async (eventId: string) => {
+    await window.electronAPI.sync.retryEvent(eventId)
+    await refreshStatus()
+    await loadDetails()
+  }
+
+  const handleResolveConflict = async (caseId: string, resolutionChoice: 'keep_local' | 'keep_server' | 'merge') => {
+    const result = await window.electronAPI.sync.resolveConflict(caseId, resolutionChoice)
+    if (!result.success) {
+      setSyncError(result.error || 'Failed to resolve conflict.')
+    }
+    await refreshStatus()
+    await loadDetails()
+  }
+
+  const handleLowBandwidthToggle = async () => {
+    await window.electronAPI.sync.setLowBandwidthMode(!status.lowBandwidthMode)
+    await refreshStatus()
+  }
+
+  const handleRunDiagnostics = async () => {
+    setSyncError(null)
+    try {
+      const result = await window.electronAPI.sync.runDiagnostics()
+      if (!result.success || !result.data) {
+        setSyncError(result.error || 'Failed to run diagnostics.')
+        return
+      }
+      setDiagnosticPreview(JSON.stringify(result.data, null, 2))
+      await loadDetails()
+    } catch (err: any) {
+      setSyncError(err?.message || 'Failed to run diagnostics.')
+    }
+  }
+
+  const handleExportSyncReport = async () => {
+    setSyncError(null)
+    try {
+      const exportResult = await window.electronAPI.sync.exportDiagnosticReport(
+        diagnosticPreview ? JSON.parse(diagnosticPreview) : undefined
+      )
+      if (!exportResult.success && !exportResult.canceled) {
+        setSyncError(exportResult.error || 'Failed to export sync report.')
+      }
+    } catch (err: any) {
+      setSyncError(err?.message || 'Failed to export sync report.')
+    }
+  }
+
+  const dotColor = !status.isOnline
+    ? 'bg-slate-400'
+    : status.isSyncing || status.pendingCount > 0
+      ? 'bg-warning-500 animate-pulse'
+      : status.failedCount > 0 || status.blockedCount > 0 || status.lastError
+        ? 'bg-danger-500'
+        : 'bg-success-500'
+
+  const labelText = !status.isOnline
+    ? 'Offline'
+    : status.isSyncing
+      ? 'Syncing'
+      : status.failedCount > 0 || status.blockedCount > 0
+        ? 'Error'
+        : status.pendingCount > 0
+          ? 'Pending'
+          : 'Synced'
+
+  const lastSuccess = status.lastSuccessfulSyncAt
+    ? new Date(status.lastSuccessfulSyncAt).toLocaleString()
+    : 'Never'
+  const lastAttempt = status.lastAttemptedSyncAt
+    ? new Date(status.lastAttemptedSyncAt).toLocaleString()
     : 'Never'
 
+  const renderConflictSummary = (row: any) => {
+    let localPayload: any = {}
+    let serverSnapshot: any = {}
+    try { localPayload = JSON.parse(row.local_payload_json || '{}') } catch {}
+    try { serverSnapshot = JSON.parse(row.server_payload_json || '{}') } catch {}
+    const serverPayload = serverSnapshot?.payload || {}
+    if (row.entity_type === 'product') {
+      return `price local ${String(localPayload.price ?? '-')} vs server ${String(serverPayload.price ?? '-')}`
+    }
+    if (row.entity_type === 'inventory') {
+      return `qty delta local ${String(localPayload.qty_delta ?? '-')} vs server ${String(serverPayload.qty_delta ?? '-')}`
+    }
+    if (row.entity_type === 'customer') {
+      return `name local ${String(localPayload.name ?? '-')} vs server ${String(serverPayload.name ?? '-')}`
+    }
+    return 'Conflicting fields detected.'
+  }
+
   return (
-    <div className="space-y-2">
-      <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-600 bg-slate-900/70 px-3 py-1.5 text-xs text-slate-100">
-        <span className={`h-2.5 w-2.5 rounded-full ${dotColor}`} />
-        <span className="truncate">
-          {status.isOnline ? 'Online' : 'Offline'} | {status.pendingCount} pending
-        </span>
-      </div>
+    <>
       <button
-        onClick={handleSync}
-        disabled={syncing || status.isSyncing}
-        className="w-full rounded-lg border border-slate-600 px-3 py-2 text-left text-xs font-medium text-slate-200 hover:border-primary-500 hover:text-white disabled:text-slate-500"
+        onClick={() => setOpen(true)}
+        className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 hover:border-primary-500"
       >
-        {syncing || status.isSyncing ? 'Syncing...' : `Sync now - Last ${lastSync}`}
+        <span className={`h-2.5 w-2.5 rounded-full ${dotColor}`} />
+        <span className="truncate">{labelText}</span>
+        {(status.pendingCount > 0 || status.failedCount > 0 || status.conflictCount > 0) && (
+          <span className="text-[10px] font-semibold text-slate-600">
+            P:{status.pendingCount} F:{status.failedCount} C:{status.conflictCount}
+          </span>
+        )}
       </button>
-      {syncError && (
-        <p className="text-xs text-danger-500">{syncError}</p>
+      {open && (
+        <div className="fixed inset-0 z-50">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setOpen(false)} />
+          <div className="absolute right-6 top-20 h-[calc(100vh-6rem)] w-[560px] max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+              <h3 className="text-base font-semibold text-slate-900">Sync Center</h3>
+              <button onClick={() => setOpen(false)} className="rounded p-1 text-slate-500 hover:bg-slate-100">x</button>
+            </div>
+
+            <div className="h-full overflow-y-auto px-4 pb-20 pt-3">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                <p><span className="font-medium">Connection:</span> {status.isOnline ? 'Online' : 'Offline'}</p>
+                <p><span className="font-medium">Last successful sync:</span> {lastSuccess}</p>
+                <p><span className="font-medium">Last attempted sync:</span> {lastAttempt}</p>
+                <p><span className="font-medium">Pending:</span> {status.pendingCount}</p>
+                <p><span className="font-medium">Failed:</span> {status.failedCount}</p>
+                <p><span className="font-medium">Conflicts:</span> {status.conflictCount}</p>
+                <p><span className="font-medium">Snapshot mode:</span> {status.snapshotMode ? 'Enabled' : 'Disabled'}</p>
+                <p><span className="font-medium">Rollout phase:</span> {status.snapshotRolloutPhase}</p>
+                <p className="text-xs text-slate-600">
+                  <span className="font-medium">Enabled domains:</span> {status.enabledSnapshotDomains.length > 0 ? status.enabledSnapshotDomains.join(', ') : 'none'}
+                </p>
+                <p className="mt-2 font-medium">Snapshot domains:</p>
+                {domainVersions.length > 0 ? (
+                  domainVersions.map((row) => (
+                    <p key={`${row.domain}:${row.version}`} className="text-xs text-slate-600">
+                      {row.domain}: {row.version}
+                      {' '}|
+                      {' '}
+                      {status.snapshotIntegrityByDomain?.[row.domain] === 'ok'
+                        ? 'integrity ok'
+                        : status.snapshotIntegrityByDomain?.[row.domain] === 'failed'
+                          ? 'integrity failed'
+                          : 'integrity unknown'}
+                      {row.generated_at ? ` | ${new Date(row.generated_at).toLocaleString()}` : ''}
+                    </p>
+                  ))
+                ) : (
+                  <p className="text-xs text-slate-500">No snapshot versions applied yet.</p>
+                )}
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  onClick={handleSync}
+                  disabled={syncing || status.isSyncing}
+                  className="rounded-md bg-primary-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {syncing || status.isSyncing ? 'Syncing...' : 'Sync now'}
+                </button>
+                <button
+                  onClick={handleRepair}
+                  disabled={repairing}
+                  className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50"
+                >
+                  {repairing ? 'Repairing...' : 'Repair Sync'}
+                </button>
+                <button
+                  onClick={loadDetails}
+                  className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700"
+                >
+                  View Details
+                </button>
+                <button
+                  onClick={handleRunDiagnostics}
+                  className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Run Diagnostics
+                </button>
+                <button
+                  onClick={handleExportSyncReport}
+                  className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Export Sync Report
+                </button>
+                <button
+                  onClick={handleLowBandwidthToggle}
+                  className={`rounded-md border px-3 py-2 text-xs font-semibold ${
+                    status.lowBandwidthMode
+                      ? 'border-primary-500 bg-primary-50 text-primary-700'
+                      : 'border-slate-300 text-slate-700'
+                  }`}
+                >
+                  Low bandwidth mode: {status.lowBandwidthMode ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              {syncError && <p className="mt-2 text-xs text-danger-600">{syncError}</p>}
+              {repairReport && <p className="mt-2 text-xs text-success-700">{repairReport}</p>}
+              {diagnosticPreview && (
+                <div className="mt-2 rounded border border-slate-200 bg-slate-50 p-2">
+                  <p className="text-xs font-semibold text-slate-700">Latest Diagnostic Report</p>
+                  <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-[10px] text-slate-600">{diagnosticPreview}</pre>
+                </div>
+              )}
+
+              <div className="mt-4 flex gap-2 border-b border-slate-200 pb-2">
+                {(['pending', 'failed', 'conflicts', 'activity', 'inventory'] as SyncTab[]).map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => setActiveTab(tab)}
+                    className={`rounded-md px-2 py-1 text-xs font-semibold ${
+                      activeTab === tab ? 'bg-primary-600 text-white' : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {tab === 'pending' ? `Pending (${pendingRows.length})` :
+                      tab === 'failed' ? `Failed (${failedRows.length})` :
+                        tab === 'conflicts' ? `Conflicts (${conflictRows.length})` :
+                          tab === 'activity' ? `Activity (${activityRows.length})` :
+                            `Inventory (${inventoryDiagnostics?.perSku?.length || 0})`}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-3 space-y-2">
+                {activeTab === 'pending' && pendingRows.map((row) => (
+                  <div key={row.event_id} className="rounded-md border border-slate-200 p-2 text-xs">
+                    <p className="font-semibold text-slate-800">{row.event_type}</p>
+                    <p className="text-slate-500">{new Date(row.created_at).toLocaleString()}</p>
+                    <p className="text-slate-500">Status: {row.status}</p>
+                  </div>
+                ))}
+
+                {activeTab === 'failed' && failedRows.map((row) => (
+                  <div key={row.event_id} className="rounded-md border border-danger-200 bg-danger-50/40 p-2 text-xs">
+                    <p className="font-semibold text-slate-800">{row.event_type}</p>
+                    <p className="text-slate-500">{new Date(row.created_at).toLocaleString()}</p>
+                    <p className="text-danger-700">{row.last_error_message || "Some changes couldn't sync. Tap to review."}</p>
+                    <p className="text-slate-500">
+                      Retry at: {row.next_retry_at ? new Date(row.next_retry_at).toLocaleString() : 'Manual retry required'}
+                    </p>
+                    <button
+                      onClick={() => handleRetryEvent(row.event_id)}
+                      className="mt-2 rounded bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ))}
+
+                {activeTab === 'conflicts' && conflictRows.map((row) => (
+                  <div key={row.id} className="rounded-md border border-warning-300 bg-warning-50/50 p-2 text-xs">
+                    <p className="font-semibold text-slate-800">
+                      {row.entity_type}:{row.entity_id}
+                    </p>
+                    <p className="text-slate-600">{renderConflictSummary(row)}</p>
+                    <p className="mt-1 text-warning-800">Conflicting edits found. Choose which version to keep.</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        onClick={() => handleResolveConflict(row.id, 'keep_local')}
+                        className="rounded bg-primary-600 px-2 py-1 text-[11px] font-semibold text-white"
+                      >
+                        Keep Local
+                      </button>
+                      <button
+                        onClick={() => handleResolveConflict(row.id, 'keep_server')}
+                        className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                      >
+                        Keep Server
+                      </button>
+                      <button
+                        onClick={() => handleResolveConflict(row.id, 'merge')}
+                        className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                      >
+                        Merge
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {activeTab === 'activity' && activityRows.map((row, idx) => (
+                  <div key={`${row.event_id || 'activity'}-${idx}`} className="rounded-md border border-slate-200 p-2 text-xs">
+                    <p className="font-semibold text-slate-800">{row.summary_text}</p>
+                    <p className="text-slate-500">
+                      {row.source} | {new Date(row.created_at).toLocaleString()}
+                    </p>
+                  </div>
+                ))}
+
+                {activeTab === 'inventory' && inventoryDiagnostics && (
+                  <>
+                    <div className="rounded-md border border-slate-200 bg-slate-50 p-2 text-xs">
+                      <p className="font-semibold text-slate-900">Inventory Diagnostics</p>
+                      <p className="text-slate-600">
+                        Last sync: {inventoryDiagnostics.lastSyncAt ? new Date(inventoryDiagnostics.lastSyncAt).toLocaleString() : 'Never'}
+                      </p>
+                      <p className="text-slate-600">
+                        Applied events: {inventoryDiagnostics.appliedEventsCount} | Ledger rows: {inventoryDiagnostics.ledgerRowsCount} | Pending outbox: {inventoryDiagnostics.outboxPendingCount}
+                      </p>
+                      <p className={`font-semibold ${inventoryDiagnostics.driftProducts.length > 0 ? 'text-danger-700' : 'text-success-700'}`}>
+                        Drift products: {inventoryDiagnostics.driftProducts.length}
+                      </p>
+                      <p className={`font-semibold ${inventoryDiagnostics.duplicateProducts.length > 0 ? 'text-warning-700' : 'text-success-700'}`}>
+                        Duplicate product groups: {inventoryDiagnostics.duplicateProducts.length}
+                      </p>
+                    </div>
+                    {inventoryDiagnostics.perSku.slice(0, 60).map((row) => (
+                      <div key={row.skuKey} className="rounded-md border border-slate-200 p-2 text-xs">
+                        <p className="font-semibold text-slate-800">
+                          {row.productName} {row.variantLabel ? `(${row.variantLabel})` : '(STD)'}
+                        </p>
+                        <p className="text-slate-600">Qty on hand: {row.qtyOnHand}</p>
+                        <p className="text-slate-500">
+                          Last deltas: {row.lastDeltas.length > 0 ? row.lastDeltas.join(', ') : 'none'}
+                        </p>
+                        <p className="text-slate-500">
+                          Last movement: {row.lastMovementAt ? new Date(row.lastMovementAt).toLocaleString() : 'none'}
+                        </p>
+                      </div>
+                    ))}
+                  </>
+                )}
+
+                {activeTab === 'pending' && pendingRows.length === 0 && <p className="text-xs text-slate-500">No pending items.</p>}
+                {activeTab === 'failed' && failedRows.length === 0 && <p className="text-xs text-slate-500">No failed items.</p>}
+                {activeTab === 'conflicts' && conflictRows.length === 0 && <p className="text-xs text-slate-500">No conflicts.</p>}
+                {activeTab === 'activity' && activityRows.length === 0 && <p className="text-xs text-slate-500">No recent activity.</p>}
+                {activeTab === 'inventory' && (!inventoryDiagnostics || inventoryDiagnostics.perSku.length === 0) && <p className="text-xs text-slate-500">No inventory diagnostics available.</p>}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
-    </div>
+    </>
   )
 }
 
@@ -343,9 +799,7 @@ export function AppLayout() {
           </nav>
 
           <div className="border-t border-slate-700 px-4 py-3">
-            <SyncStatusBar onSessionExpired={handleLogout} />
-
-            <div className="mt-3 rounded-xl border border-slate-700 bg-slate-900/50 p-3">
+            <div className="rounded-xl border border-slate-700 bg-slate-900/50 p-3">
               <div className="flex items-center gap-3">
                 <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-600/25">
                   <span className="text-sm font-semibold text-primary-100">
@@ -382,6 +836,7 @@ export function AppLayout() {
                 <h1 className="text-section text-text-primary">{pageTitle}</h1>
               </div>
               <div className="flex items-center gap-3">
+                <SyncIndicator onSessionExpired={handleLogout} />
                 {isOffline ? (
                   <span className="rounded-full border border-warning-500 bg-warning-50 px-3 py-1 text-xs font-medium text-amber-700">
                     Save to Device
