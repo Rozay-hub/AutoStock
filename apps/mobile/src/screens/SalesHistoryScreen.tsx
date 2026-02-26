@@ -15,15 +15,23 @@ interface Sale {
   item_count: number;
 }
 
-export function SalesHistoryScreen({ navigation }: any) {
-  const { businessId } = useAuth();
+export function SalesHistoryScreen({ navigation, route }: any) {
+  const { businessId, user } = useAuth();
   const [sales, setSales] = useState<Sale[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
 
+  // Check if filtering by employee (from route params)
+  const filterByEmployee = route?.params?.filterByEmployee === true;
+
   const loadSales = useCallback(() => {
     if (!businessId) return;
+
+    // Filter by employee only if route param says so
+    const employeeFilter = filterByEmployee && user?.id ? 'AND s.created_by = ?' : '';
+    const params = filterByEmployee && user?.id ? [businessId, businessId, user.id] : [businessId, businessId];
+
     const data = query<Sale>(
       `WITH return_totals AS (
          SELECT sale_id,
@@ -40,13 +48,13 @@ export function SalesHistoryScreen({ navigation }: any) {
          (SELECT COUNT(*) FROM sale_items si WHERE si.sale_id = s.id) as item_count
        FROM sales s
        LEFT JOIN return_totals rt ON rt.sale_id = s.id
-       WHERE s.business_id = ?
+       WHERE s.business_id = ? ${employeeFilter}
        ORDER BY s.created_at DESC
        LIMIT 100`,
-      [businessId, businessId]
+      params
     );
     setSales(data);
-  }, [businessId]);
+  }, [businessId, user, filterByEmployee]);
 
   useFocusEffect(useCallback(() => { loadSales(); }, [loadSales]));
 

@@ -314,18 +314,8 @@ function RootNavigator() {
     );
   }
 
-  const isOffline = !syncStatus.isOnline;
-
   return (
     <View style={{ flex: 1 }}>
-      {isOffline && (
-        <View style={{ paddingTop: insets.top }}>
-          <View style={[styles.globalOfflineBanner]}>
-            <Ionicons name="cloud-offline-outline" size={14} color="#ffffff" />
-            <Text style={styles.globalOfflineBannerText}>Offline Mode - Changes will sync when online</Text>
-          </View>
-        </View>
-      )}
       <Stack.Navigator
       screenOptions={{
         headerStyle: NAV_HEADER_STYLE,
@@ -498,22 +488,6 @@ const styles = StyleSheet.create({
     fontSize: typographyTokens.meta,
     color: '#334155',
     fontWeight: '700',
-  },
-  globalOfflineBanner: {
-    backgroundColor: '#f97316',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#ea580c',
-  },
-  globalOfflineBannerText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#ffffff',
-    flex: 1,
   },
 });
 
