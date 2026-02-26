@@ -186,6 +186,21 @@ export function SaleDetailScreen() {
       .filter((item): item is SaleItem => item !== null);
   }, [items, getRemainingQtyForItem, getReturnedSubtotalForItem]);
 
+  const returnedItems = useMemo(() => {
+    return items
+      .map((item) => {
+        const returnedQty = getReturnedQtyForItem(item.id);
+        const returnedSubtotal = getReturnedSubtotalForItem(item.id);
+        if (returnedQty <= 0 || returnedSubtotal <= 0) return null;
+        return {
+          item_name: item.item_name || 'Unknown',
+          quantity: returnedQty,
+          subtotal: returnedSubtotal,
+        };
+      })
+      .filter((item): item is { item_name: string; quantity: number; subtotal: number } => item !== null);
+  }, [items, getReturnedQtyForItem, getReturnedSubtotalForItem]);
+
   const totalRefundAmount = useMemo(() => saleReturns.reduce((sum, row) => sum + Number(row.total_refund || 0), 0), [saleReturns]);
   const netSubtotal = useMemo(() => invoiceItems.reduce((sum, item) => sum + Number(item.subtotal || 0), 0), [invoiceItems]);
   const netTotal = Math.max(0, Number(sale?.total || 0) - totalRefundAmount);
@@ -618,8 +633,22 @@ export function SaleDetailScreen() {
 
         <View style={styles.card}>
           <View style={styles.totalRow}><Text style={styles.totalLabel}>Subtotal</Text><Text style={styles.totalValue}>{formatNaira(netSubtotal)}</Text></View>
-          {totalRefundAmount > 0 && (
-            <View style={styles.totalRow}><Text style={styles.totalLabel}>Returned</Text><Text style={styles.returnValue}>- {formatNaira(totalRefundAmount)}</Text></View>
+          {totalRefundAmount > 0 && returnedItems.length > 0 && (
+            <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#e5e7eb' }}>
+              <Text style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.8, color: '#94a3b8', marginBottom: 8, fontWeight: '600' }}>
+                Returned Items
+              </Text>
+              {returnedItems.map((item, idx) => (
+                <View key={idx} style={styles.returnItemRow}>
+                  <Text style={styles.returnItemName}>{item.item_name} (x{item.quantity})</Text>
+                  <Text style={styles.returnItemValue}>-{formatNaira(item.subtotal)}</Text>
+                </View>
+              ))}
+              <View style={styles.totalRow}>
+                <Text style={[styles.totalLabel, { fontWeight: '600', color: '#dc2626' }]}>Total Returns</Text>
+                <Text style={styles.returnValue}>-{formatNaira(totalRefundAmount)}</Text>
+              </View>
+            </View>
           )}
           <View style={styles.divider} />
           <View style={styles.totalRow}><Text style={styles.grandTotalLabel}>Total</Text><Text style={styles.grandTotalValue}>{formatNaira(netTotal)}</Text></View>
@@ -738,7 +767,10 @@ const styles = StyleSheet.create({
   divider: { height: 1, backgroundColor: '#f3f4f6', marginVertical: 4 },
   grandTotalLabel: { fontSize: 17, fontWeight: '800', color: '#0c1220' },
   grandTotalValue: { fontSize: 19, fontWeight: '800', color: '#059669' },
-  returnValue: { fontSize: 15, fontWeight: '700', color: '#b45309' },
+  returnValue: { fontSize: 15, fontWeight: '700', color: '#dc2626' },
+  returnItemRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
+  returnItemName: { fontSize: 12, color: '#64748b', flex: 1 },
+  returnItemValue: { fontSize: 12, fontWeight: '600', color: '#64748b' },
   soldByLabel: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
   soldByName: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
   actionsContainer: { flexDirection: 'row', gap: 12, marginTop: 4 },

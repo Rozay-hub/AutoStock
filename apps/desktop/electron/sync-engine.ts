@@ -4132,14 +4132,56 @@ function applySaleReversalCommon(params: {
     const requestedQty = Math.max(0, Number(item.qty || 0))
     if (requestedQty <= 0) continue
 
-    const saleItemId = item.sale_item_id ? String(item.sale_item_id) : null
+    const incomingSaleItemId = item.sale_item_id ? String(item.sale_item_id) : null
+    const resolvedProductId = item.product_id ? String(item.product_id) : null
+    const resolvedSetId = item.set_id ? String(item.set_id) : null
+    const incomingVariantId = item.variant_id ? String(item.variant_id) : null
+    const incomingUnitPrice = Number(item.unit_price ?? item.unitPrice ?? 0) || 0
+
+    // Resolve the correct local sale_item_id
+    let resolvedSaleItemId: string | null = null
+    if (incomingSaleItemId && soldQtyBySaleItem.has(incomingSaleItemId)) {
+      resolvedSaleItemId = incomingSaleItemId
+    } else {
+      // Signature matching: find sale_item by product/set/variant/price
+      const bySignature = db.exec(
+        `SELECT id, COALESCE(quantity, 0) as quantity
+         FROM sale_items
+         WHERE sale_id = ?
+           AND COALESCE(product_id, '') = COALESCE(?, '')
+           AND COALESCE(set_id, '') = COALESCE(?, '')
+           AND COALESCE(variant_id, '') = COALESCE(?, '')
+           AND COALESCE(unit_price, 0) = COALESCE(?, 0)
+         ORDER BY datetime(created_at) ASC`,
+        [
+          params.saleId,
+          resolvedProductId || '',
+          resolvedSetId || '',
+          incomingVariantId || '',
+          incomingUnitPrice,
+        ]
+      )
+      if (bySignature.length > 0 && bySignature[0].values.length > 0) {
+        for (const candidate of bySignature[0].values) {
+          const candidateId = String(candidate[0])
+          const sold = Number(soldQtyBySaleItem.get(candidateId) || 0)
+          const returned = Number(returnedQtyBySaleItem.get(candidateId) || 0)
+          const remaining = Math.max(0, sold - returned)
+          if (remaining > 0) {
+            resolvedSaleItemId = candidateId
+            break
+          }
+        }
+      }
+    }
+
     let qty = requestedQty
-    if (saleItemId && soldQtyBySaleItem.has(saleItemId)) {
-      const sold = Number(soldQtyBySaleItem.get(saleItemId) || 0)
-      const returned = Number(returnedQtyBySaleItem.get(saleItemId) || 0)
+    if (resolvedSaleItemId) {
+      const sold = Number(soldQtyBySaleItem.get(resolvedSaleItemId) || 0)
+      const returned = Number(returnedQtyBySaleItem.get(resolvedSaleItemId) || 0)
       const remaining = Math.max(0, sold - returned)
       qty = Math.min(requestedQty, remaining)
-      returnedQtyBySaleItem.set(saleItemId, returned + qty)
+      returnedQtyBySaleItem.set(resolvedSaleItemId, returned + qty)
     }
     if (qty <= 0) continue
 
@@ -4158,12 +4200,12 @@ function applySaleReversalCommon(params: {
       [
         require('crypto').randomUUID(),
         params.reversalId,
-        saleItemId ?? null,
+        resolvedSaleItemId ?? null,
         item.product_id ?? null,
         item.set_id ?? null,
         item.variant_id ?? null,
         qty,
-        Number(item.unit_price ?? item.unitPrice ?? 0) || 0,
+        incomingUnitPrice,
         lineTotal,
         costTotal,
         String(item.name || 'Returned Item'),

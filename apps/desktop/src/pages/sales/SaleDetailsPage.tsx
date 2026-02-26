@@ -93,22 +93,22 @@ export function SaleDetailsPage() {
       setInvoice(invoiceData)
       setPaymentDetails(paymentData)
       setSaleReturns(saleReturnsData)
-      setReturnedQtyBySaleItemId(
-        returnedQtyRows.reduce<Record<string, number>>((acc, row) => {
-          if (row.sale_item_id) {
-            acc[row.sale_item_id] = Number(row.returned_qty || 0)
-          }
-          return acc
-        }, {})
-      )
-      setReturnedSubtotalBySaleItemId(
-        returnedQtyRows.reduce<Record<string, number>>((acc, row) => {
-          if (row.sale_item_id) {
-            acc[row.sale_item_id] = Number(row.returned_subtotal || 0)
-          }
-          return acc
-        }, {})
-      )
+
+      const qtyMap = returnedQtyRows.reduce<Record<string, number>>((acc, row) => {
+        if (row.sale_item_id) {
+          acc[row.sale_item_id] = Number(row.returned_qty || 0)
+        }
+        return acc
+      }, {})
+      setReturnedQtyBySaleItemId(qtyMap)
+
+      const subtotalMap = returnedQtyRows.reduce<Record<string, number>>((acc, row) => {
+        if (row.sale_item_id) {
+          acc[row.sale_item_id] = Number(row.returned_subtotal || 0)
+        }
+        return acc
+      }, {})
+      setReturnedSubtotalBySaleItemId(subtotalMap)
     } catch (error) {
       console.error('Failed to load sale details:', error)
     } finally {
@@ -178,9 +178,25 @@ export function SaleDetailsPage() {
     })
     .filter((item): item is SaleItem => item !== null)
 
+  const returnedItems = items
+    .map((item) => {
+      const returnedQty = getReturnedQtyForItem(item.id)
+      const returnedSubtotal = getReturnedSubtotalForItem(item.id)
+      if (returnedQty <= 0 || returnedSubtotal <= 0) return null
+      return {
+        item_name: item.item_name || 'Unknown',
+        quantity: returnedQty,
+        subtotal: returnedSubtotal,
+      }
+    })
+    .filter((item): item is { item_name: string; quantity: number; subtotal: number } => item !== null)
+
   const totalRefundAmount = saleReturns.reduce((sum, row) => sum + Number(row.total_refund || 0), 0)
   const netInvoiceSubtotal = invoiceItems.reduce((sum, item) => sum + Number(item.subtotal || 0), 0)
   const netInvoiceTotal = Math.max(0, Number(sale?.total || 0) - totalRefundAmount)
+
+  console.log('[RETURN DEBUG] returnedItems count:', returnedItems.length, 'items:', returnedItems)
+  console.log('[RETURN DEBUG] totalRefundAmount:', totalRefundAmount)
 
   const executeSaleReversal = async (
     mode: 'refund' | 'void',
@@ -454,7 +470,8 @@ export function SaleDetailsPage() {
             params: [nextBalance, sale.customer_id, business.id],
           })
         }
-        if (hasCustomerLedgerTable && hasCustomerLedgerRequiredColumns) {
+        // Always try to insert customer ledger entry if table exists
+        if (hasCustomerLedgerTable) {
           queries.push({
             sql: `INSERT INTO customer_ledger
                   (id, business_id, customer_id, entry_type, amount, balance_delta, balance_after, reference_type, reference_id, note, created_by, created_at)
@@ -768,6 +785,7 @@ export function SaleDetailsPage() {
           total: netInvoiceTotal,
         }}
         paymentDetails={paymentDetails}
+        returnedItems={returnedItems}
       />
 
       <Modal

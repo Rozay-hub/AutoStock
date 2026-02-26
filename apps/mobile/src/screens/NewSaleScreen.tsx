@@ -79,6 +79,7 @@ type PickerMode = 'product' | 'set';
 
 export function NewSaleScreen({ navigation }: any) {
   const { businessId, user, isOffline } = useAuth();
+  const isOwner = user?.role === 'owner';
   const [products, setProducts] = useState<Product[]>([]);
   const [sets, setSets] = useState<SetRow[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -102,6 +103,8 @@ export function NewSaleScreen({ navigation }: any) {
   const [pickerQtyText, setPickerQtyText] = useState('1');
   const [editingCartQty, setEditingCartQty] = useState<Record<string, string>>({});
   const [activeQtyInputId, setActiveQtyInputId] = useState<string | null>(null);
+  const [editingCartPrice, setEditingCartPrice] = useState<Record<string, string>>({});
+  const [activePriceInputId, setActivePriceInputId] = useState<string | null>(null);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
   const [creditPinModalVisible, setCreditPinModalVisible] = useState(false);
   const [creditPinInput, setCreditPinInput] = useState('');
@@ -458,6 +461,32 @@ export function NewSaleScreen({ navigation }: any) {
     const val = parseInt(raw, 10);
     setQtyDirect(cartId, isNaN(val) || val < 1 ? 1 : val);
     setActiveQtyInputId((prev) => (prev === cartId ? null : prev));
+  };
+
+  const updateUnitPrice = (cartId: string, unitPrice: number) => {
+    if (unitPrice < 0) return;
+    setCart((prev) =>
+      prev.map((item) =>
+        item.id === cartId
+          ? { ...item, unitPrice, subtotal: unitPrice * item.quantity }
+          : item
+      )
+    );
+    setEditingCartPrice((prev) => {
+      const { [cartId]: _, ...rest } = prev;
+      return rest;
+    });
+  };
+
+  const commitCartPriceInput = (cartId: string) => {
+    const raw = editingCartPrice[cartId];
+    if (raw === undefined) {
+      setActivePriceInputId((prev) => (prev === cartId ? null : prev));
+      return;
+    }
+    const val = parseFloat(raw);
+    updateUnitPrice(cartId, isNaN(val) || val < 0 ? 0 : val);
+    setActivePriceInputId((prev) => (prev === cartId ? null : prev));
   };
 
   const completeSale = async () => {
@@ -895,6 +924,9 @@ export function NewSaleScreen({ navigation }: any) {
       setCustomerName('');
       setSearch('');
       setEditingCartQty({});
+      setEditingCartPrice({});
+      setActiveQtyInputId(null);
+      setActivePriceInputId(null);
       setCreditPinInput('');
       setCreditPinModalVisible(false);
       setCreditOverrideGrantedFor(null);
@@ -1004,8 +1036,40 @@ export function NewSaleScreen({ navigation }: any) {
               style={[styles.cartRow, (item.availableStock ?? 0) >= 0 && item.quantity > (item.availableStock ?? 0) && styles.cartRowOversell]}
             >
               <View style={styles.flex1}>
-                <Text style={styles.cartItemName}>{item.name}</Text>
-                <Text style={styles.cartItemMeta}>{formatNaira(item.unitPrice)} x {item.quantity}</Text>
+                <Text style={styles.cartItemName}>
+                  {item.name}{item.type === 'product' && item.variantLabel ? ` (${item.variantLabel})` : ''}
+                </Text>
+                {isOwner ? (
+                  <View style={styles.priceQtyRow}>
+                    <View style={styles.priceInputGroup}>
+                      <Text style={styles.priceLabel}>₦</Text>
+                      <TextInput
+                        style={[styles.priceInput, activePriceInputId === item.id && styles.priceInputActive]}
+                        keyboardType="numeric"
+                        selectTextOnFocus
+                        value={editingCartPrice[item.id] !== undefined ? editingCartPrice[item.id] : String(item.unitPrice)}
+                        onFocus={() => {
+                          setActivePriceInputId(item.id);
+                          setEditingCartPrice((prev) =>
+                            prev[item.id] !== undefined ? prev : { ...prev, [item.id]: String(item.unitPrice) }
+                          );
+                        }}
+                        onChangeText={(text) => {
+                          const cleaned = text.replace(/[^0-9.]/g, '');
+                          setEditingCartPrice((prev) => ({ ...prev, [item.id]: cleaned }));
+                        }}
+                        returnKeyType="done"
+                        blurOnSubmit
+                        onSubmitEditing={() => commitCartPriceInput(item.id)}
+                        onBlur={() => commitCartPriceInput(item.id)}
+                      />
+                      <Text style={styles.priceQtyX}>x</Text>
+                      <Text style={styles.priceQtyValue}>{item.quantity}</Text>
+                    </View>
+                  </View>
+                ) : (
+                  <Text style={styles.cartItemMeta}>{formatNaira(item.unitPrice)} x {item.quantity}</Text>
+                )}
                 {(item.availableStock ?? 0) >= 0 && item.quantity > (item.availableStock ?? 0) && (
                   <Text style={styles.oversellText}>Oversell quantity in cart</Text>
                 )}
@@ -1271,7 +1335,7 @@ const styles = StyleSheet.create({
   searchRow: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 12, paddingHorizontal: 12, backgroundColor: '#f9fbff' },
   searchIcon: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 8 },
   searchInput: { paddingVertical: 8, fontSize: typographyTokens.body, color: colorTokens.textPrimary },
-  content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 180 },
+  content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 500 },
   sectionTitle: { fontSize: typographyTokens.heading, fontWeight: '600', color: colorTokens.textPrimary, marginBottom: 8 },
   sectionTitleSpaced: { marginTop: 16 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -1315,6 +1379,25 @@ const styles = StyleSheet.create({
   flex1: { flex: 1 },
   cartItemName: { fontSize: 13, fontWeight: '700', color: colorTokens.textPrimary },
   cartItemMeta: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
+  priceQtyRow: { marginTop: 4, flexDirection: 'row', alignItems: 'center' },
+  priceInputGroup: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  priceLabel: { fontSize: 12, fontWeight: '600', color: colorTokens.textMuted },
+  priceInput: {
+    minWidth: 70,
+    textAlign: 'right',
+    fontSize: 12,
+    fontWeight: '700',
+    color: colorTokens.textPrimary,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 6,
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    backgroundColor: colorTokens.panelSurface
+  },
+  priceInputActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eff6ff' },
+  priceQtyX: { fontSize: 11, color: colorTokens.textMuted, fontWeight: '600' },
+  priceQtyValue: { fontSize: 12, fontWeight: '700', color: colorTokens.textPrimary },
   oversellText: { marginTop: 2, fontSize: typographyTokens.meta, color: '#b45309', fontWeight: '700' },
   qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   qtyBtn: { width: 26, height: 26, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', alignItems: 'center', justifyContent: 'center' },

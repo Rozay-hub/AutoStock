@@ -13,6 +13,7 @@ export function InvoiceDocument({
   items,
   totals,
   paymentDetails,
+  returnedItems,
 }: {
   business: Business
   sale: Sale
@@ -23,10 +24,13 @@ export function InvoiceDocument({
     total?: number
   }
   paymentDetails: PaymentDetails | null
+  returnedItems?: Array<{ item_name: string; quantity: number; subtotal: number }>
 }) {
   const subtotal = Number(totals?.subtotal ?? items.reduce((sum, item) => sum + item.subtotal, 0))
   const total = Number(totals?.total ?? sale.total ?? subtotal)
-  const discountAmount = subtotal > total ? (subtotal - total) : 0
+  const returnAmount = returnedItems?.reduce((sum, item) => sum + item.subtotal, 0) ?? 0
+  const discountAmount = (subtotal > total && returnAmount === 0) ? (subtotal - total) : 0
+
   const address = joinAddress([business.address_street, business.address_city, business.address_state])
   const hasContact = !!(business.phone || business.email)
   const hasPaymentDetails = !!(
@@ -109,10 +113,27 @@ export function InvoiceDocument({
               <span>Subtotal</span>
               <span>{formatNaira(subtotal)}</span>
             </div>
+            {returnAmount > 0 && returnedItems && returnedItems.length > 0 && (
+              <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.12em', color: '#94a3b8', marginBottom: 6 }}>
+                  Returned Items
+                </div>
+                {returnedItems.map((item, idx) => (
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                    <span>{item.item_name} (x{item.quantity})</span>
+                    <span>-{formatNaira(item.subtotal)}</span>
+                  </div>
+                ))}
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: '#dc2626', marginTop: 6, fontWeight: 600 }}>
+                  <span>Total Returns</span>
+                  <span>-{formatNaira(returnAmount)}</span>
+                </div>
+              </div>
+            )}
             {discountAmount > 0 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: '#64748b', marginTop: 6 }}>
                 <span>Discounts</span>
-                <span>{formatNaira(discountAmount)}</span>
+                <span>-{formatNaira(discountAmount)}</span>
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 15, fontWeight: 600, borderTop: '1px solid #e2e8f0', paddingTop: 8, marginTop: 8 }}>
