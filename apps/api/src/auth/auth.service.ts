@@ -223,28 +223,31 @@ export class AuthService {
     });
 
     if (user && user.email) {
-      // Invalidate any existing unused tokens for this user
-      await this.resetTokenRepo
-        .createQueryBuilder()
-        .update()
-        .set({ used: true })
-        .where('user_id = :userId AND used = false', { userId: user.id })
-        .execute();
+      try {
+        // Invalidate any existing unused tokens for this user
+        await this.resetTokenRepo.update(
+          { user_id: user.id, used: false },
+          { used: true },
+        );
 
-      // Generate a reset token (plain value sent via email, hash stored in DB)
-      const tokenValue = uuidv4() + '-' + uuidv4();
-      const tokenHash = await bcrypt.hash(tokenValue, 10);
+        // Generate a reset token (plain value sent via email, hash stored in DB)
+        const tokenValue = uuidv4() + '-' + uuidv4();
+        const tokenHash = await bcrypt.hash(tokenValue, 10);
 
-      const resetToken = this.resetTokenRepo.create({
-        id: uuidv4(),
-        user_id: user.id,
-        token_hash: tokenHash,
-        expires_at: new Date(Date.now() + 60 * 60 * 1000), // 1 hour
-        used: false,
-      });
-      await this.resetTokenRepo.save(resetToken);
+        const resetToken = this.resetTokenRepo.create({
+          id: uuidv4(),
+          user_id: user.id,
+          token_hash: tokenHash,
+          expires_at: new Date(Date.now() + 60 * 60 * 1000), // 1 hour
+          used: false,
+        });
+        await this.resetTokenRepo.save(resetToken);
 
-      await this.emailService.sendPasswordResetEmail(user.email, tokenValue);
+        await this.emailService.sendPasswordResetEmail(user.email, tokenValue);
+      } catch (err) {
+        // Log but don't expose to client (prevents user enumeration)
+        console.error('[forgotPassword] Error creating reset token:', err);
+      }
     }
 
     return { success: true, message: 'If an account exists, reset instructions have been sent.' };
