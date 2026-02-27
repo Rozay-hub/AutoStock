@@ -16,7 +16,7 @@ import { formatNaira } from '../lib/currency';
 
 const STEPS = ['Welcome', 'Business', 'Product', 'Customer', 'Sale', 'Sync', 'Backup'];
 
-export function OnboardingWizardScreen({ navigation }: any) {
+export function OnboardingWizardScreen({ navigation, onComplete }: any) {
   const { user, businessId, businessName, logout } = useAuth();
   const [step, setStep] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -275,7 +275,9 @@ export function OnboardingWizardScreen({ navigation }: any) {
   const handleComplete = () => {
     if (!businessId) return;
     run('UPDATE businesses SET onboarding_complete = 1 WHERE id = ?', [businessId]);
-    navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
+    if (onComplete) {
+      onComplete();
+    }
   };
 
   const renderProgressBar = () => (
@@ -401,6 +403,7 @@ export function OnboardingWizardScreen({ navigation }: any) {
   const renderStep4 = () => (
     <View style={styles.stepContent}>
       <Text style={styles.heading}>Record First Sale</Text>
+      <Text style={styles.subHeading}>Optional — you can skip this step.</Text>
       {saleComplete ? (
         <>
           <View style={styles.successBox}>
@@ -442,7 +445,12 @@ export function OnboardingWizardScreen({ navigation }: any) {
         {renderBtn('Back', prev, { secondary: true })}
         {saleComplete
           ? renderBtn('Continue', next)
-          : renderBtn('Record Sale', handleRecordSale, { loading: saving })}
+          : (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {renderBtn('Skip', next, { secondary: true })}
+              {renderBtn('Record Sale', handleRecordSale, { loading: saving })}
+            </View>
+          )}
       </View>
     </View>
   );

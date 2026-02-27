@@ -356,22 +356,15 @@ function RootNavigator() {
         needsOnboarding ? (
           <Stack.Screen
             name="Onboarding"
-            component={OnboardingWizardScreen}
             options={{ headerShown: false }}
-            listeners={{
-              beforeRemove: () => {
-                // Re-check onboarding status after wizard completes
-                if (businessId) {
-                  const row = getOne<{ onboarding_complete: number }>(
-                    'SELECT onboarding_complete FROM businesses WHERE id = ?', [businessId]
-                  );
-                  if (row?.onboarding_complete === 1) {
-                    setNeedsOnboarding(false);
-                  }
-                }
-              },
-            }}
-          />
+          >
+            {(props) => (
+              <OnboardingWizardScreen
+                {...props}
+                onComplete={() => setNeedsOnboarding(false)}
+              />
+            )}
+          </Stack.Screen>
         ) : (
           <>
             <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
