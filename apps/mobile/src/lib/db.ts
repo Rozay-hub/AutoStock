@@ -1,6 +1,141 @@
 import * as SQLite from 'expo-sqlite';
 
-const db = SQLite.openDatabaseSync('autostock-mobile.db');
+// --- Business Registry ---
+interface BusinessRegistryEntry {
+  id: string;
+  name: string;
+  dbFile: string;
+  lastUsedAt: string;
+}
+
+const registryDb = SQLite.openDatabaseSync('autostock-registry.db');
+registryDb.execSync(`
+  CREATE TABLE IF NOT EXISTS business_registry (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    db_file TEXT NOT NULL,
+    last_used_at TEXT NOT NULL
+  )
+`);
+registryDb.execSync(`
+  CREATE TABLE IF NOT EXISTS registry_state (
+    key TEXT PRIMARY KEY,
+    value TEXT
+  )
+`);
+
+function getRegistryLastBusinessId(): string | null {
+  const rows = registryDb.getAllSync<{ value: string }>(
+    "SELECT value FROM registry_state WHERE key = 'last_business_id'"
+  );
+  return rows[0]?.value || null;
+}
+
+function setRegistryLastBusinessId(businessId: string): void {
+  registryDb.runSync(
+    "INSERT OR REPLACE INTO registry_state (key, value) VALUES ('last_business_id', ?)",
+    [businessId]
+  );
+}
+
+export function registerBusiness(businessId: string, businessName: string): void {
+  const dbFile = `autostock_${businessId}.db`;
+  registryDb.runSync(
+    `INSERT OR REPLACE INTO business_registry (id, name, db_file, last_used_at)
+     VALUES (?, ?, ?, ?)`,
+    [businessId, businessName, dbFile, new Date().toISOString()]
+  );
+  setRegistryLastBusinessId(businessId);
+}
+
+export function listRegisteredBusinesses(): BusinessRegistryEntry[] {
+  return registryDb.getAllSync<BusinessRegistryEntry>(
+    'SELECT id, name, db_file AS dbFile, last_used_at AS lastUsedAt FROM business_registry ORDER BY last_used_at DESC'
+  );
+}
+
+export function getActiveBusinessId(): string | null {
+  return getRegistryLastBusinessId();
+}
+
+// Migrate legacy single-file DB if it exists
+function migrateLegacyMobileDb(): void {
+  // expo-sqlite stores DBs in the SQLite directory; check if legacy file exists
+  // by trying to open it and checking for data
+  try {
+    const legacyDb = SQLite.openDatabaseSync('autostock-mobile.db');
+    const businesses = legacyDb.getAllSync<{ id: string; name: string }>('SELECT id, name FROM businesses LIMIT 1');
+    if (businesses.length === 0) return; // empty legacy DB, skip
+
+    const businessId = businesses[0].id;
+    const businessName = businesses[0].name || 'My Business';
+
+    // Check if already migrated
+    const existing = registryDb.getAllSync<{ id: string }>(
+      'SELECT id FROM business_registry WHERE id = ?', [businessId]
+    );
+    if (existing.length > 0) return;
+
+    // Copy legacy DB to new name by re-opening as new name
+    // expo-sqlite doesn't support direct file copy, so we'll just register the legacy file
+    // and keep using it. On mobile, we'll use a flag approach.
+    registerBusiness(businessId, businessName);
+
+    // Mark as migrated using registry state
+    registryDb.runSync(
+      "INSERT OR REPLACE INTO registry_state (key, value) VALUES ('legacy_migrated', 'true')"
+    );
+  } catch {
+    // Legacy DB doesn't exist or has no schema yet, skip
+  }
+}
+
+// Determine which DB file to open
+function resolveDbName(): string {
+  const legacyMigrated = registryDb.getAllSync<{ value: string }>(
+    "SELECT value FROM registry_state WHERE key = 'legacy_migrated'"
+  );
+
+  const lastBusinessId = getRegistryLastBusinessId();
+
+  if (lastBusinessId) {
+    const entry = registryDb.getAllSync<{ db_file: string }>(
+      'SELECT db_file FROM business_registry WHERE id = ?', [lastBusinessId]
+    );
+    if (entry.length > 0) {
+      return entry[0].db_file;
+    }
+  }
+
+  // If legacy was migrated and we have a last business ID, use that
+  // Otherwise use the legacy DB name (for backward compatibility on first launch)
+  if (legacyMigrated.length > 0 && lastBusinessId) {
+    return `autostock_${lastBusinessId}.db`;
+  }
+
+  return 'autostock-mobile.db';
+}
+
+// Try to migrate legacy DB before resolving
+migrateLegacyMobileDb();
+
+let db = SQLite.openDatabaseSync(resolveDbName());
+
+export function switchDatabase(businessId: string, businessName?: string): void {
+  if (businessName) {
+    registerBusiness(businessId, businessName);
+  }
+  setRegistryLastBusinessId(businessId);
+
+  const entry = registryDb.getAllSync<{ db_file: string }>(
+    'SELECT db_file FROM business_registry WHERE id = ?', [businessId]
+  );
+  const dbFile = entry[0]?.db_file || `autostock_${businessId}.db`;
+
+  db = SQLite.openDatabaseSync(dbFile);
+  ensureSchema();
+}
+
 const DEFAULT_VARIANT_LABELS: Array<{ label: string; numeric: number | null }> = [
   { label: 'STD', numeric: null },
   { label: '0.25', numeric: 0.25 },
@@ -302,6 +437,21 @@ export function ensureSchema(): void {
   if (!columnExists('businesses', 'allow_oversell')) {
     db.runSync('ALTER TABLE businesses ADD COLUMN allow_oversell INTEGER DEFAULT 0');
   }
+  if (!columnExists('businesses', 'onboarding_complete')) {
+    db.runSync('ALTER TABLE businesses ADD COLUMN onboarding_complete INTEGER DEFAULT 0');
+  }
+  if (!columnExists('businesses', 'backup_nag_snooze_until')) {
+    db.runSync('ALTER TABLE businesses ADD COLUMN backup_nag_snooze_until TEXT');
+  }
+
+  // Local settings table for app-level preferences
+  db.execSync(`
+    CREATE TABLE IF NOT EXISTS local_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
 
   const rows = db.getAllSync<{ device_id: string }>('SELECT device_id FROM sync_state WHERE id = 1');
   if (rows.length === 0) {

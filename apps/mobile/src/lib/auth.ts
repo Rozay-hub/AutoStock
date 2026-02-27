@@ -1,6 +1,11 @@
-import { query, getOne, run, generateUUID, ensureDefaultVariantLabelsForBusiness } from './db';
+import { Platform } from 'react-native';
+import { query, getOne, run, generateUUID, ensureDefaultVariantLabelsForBusiness, switchDatabase } from './db';
 import { getApiUrl } from './api';
 import { setTokens, clearTokens, getDeviceId, startAutoSync, stopAutoSync } from './sync-engine';
+
+function getDefaultDeviceName(): string {
+  return `Mobile-${Platform.OS}`;
+}
 
 export interface UserProfile {
   id: string;
@@ -24,7 +29,7 @@ export async function loginOnline(emailOrPhone: string, password: string): Promi
   const res = await fetch(`${getApiUrl()}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email_or_phone: emailOrPhone, password, device_id: deviceId }),
+    body: JSON.stringify({ email_or_phone: emailOrPhone, password, device_id: deviceId, device_name: getDefaultDeviceName() }),
   });
 
   if (!res.ok) {
@@ -34,6 +39,9 @@ export async function loginOnline(emailOrPhone: string, password: string): Promi
 
   const data: any = await res.json();
   await setTokens(data.access_token, data.refresh_token);
+
+  // Switch to business-specific database
+  switchDatabase(data.user_profile.business_id, data.business_name || 'My Business');
 
   // Cache auth for offline
   const simpleHash = await hashPassword(password);
@@ -81,7 +89,7 @@ export async function registerOwnerOnline(params: {
     body: JSON.stringify({
       business_name: params.businessName, full_name: params.fullName,
       email: params.email || undefined, phone: params.phone || undefined,
-      password: params.password, device_id: deviceId,
+      password: params.password, device_id: deviceId, device_name: getDefaultDeviceName(),
     }),
   });
 
@@ -92,6 +100,9 @@ export async function registerOwnerOnline(params: {
 
   const data: any = await res.json();
   await setTokens(data.access_token, data.refresh_token);
+
+  // Switch to business-specific database
+  switchDatabase(data.user_profile.business_id, params.businessName);
 
   const simpleHash = await hashPassword(params.password);
 
@@ -146,6 +157,9 @@ export async function registerEmployeeOnline(params: {
 
   const data: any = await res.json();
   await setTokens(data.access_token, data.refresh_token);
+
+  // Switch to business-specific database
+  switchDatabase(data.user_profile.business_id, data.business_name || 'My Business');
 
   const simpleHash = await hashPassword(params.password);
 

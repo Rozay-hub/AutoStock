@@ -7,6 +7,73 @@ const fs = require('fs')
 let db: any = null
 let dbPath: string = ''
 let SQLModule: any = null
+let userDataPath: string = ''
+
+// --- Business Registry ---
+interface BusinessRegistryEntry {
+  id: string
+  name: string
+  dbFile: string
+  lastUsedAt: string
+}
+interface BusinessRegistry {
+  businesses: BusinessRegistryEntry[]
+  lastBusinessId: string | null
+}
+
+function getRegistryPath(): string {
+  return path.join(userDataPath || app.getPath('userData'), 'db-registry.json')
+}
+
+function loadRegistry(): BusinessRegistry {
+  const registryPath = getRegistryPath()
+  if (fs.existsSync(registryPath)) {
+    try {
+      return JSON.parse(fs.readFileSync(registryPath, 'utf-8'))
+    } catch {
+      return { businesses: [], lastBusinessId: null }
+    }
+  }
+  return { businesses: [], lastBusinessId: null }
+}
+
+function saveRegistry(registry: BusinessRegistry): void {
+  fs.writeFileSync(getRegistryPath(), JSON.stringify(registry, null, 2), 'utf-8')
+}
+
+function getDbPathForBusiness(businessId: string): string {
+  const dbDir = path.join(userDataPath, 'databases')
+  if (!fs.existsSync(dbDir)) {
+    fs.mkdirSync(dbDir, { recursive: true })
+  }
+  return path.join(dbDir, `autostock_${businessId}.db`)
+}
+
+export function registerBusiness(businessId: string, businessName: string): void {
+  const registry = loadRegistry()
+  const existing = registry.businesses.find((b) => b.id === businessId)
+  if (existing) {
+    existing.name = businessName
+    existing.lastUsedAt = new Date().toISOString()
+  } else {
+    registry.businesses.push({
+      id: businessId,
+      name: businessName,
+      dbFile: `autostock_${businessId}.db`,
+      lastUsedAt: new Date().toISOString(),
+    })
+  }
+  registry.lastBusinessId = businessId
+  saveRegistry(registry)
+}
+
+export function listRegisteredBusinesses(): BusinessRegistryEntry[] {
+  return loadRegistry().businesses
+}
+
+export function getActiveBusinessId(): string | null {
+  return loadRegistry().lastBusinessId
+}
 
 export function getDatabase(): any {
   if (!db) {
@@ -15,19 +82,9 @@ export function getDatabase(): any {
   return db
 }
 
-export async function initDatabase(): Promise<void> {
-  // Get user data path for storing database
-  const userDataPath = app.getPath('userData')
-  dbPath = path.join(userDataPath, 'autostock.db')
+async function ensureSqlModule(): Promise<any> {
+  if (SQLModule) return SQLModule
 
-  console.log('Database path:', dbPath)
-
-  // Ensure directory exists
-  if (!fs.existsSync(userDataPath)) {
-    fs.mkdirSync(userDataPath, { recursive: true })
-  }
-
-  // Resolve sql.js wasm path for both dev and packaged builds.
   const wasmCandidates = [
     path.resolve(__dirname, '../../node_modules/sql.js/dist/sql-wasm.wasm'),
     path.resolve(__dirname, '../../../node_modules/sql.js/dist/sql-wasm.wasm'),
@@ -35,38 +92,131 @@ export async function initDatabase(): Promise<void> {
     path.resolve(process.resourcesPath || '', 'app/node_modules/sql.js/dist/sql-wasm.wasm'),
     path.resolve(process.resourcesPath || '', 'node_modules/sql.js/dist/sql-wasm.wasm'),
   ]
-  const wasmPath = wasmCandidates.find((candidate) => candidate && fs.existsSync(candidate))
+  const wasmPath = wasmCandidates.find((candidate: string) => candidate && fs.existsSync(candidate))
   if (wasmPath) {
     console.log('sql.js wasm path:', wasmPath)
   } else {
     console.warn('sql.js wasm path not found in expected locations; using default resolver')
   }
 
-  // Initialize SQL.js
-  const SQL = await initSqlJs(
+  SQLModule = await initSqlJs(
     wasmPath
-      ? {
-          locateFile: (file: string) => (file === 'sql-wasm.wasm' ? wasmPath : file),
-        }
+      ? { locateFile: (file: string) => (file === 'sql-wasm.wasm' ? wasmPath : file) }
       : undefined
   )
-  SQLModule = SQL
+  return SQLModule
+}
 
-  // Load existing database or create new one
-  if (fs.existsSync(dbPath)) {
-    const fileBuffer = fs.readFileSync(dbPath)
-    db = new SQL.Database(fileBuffer)
-  } else {
-    db = new SQL.Database()
+function openDbFile(targetPath: string): any {
+  if (fs.existsSync(targetPath)) {
+    const fileBuffer = fs.readFileSync(targetPath)
+    return new SQLModule.Database(fileBuffer)
+  }
+  return new SQLModule.Database()
+}
+
+export async function initDatabase(businessId?: string): Promise<void> {
+  userDataPath = app.getPath('userData')
+  if (!fs.existsSync(userDataPath)) {
+    fs.mkdirSync(userDataPath, { recursive: true })
   }
 
-  // Run migrations
-  runMigrations()
+  await ensureSqlModule()
 
-  // Save after initialization
+  // Migrate legacy single-file DB if it exists
+  const legacyDbPath = path.join(userDataPath, 'autostock.db')
+  if (fs.existsSync(legacyDbPath)) {
+    await migrateLegacyDatabase(legacyDbPath)
+  }
+
+  const registry = loadRegistry()
+  const targetBusinessId = businessId || registry.lastBusinessId
+
+  if (targetBusinessId) {
+    dbPath = getDbPathForBusiness(targetBusinessId)
+    registry.lastBusinessId = targetBusinessId
+    const entry = registry.businesses.find((b) => b.id === targetBusinessId)
+    if (entry) entry.lastUsedAt = new Date().toISOString()
+    saveRegistry(registry)
+  } else {
+    // No business yet — use a temporary DB until login/signup provides a business_id
+    const dbDir = path.join(userDataPath, 'databases')
+    if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true })
+    dbPath = path.join(dbDir, 'autostock_default.db')
+  }
+
+  console.log('Database path:', dbPath)
+
+  db = openDbFile(dbPath)
+  runMigrations()
   saveDatabase()
 
   console.log('Database initialized successfully')
+}
+
+export async function switchDatabase(businessId: string, businessName?: string): Promise<void> {
+  // Save and close current DB
+  if (db) {
+    saveDatabase()
+    try { db.close() } catch {}
+    db = null
+  }
+
+  if (!SQLModule) await ensureSqlModule()
+
+  if (businessName) {
+    registerBusiness(businessId, businessName)
+  }
+
+  dbPath = getDbPathForBusiness(businessId)
+  const registry = loadRegistry()
+  registry.lastBusinessId = businessId
+  const entry = registry.businesses.find((b) => b.id === businessId)
+  if (entry) entry.lastUsedAt = new Date().toISOString()
+  saveRegistry(registry)
+
+  console.log('Switching database to:', dbPath)
+  db = openDbFile(dbPath)
+  runMigrations()
+  saveDatabase()
+  console.log('Database switched successfully')
+}
+
+async function migrateLegacyDatabase(legacyPath: string): Promise<void> {
+  console.log('Migrating legacy database from:', legacyPath)
+
+  if (!SQLModule) await ensureSqlModule()
+
+  // Open legacy DB to find the business ID
+  const legacyBuffer = fs.readFileSync(legacyPath)
+  const legacyDb = new SQLModule.Database(legacyBuffer)
+
+  let businessId = 'legacy'
+  let businessName = 'My Business'
+  try {
+    const result = legacyDb.exec('SELECT id, name FROM businesses LIMIT 1')
+    if (result.length > 0 && result[0].values.length > 0) {
+      businessId = String(result[0].values[0][0])
+      businessName = String(result[0].values[0][1]) || 'My Business'
+    }
+  } catch {}
+  legacyDb.close()
+
+  // Move legacy DB to namespaced location
+  const newPath = getDbPathForBusiness(businessId)
+  if (!fs.existsSync(newPath)) {
+    const dbDir = path.dirname(newPath)
+    if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true })
+    fs.copyFileSync(legacyPath, newPath)
+  }
+
+  // Register the business
+  registerBusiness(businessId, businessName)
+
+  // Rename legacy file so migration doesn't run again
+  const backupPath = legacyPath + '.migrated'
+  fs.renameSync(legacyPath, backupPath)
+  console.log('Legacy database migrated to:', newPath)
 }
 
 export function saveDatabase(): void {
@@ -153,6 +303,7 @@ function runMigrations(): void {
   applyMigrationIfNeeded('023_applied_events_source_column', applyMigration023)
   applyMigrationIfNeeded('024_snapshot_convergent_sync_v6', applyMigration024)
   applyMigrationIfNeeded('025_snapshot_stock_on_hand_projection', applyMigration025)
+  applyMigrationIfNeeded('026_onboarding_settings', applyMigration026)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -1603,6 +1754,27 @@ function applyMigration025(): void {
   db.run('CREATE INDEX IF NOT EXISTS idx_stock_on_hand_business ON stock_on_hand(business_id)')
   db.run('CREATE INDEX IF NOT EXISTS idx_stock_on_hand_product ON stock_on_hand(product_id)')
   db.run('CREATE INDEX IF NOT EXISTS idx_stock_on_hand_variant ON stock_on_hand(variant_id)')
+}
+
+function applyMigration026(): void {
+  if (!db) return
+
+  // Add onboarding_complete and device_name columns
+  if (!columnExists('businesses', 'onboarding_complete')) {
+    db.run('ALTER TABLE businesses ADD COLUMN onboarding_complete INTEGER DEFAULT 0')
+  }
+  if (!columnExists('businesses', 'backup_nag_snooze_until')) {
+    db.run('ALTER TABLE businesses ADD COLUMN backup_nag_snooze_until TEXT')
+  }
+
+  // Create local_settings table for app-level settings not tied to business
+  db.run(`
+    CREATE TABLE IF NOT EXISTS local_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `)
 }
 
 function ensureAllProductsHaveBusinessVariants(): void {

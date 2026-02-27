@@ -93,5 +93,10 @@ interface Window {
     reports: {
       get: (path: string) => Promise<{ success: boolean; data?: any; error?: string }>
     }
+    business: {
+      list: () => Promise<{ success: boolean; data?: Array<{ id: string; name: string; dbFile: string; lastUsedAt: string }>; error?: string }>
+      activeId: () => Promise<{ success: boolean; data?: string | null; error?: string }>
+      switchTo: (businessId: string, businessName?: string) => Promise<{ success: boolean; error?: string }>
+    }
   }
 }

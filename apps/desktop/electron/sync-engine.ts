@@ -5812,6 +5812,8 @@ export async function loginOnline(
   password: string
 ): Promise<any> {
   const deviceId = getDeviceId()
+  const os = require('os')
+  const defaultDeviceName = `${os.hostname() || 'Desktop'}-${os.platform()}`
 
   const response = await fetchWithBaseFallback('/auth/login', {
     method: 'POST',
@@ -5820,6 +5822,7 @@ export async function loginOnline(
       email_or_phone: emailOrPhone,
       password,
       device_id: deviceId,
+      device_name: defaultDeviceName,
     }),
   })
 
@@ -5869,6 +5872,8 @@ export async function registerOwnerOnline(
   password: string
 ): Promise<any> {
   const deviceId = getDeviceId()
+  const os = require('os')
+  const defaultDeviceName = `${os.hostname() || 'Desktop'}-${os.platform()}`
 
   const response = await fetchWithBaseFallback('/auth/register/owner', {
     method: 'POST',
@@ -5880,6 +5885,7 @@ export async function registerOwnerOnline(
       phone: phone || undefined,
       password,
       device_id: deviceId,
+      device_name: defaultDeviceName,
     }),
   })
 

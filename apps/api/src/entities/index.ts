@@ -7,3 +7,4 @@ export { EventLogEntity } from './event-log.entity';
 export { SyncTombstoneEntity } from './sync-tombstone.entity';
 export { SnapshotRequestAuditEntity } from './snapshot-request-audit.entity';
 export { SyncIngestAuditEntity } from './sync-ingest-audit.entity';
+export { PasswordResetTokenEntity } from './password-reset-token.entity';

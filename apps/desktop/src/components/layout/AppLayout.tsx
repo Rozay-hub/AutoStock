@@ -669,16 +669,47 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
   )
 }
 
+// Business switch icon
+const SwitchIcon = () => (
+  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+  </svg>
+)
+
 export function AppLayout() {
   const { user, business, logout, isOffline, refreshUser } = useAuthStore()
   const isOwner = useIsOwner()
   const navigate = useNavigate()
   const location = useLocation()
+  const [showBusinessSwitch, setShowBusinessSwitch] = useState(false)
+  const [registeredBusinesses, setRegisteredBusinesses] = useState<Array<{ id: string; name: string; dbFile: string; lastUsedAt: string }>>([])
+  const [switchingTo, setSwitchingTo] = useState<string | null>(null)
 
   const handleLogout = useCallback(async (reason?: string) => {
     await logout()
     navigate('/login', reason ? { replace: true, state: { message: reason } } : { replace: true })
   }, [logout, navigate])
+
+  const handleOpenBusinessSwitch = useCallback(async () => {
+    const result = await window.electronAPI.business.list()
+    if (result.success && result.data) {
+      setRegisteredBusinesses(result.data)
+      setShowBusinessSwitch(true)
+    }
+  }, [])
+
+  const handleSwitchBusiness = useCallback(async (businessId: string) => {
+    setSwitchingTo(businessId)
+    try {
+      const result = await window.electronAPI.business.switchTo(businessId)
+      if (result.success) {
+        // Reload the app to re-initialize with new DB
+        window.location.reload()
+      }
+    } finally {
+      setSwitchingTo(null)
+    }
+  }, [])
 
   useEffect(() => {
     const onInvalidated = async (data: any) => {
@@ -822,9 +853,60 @@ export function AppLayout() {
                 <LogoutIcon />
                 <span>Logout</span>
               </Button>
+              {isOwner && (
+                <Button
+                  variant="ghost"
+                  fullWidth
+                  onClick={() => void handleOpenBusinessSwitch()}
+                  className="mt-1 justify-start text-slate-400 hover:bg-slate-700/50"
+                >
+                  <SwitchIcon />
+                  <span>Switch Business</span>
+                </Button>
+              )}
             </div>
           </div>
         </aside>
+
+        {/* Business Switch Modal */}
+        {showBusinessSwitch && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setShowBusinessSwitch(false)}>
+            <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <h2 className="text-lg font-semibold text-gray-900 mb-4">Switch Business</h2>
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {registeredBusinesses.map((b) => (
+                  <button
+                    key={b.id}
+                    disabled={switchingTo !== null}
+                    onClick={() => void handleSwitchBusiness(b.id)}
+                    className={`w-full flex items-center justify-between rounded-lg border px-4 py-3 text-left transition ${
+                      b.id === business?.id
+                        ? 'border-primary-500 bg-primary-50'
+                        : 'border-gray-200 hover:border-primary-300 hover:bg-gray-50'
+                    }`}
+                  >
+                    <div>
+                      <p className="font-medium text-gray-900">{b.name}</p>
+                      <p className="text-xs text-gray-500">Last used: {new Date(b.lastUsedAt).toLocaleDateString()}</p>
+                    </div>
+                    {b.id === business?.id && (
+                      <span className="text-xs font-medium text-primary-600 bg-primary-100 px-2 py-0.5 rounded-full">Current</span>
+                    )}
+                    {switchingTo === b.id && (
+                      <div className="w-5 h-5 border-2 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+                    )}
+                  </button>
+                ))}
+              </div>
+              {registeredBusinesses.length === 0 && (
+                <p className="text-center text-gray-500 py-4">No other businesses found.</p>
+              )}
+              <div className="mt-4 flex justify-end">
+                <Button variant="ghost" onClick={() => setShowBusinessSwitch(false)}>Cancel</Button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-surface-base">
           <header className="h-16 shrink-0 border-b border-border bg-surface-panel px-6">

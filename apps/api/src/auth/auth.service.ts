@@ -4,8 +4,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
-import { BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, EventLogEntity } from '../entities';
+import { BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, EventLogEntity, PasswordResetTokenEntity } from '../entities';
 import { InviteCodeEntity } from '../entities';
+import { EmailService } from './email.service';
 
 @Injectable()
 export class AuthService {
@@ -16,9 +17,11 @@ export class AuthService {
     @InjectRepository(RefreshTokenEntity) private readonly refreshTokenRepo: Repository<RefreshTokenEntity>,
     @InjectRepository(DeviceRegistryEntity) private readonly deviceRepo: Repository<DeviceRegistryEntity>,
     @InjectRepository(EventLogEntity) private readonly eventLogRepo: Repository<EventLogEntity>,
+    @InjectRepository(PasswordResetTokenEntity) private readonly resetTokenRepo: Repository<PasswordResetTokenEntity>,
+    private readonly emailService: EmailService,
   ) {}
 
-  async login(emailOrPhone: string, password: string, deviceId: string) {
+  async login(emailOrPhone: string, password: string, deviceId: string, deviceName?: string) {
     const user = await this.userRepo.findOne({
       where: [
         { email: emailOrPhone, is_active: true },
@@ -42,7 +45,9 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    return this.generateTokens(user, deviceId);
+    const business = await this.businessRepo.findOne({ where: { id: user.business_id } });
+
+    return this.generateTokens(user, deviceId, deviceName, business?.name);
   }
 
   async registerOwner(
@@ -52,6 +57,7 @@ export class AuthService {
     phone: string | undefined,
     password: string,
     deviceId: string,
+    deviceName?: string,
   ) {
     if (!email && !phone) {
       throw new BadRequestException('Email or phone is required');
@@ -89,7 +95,7 @@ export class AuthService {
     });
     await this.userRepo.save(user);
 
-    return this.generateTokens(user, deviceId);
+    return this.generateTokens(user, deviceId, deviceName, businessName);
   }
 
   async registerEmployee(
@@ -158,12 +164,11 @@ export class AuthService {
     invite.used_by = userId;
     await inviteCodeRepo.save(invite);
 
-    return this.generateTokens(user, deviceId);
+    const business = await this.businessRepo.findOne({ where: { id: invite.business_id } });
+    return this.generateTokens(user, deviceId, undefined, business?.name);
   }
 
   async refresh(refreshToken: string, deviceId: string) {
-    const tokenHash = await bcrypt.hash(refreshToken, 10);
-
     // Find by iterating (bcrypt comparison needed)
     const tokens = await this.refreshTokenRepo.find({
       where: { device_id: deviceId },
@@ -204,7 +209,109 @@ export class AuthService {
 
     // Rotate refresh token
     await this.refreshTokenRepo.remove(foundToken);
-    return this.generateTokens(user, deviceId);
+    const business = await this.businessRepo.findOne({ where: { id: user.business_id } });
+    return this.generateTokens(user, deviceId, undefined, business?.name);
+  }
+
+  async forgotPassword(emailOrPhone: string) {
+    // Always return success to prevent enumeration
+    const user = await this.userRepo.findOne({
+      where: [
+        { email: emailOrPhone },
+        { phone: emailOrPhone },
+      ],
+    });
+
+    if (user && user.email) {
+      // Invalidate any existing unused tokens for this user
+      await this.resetTokenRepo
+        .createQueryBuilder()
+        .update()
+        .set({ used: true })
+        .where('user_id = :userId AND used = false', { userId: user.id })
+        .execute();
+
+      // Generate a reset token (plain value sent via email, hash stored in DB)
+      const tokenValue = uuidv4() + '-' + uuidv4();
+      const tokenHash = await bcrypt.hash(tokenValue, 10);
+
+      const resetToken = this.resetTokenRepo.create({
+        id: uuidv4(),
+        user_id: user.id,
+        token_hash: tokenHash,
+        expires_at: new Date(Date.now() + 60 * 60 * 1000), // 1 hour
+        used: false,
+      });
+      await this.resetTokenRepo.save(resetToken);
+
+      await this.emailService.sendPasswordResetEmail(user.email, tokenValue);
+    }
+
+    return { success: true, message: 'If an account exists, reset instructions have been sent.' };
+  }
+
+  async resetPassword(token: string, newPassword: string) {
+    // Find matching token by checking hashes
+    const candidates = await this.resetTokenRepo.find({
+      where: { used: false },
+      order: { created_at: 'DESC' },
+      take: 50,
+    });
+
+    let foundToken: PasswordResetTokenEntity | null = null;
+    for (const candidate of candidates) {
+      const match = await bcrypt.compare(token, candidate.token_hash);
+      if (match) {
+        foundToken = candidate;
+        break;
+      }
+    }
+
+    if (!foundToken) {
+      throw new BadRequestException('Invalid or expired reset token');
+    }
+
+    if (new Date(foundToken.expires_at) < new Date()) {
+      foundToken.used = true;
+      await this.resetTokenRepo.save(foundToken);
+      throw new BadRequestException('Reset token has expired');
+    }
+
+    const user = await this.userRepo.findOne({ where: { id: foundToken.user_id } });
+    if (!user) {
+      throw new BadRequestException('User not found');
+    }
+
+    // Update password
+    user.password_hash = await bcrypt.hash(newPassword, 10);
+    await this.userRepo.save(user);
+
+    // Mark token as used
+    foundToken.used = true;
+    await this.resetTokenRepo.save(foundToken);
+
+    return { success: true, message: 'Password has been reset successfully.' };
+  }
+
+  async getMe(userId: string) {
+    const user = await this.userRepo.findOne({ where: { id: userId, is_active: true } });
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    const business = await this.businessRepo.findOne({ where: { id: user.business_id } });
+
+    return {
+      user_profile: {
+        id: user.id,
+        business_id: user.business_id,
+        full_name: user.full_name,
+        email: user.email,
+        phone: user.phone,
+        role: user.role,
+      },
+      business_name: business?.name || null,
+    };
   }
 
   async listDevices(businessId: string, role: string) {
@@ -314,7 +421,7 @@ export class AuthService {
     };
   }
 
-  private async generateTokens(user: UserEntity, deviceId: string) {
+  private async generateTokens(user: UserEntity, deviceId: string, deviceName?: string, businessName?: string) {
     const payload = {
       sub: user.id,
       business_id: user.business_id,
@@ -347,11 +454,15 @@ export class AuthService {
       device.is_revoked = false;
       device.revoked_at = null;
       device.revoked_by = null;
+      if (deviceName) {
+        device.device_name = deviceName;
+      }
     } else {
       device = this.deviceRepo.create({
         device_id: deviceId,
         business_id: user.business_id,
         user_id: user.id,
+        device_name: deviceName || null,
         is_revoked: false,
         revoked_at: null,
         revoked_by: null,
@@ -370,6 +481,7 @@ export class AuthService {
         phone: user.phone,
         role: user.role,
       },
+      business_name: businessName || null,
       server_time: new Date().toISOString(),
       token_expires_at: expiresAt.toISOString(),
     };

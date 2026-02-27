@@ -1,11 +1,16 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { BrowserRouter, HashRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
+import { getOne } from '@/lib/db'
 
 // Auth pages
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { OwnerSignupPage } from '@/pages/auth/OwnerSignupPage'
 import { EmployeeSignupPage } from '@/pages/auth/EmployeeSignupPage'
+import { ForgotPasswordPage } from '@/pages/auth/ForgotPasswordPage'
+
+// Onboarding
+import { OnboardingWizard } from '@/pages/onboarding/OnboardingWizard'
 
 // Dashboard
 import { DashboardPage } from '@/pages/dashboard/DashboardPage'
@@ -39,6 +44,9 @@ import { ReconciliationPage } from '@/pages/reconciliation/ReconciliationPage'
 
 // Layout
 import { AppLayout } from '@/components/layout/AppLayout'
+
+// Device revoked screen
+import { DeviceRevokedScreen } from '@/pages/auth/DeviceRevokedScreen'
 
 // Loading spinner
 function LoadingScreen() {
@@ -80,23 +88,70 @@ function PublicRoute() {
   }
 
   if (user) {
-    // Redirect based on role
-    return <Navigate to={user.role === 'owner' ? '/dashboard' : '/sales/new'} replace />
+    // Check if onboarding is complete
+    return <Navigate to="/app-entry" replace />
   }
 
   return <Outlet />
 }
 
+// App entry point: checks onboarding status and redirects
+function AppEntryRedirect() {
+  const { user, business } = useAuthStore()
+  const [checked, setChecked] = useState(false)
+  const [needsOnboarding, setNeedsOnboarding] = useState(false)
+
+  useEffect(() => {
+    if (!business) {
+      setChecked(true)
+      return
+    }
+    getOne<{ onboarding_complete: number }>('SELECT onboarding_complete FROM businesses WHERE id = ?', [business.id])
+      .then((row) => {
+        setNeedsOnboarding(!row || row.onboarding_complete !== 1)
+        setChecked(true)
+      })
+      .catch(() => {
+        setChecked(true)
+      })
+  }, [business])
+
+  if (!checked) return <LoadingScreen />
+
+  if (needsOnboarding) {
+    return <Navigate to="/onboarding" replace />
+  }
+
+  return <Navigate to={user?.role === 'owner' ? '/dashboard' : '/sales/new'} replace />
+}
+
 export default function App() {
   const { initialize, isInitialized } = useAuthStore()
+  const [deviceRevoked, setDeviceRevoked] = useState(false)
   const Router = window.location.protocol === 'file:' ? HashRouter : BrowserRouter
 
   useEffect(() => {
     initialize()
   }, [initialize])
 
+  // Listen for device revocation
+  useEffect(() => {
+    window.electronAPI.sync.onSessionInvalidated((data: any) => {
+      if (data?.reason === 'DEVICE_REVOKED' || data?.code === 'DEVICE_REVOKED') {
+        setDeviceRevoked(true)
+      }
+    })
+    return () => {
+      window.electronAPI.sync.removeSessionInvalidatedListener()
+    }
+  }, [])
+
   if (!isInitialized) {
     return <LoadingScreen />
+  }
+
+  if (deviceRevoked) {
+    return <DeviceRevokedScreen />
   }
 
   return (
@@ -107,6 +162,17 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<OwnerSignupPage />} />
           <Route path="/signup/employee" element={<EmployeeSignupPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        </Route>
+
+        {/* Onboarding wizard (authenticated but not yet onboarded) */}
+        <Route element={<ProtectedRoute />}>
+          <Route path="/onboarding" element={<OnboardingWizard />} />
+        </Route>
+
+        {/* App entry redirect (checks onboarding status) */}
+        <Route element={<ProtectedRoute />}>
+          <Route path="/app-entry" element={<AppEntryRedirect />} />
         </Route>
 
         {/* Protected routes with layout */}

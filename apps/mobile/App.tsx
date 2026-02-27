@@ -11,6 +11,9 @@ import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
 import { EmployeeRegisterScreen } from './src/screens/EmployeeRegisterScreen';
+import { OnboardingWizardScreen } from './src/screens/OnboardingWizardScreen';
+import { DeviceRevokedScreen } from './src/screens/DeviceRevokedScreen';
+import { getOne } from './src/lib/db';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import { EmployeeHomeScreen } from './src/screens/EmployeeHomeScreen';
 import { NewSaleScreen } from './src/screens/NewSaleScreen';
@@ -293,25 +296,50 @@ function MainTabs() {
 }
 
 function RootNavigator() {
-  const { user, isInitialized } = useAuth();
+  const { user, businessId, isInitialized } = useAuth();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isTablet = width >= 768;
   const headerTitleStyle = isTablet ? styles.headerTitleTablet : styles.headerTitlePhone;
   const [syncStatus, setSyncStatus] = React.useState<SyncStatus>(getSyncStatus());
+  const [needsOnboarding, setNeedsOnboarding] = React.useState(false);
+  const [onboardingChecked, setOnboardingChecked] = React.useState(false);
+  const [deviceRevoked, setDeviceRevoked] = React.useState(false);
 
   React.useEffect(() => {
     const id = setInterval(() => setSyncStatus(getSyncStatus()), 1500);
     return () => clearInterval(id);
   }, []);
 
-  if (!isInitialized) {
+  // Check onboarding status when user logs in
+  React.useEffect(() => {
+    if (user && businessId) {
+      try {
+        const row = getOne<{ onboarding_complete: number }>(
+          'SELECT onboarding_complete FROM businesses WHERE id = ?', [businessId]
+        );
+        setNeedsOnboarding(!row || row.onboarding_complete !== 1);
+      } catch {
+        setNeedsOnboarding(false);
+      }
+      setOnboardingChecked(true);
+    } else {
+      setOnboardingChecked(true);
+      setNeedsOnboarding(false);
+    }
+  }, [user, businessId]);
+
+  if (!isInitialized || (user && !onboardingChecked)) {
     return (
       <View style={styles.bootContainer}>
         <Text style={styles.bootBrand}>AutoStock</Text>
         <ActivityIndicator size="large" color={colorTokens.brandPrimary} />
       </View>
     );
+  }
+
+  if (deviceRevoked) {
+    return <DeviceRevokedScreen />;
   }
 
   return (
@@ -325,19 +353,40 @@ function RootNavigator() {
       }}
     >
       {user ? (
-        <>
-          <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
-          <Stack.Screen name="SaleDetail" component={SaleDetailScreen} options={{ title: 'Receipt' }} />
-          <Stack.Screen name="EngineTypes" component={EngineTypesScreen} options={{ title: 'Engine Types' }} />
-          <Stack.Screen name="Sets" component={SetsScreen} options={{ title: 'Sets' }} />
-          <Stack.Screen name="Reports" component={ReportsScreen} options={{ title: 'Reports' }} />
-          <Stack.Screen name="Reconciliation" component={ReconciliationScreen} options={{ title: 'Reconciliation' }} />
-          <Stack.Screen name="BusinessSettings" component={BusinessSettingsScreen} options={{ title: 'Business Settings' }} />
-          <Stack.Screen name="Employees" component={EmployeesScreen} options={{ title: 'Employees' }} />
-          <Stack.Screen name="VariantLabels" component={VariantLabelsScreen} options={{ title: 'Variant Labels' }} />
-          <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: 'Customers' }} />
-          <Stack.Screen name="SyncCenter" component={SyncCenterScreen} options={{ title: 'Sync Center' }} />
-        </>
+        needsOnboarding ? (
+          <Stack.Screen
+            name="Onboarding"
+            component={OnboardingWizardScreen}
+            options={{ headerShown: false }}
+            listeners={{
+              beforeRemove: () => {
+                // Re-check onboarding status after wizard completes
+                if (businessId) {
+                  const row = getOne<{ onboarding_complete: number }>(
+                    'SELECT onboarding_complete FROM businesses WHERE id = ?', [businessId]
+                  );
+                  if (row?.onboarding_complete === 1) {
+                    setNeedsOnboarding(false);
+                  }
+                }
+              },
+            }}
+          />
+        ) : (
+          <>
+            <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
+            <Stack.Screen name="SaleDetail" component={SaleDetailScreen} options={{ title: 'Receipt' }} />
+            <Stack.Screen name="EngineTypes" component={EngineTypesScreen} options={{ title: 'Engine Types' }} />
+            <Stack.Screen name="Sets" component={SetsScreen} options={{ title: 'Sets' }} />
+            <Stack.Screen name="Reports" component={ReportsScreen} options={{ title: 'Reports' }} />
+            <Stack.Screen name="Reconciliation" component={ReconciliationScreen} options={{ title: 'Reconciliation' }} />
+            <Stack.Screen name="BusinessSettings" component={BusinessSettingsScreen} options={{ title: 'Business Settings' }} />
+            <Stack.Screen name="Employees" component={EmployeesScreen} options={{ title: 'Employees' }} />
+            <Stack.Screen name="VariantLabels" component={VariantLabelsScreen} options={{ title: 'Variant Labels' }} />
+            <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: 'Customers' }} />
+            <Stack.Screen name="SyncCenter" component={SyncCenterScreen} options={{ title: 'Sync Center' }} />
+          </>
+        )
       ) : (
         <>
           <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />

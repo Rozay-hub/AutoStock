@@ -2,7 +2,7 @@ import { Controller, Post, Body, Get, UseGuards, Request } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuthService } from './auth.service';
-import { LoginDto, RefreshDto, RegisterDto, OwnerRegisterDto, RevokeDeviceDto } from './auth.dto';
+import { LoginDto, RefreshDto, RegisterDto, OwnerRegisterDto, RevokeDeviceDto, ForgotPasswordDto, ResetPasswordDto } from './auth.dto';
 import { InviteCodeEntity } from '../entities';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 
@@ -16,7 +16,7 @@ export class AuthController {
 
   @Post('login')
   async login(@Body() dto: LoginDto) {
-    return this.authService.login(dto.email_or_phone, dto.password, dto.device_id);
+    return this.authService.login(dto.email_or_phone, dto.password, dto.device_id, dto.device_name);
   }
 
   @Post('refresh')
@@ -46,7 +46,24 @@ export class AuthController {
       dto.phone,
       dto.password,
       dto.device_id,
+      dto.device_name,
     );
+  }
+
+  @Post('forgot-password')
+  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto.email_or_phone);
+  }
+
+  @Post('reset-password')
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto.token, dto.new_password);
+  }
+
+  @Get('me')
+  @UseGuards(JwtAuthGuard)
+  async me(@Request() req: any) {
+    return this.authService.getMe(req.user.id);
   }
 
   @Get('devices')

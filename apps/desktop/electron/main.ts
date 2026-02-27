@@ -34,7 +34,7 @@ guardStreamErrors(process.stdout as NodeJS.WriteStream | undefined)
 guardStreamErrors(process.stderr as NodeJS.WriteStream | undefined)
 installSafeConsole()
 
-import { initDatabase, getDatabase, saveDatabase, exportDatabaseSnapshot, importDatabaseSnapshot } from './database'
+import { initDatabase, getDatabase, saveDatabase, exportDatabaseSnapshot, importDatabaseSnapshot, switchDatabase, registerBusiness, listRegisteredBusinesses, getActiveBusinessId } from './database'
 import {
   syncNow,
   getSyncStatus,
@@ -642,6 +642,10 @@ ipcMain.handle('sync:resolve-conflict', async (_event: any, { caseId, resolution
 ipcMain.handle('auth:login-online', async (_event: any, { emailOrPhone, password }: { emailOrPhone: string; password: string }) => {
   try {
     const result = await loginOnline(emailOrPhone, password)
+    // Switch to the business-specific database
+    if (result?.user_profile?.business_id) {
+      await switchDatabase(result.user_profile.business_id, result.business_name || undefined)
+    }
     return { success: true, data: result }
   } catch (error: any) {
     return { success: false, error: error.message }
@@ -660,6 +664,10 @@ ipcMain.handle('auth:login-offline', async (_event: any, { emailOrPhone, passwor
 ipcMain.handle('auth:register-owner-online', async (_event: any, { businessName, fullName, email, phone, password }: any) => {
   try {
     const result = await registerOwnerOnline(businessName, fullName, email, phone, password)
+    // Switch to the new business-specific database
+    if (result?.user_profile?.business_id) {
+      await switchDatabase(result.user_profile.business_id, result.business_name || businessName)
+    }
     return { success: true, data: result }
   } catch (error: any) {
     return { success: false, error: error.message }
@@ -669,6 +677,10 @@ ipcMain.handle('auth:register-owner-online', async (_event: any, { businessName,
 ipcMain.handle('auth:register-employee-online', async (_event: any, { fullName, email, phone, password, inviteCode }: any) => {
   try {
     const result = await registerEmployeeOnline(fullName, email, phone, password, inviteCode)
+    // Switch to the business-specific database
+    if (result?.user_profile?.business_id) {
+      await switchDatabase(result.user_profile.business_id, result.business_name || undefined)
+    }
     return { success: true, data: result }
   } catch (error: any) {
     return { success: false, error: error.message }
@@ -755,6 +767,36 @@ ipcMain.handle('app:get-server-url', async () => {
 ipcMain.handle('get-app-version', async () => {
   try {
     return { success: true, data: app.getVersion() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+// ============================================
+// IPC Handlers - Business Registry
+// ============================================
+
+ipcMain.handle('business:list', async () => {
+  try {
+    return { success: true, data: listRegisteredBusinesses() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('business:active-id', async () => {
+  try {
+    return { success: true, data: getActiveBusinessId() }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('business:switch', async (_event: any, { businessId, businessName }: { businessId: string; businessName?: string }) => {
+  try {
+    await switchDatabase(businessId, businessName)
+    restoreSession()
+    return { success: true }
   } catch (error: any) {
     return { success: false, error: error.message }
   }

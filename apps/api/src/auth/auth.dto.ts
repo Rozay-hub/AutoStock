@@ -12,6 +12,10 @@ export class LoginDto {
   @IsString()
   @IsNotEmpty()
   device_id!: string;
+
+  @IsString()
+  @IsOptional()
+  device_name?: string;
 }
 
 export class RefreshDto {
@@ -74,6 +78,26 @@ export class OwnerRegisterDto {
   @IsString()
   @IsNotEmpty()
   device_id!: string;
+
+  @IsString()
+  @IsOptional()
+  device_name?: string;
+}
+
+export class ForgotPasswordDto {
+  @IsString()
+  @IsNotEmpty()
+  email_or_phone!: string;
+}
+
+export class ResetPasswordDto {
+  @IsString()
+  @IsNotEmpty()
+  token!: string;
+
+  @IsString()
+  @MinLength(6)
+  new_password!: string;
 }
 
 export class RevokeDeviceDto {
