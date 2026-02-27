@@ -30,6 +30,8 @@ import { EmployeesScreen } from './src/screens/EmployeesScreen';
 import { VariantLabelsScreen } from './src/screens/VariantLabelsScreen';
 import { CustomersScreen } from './src/screens/CustomersScreen';
 import { SyncCenterScreen } from './src/screens/SyncCenterScreen';
+import { ForgotPasswordScreen } from './src/screens/ForgotPasswordScreen';
+import { ChangePasswordScreen } from './src/screens/ChangePasswordScreen';
 import { getApiUrl } from './src/lib/api';
 import { getSyncStatus, type SyncStatus } from './src/lib/sync-engine';
 import { colorTokens, touchTokens, typographyTokens } from './src/theme/tokens';
@@ -378,6 +380,7 @@ function RootNavigator() {
             <Stack.Screen name="VariantLabels" component={VariantLabelsScreen} options={{ title: 'Variant Labels' }} />
             <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: 'Customers' }} />
             <Stack.Screen name="SyncCenter" component={SyncCenterScreen} options={{ title: 'Sync Center' }} />
+            <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: 'Change Password' }} />
           </>
         )
       ) : (
@@ -385,6 +388,7 @@ function RootNavigator() {
           <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
           <Stack.Screen name="Register" component={RegisterScreen} options={{ headerShown: false }} />
           <Stack.Screen name="EmployeeRegister" component={EmployeeRegisterScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} options={{ headerShown: false }} />
         </>
       )}
     </Stack.Navigator>

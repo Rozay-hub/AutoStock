@@ -97,6 +97,14 @@ export function LoginScreen({ navigation }: any) {
               </TouchableOpacity>
             </View>
 
+            <TouchableOpacity
+              style={styles.forgotBtn}
+              onPress={() => navigation.navigate('ForgotPassword')}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.forgotText}>Forgot password?</Text>
+            </TouchableOpacity>
+
             {/* Footer */}
             <View style={styles.footer}>
               <View style={styles.divider}>
@@ -190,6 +198,8 @@ const styles = StyleSheet.create({
     paddingVertical: 14, alignItems: 'center',
   },
   registerText: { color: '#0b6ef9', fontSize: 15, fontWeight: '600' },
+  forgotBtn: { alignItems: 'center', marginTop: 12 },
+  forgotText: { color: '#6b7280', fontSize: 13 },
   employeeBtn: { paddingVertical: 10, alignItems: 'center' },
   employeeText: { color: '#6b7280', fontSize: 14, fontWeight: '600' },
 });
