@@ -57,8 +57,8 @@ export class AuthController {
     );
   }
 
-  // 3 reset requests per 15 minutes per IP
-  @Throttle({ default: { limit: 3, ttl: 900000 } })
+  // 10 reset requests per 15 minutes per IP
+  @Throttle({ default: { limit: 10, ttl: 900000 } })
   @Post('forgot-password')
   async forgotPassword(@Body() dto: ForgotPasswordDto) {
     return this.authService.forgotPassword(dto.email_or_phone);

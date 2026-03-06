@@ -163,9 +163,15 @@ export const useAuthStore = create<AuthState>()(
             if (onlineResult.success && onlineResult.data?.user_profile) {
               profile = onlineResult.data.user_profile
               businessNameHint = onlineResult.data.business_name
+            } else if (!onlineResult.success && onlineResult.error) {
+              // Surface auth errors (wrong password, etc.) — don't hide them as offline fallback
+              throw new Error(onlineResult.error)
             }
-          } catch {
-            // fall back to offline
+          } catch (onlineErr: any) {
+            const msg: string = onlineErr?.message || ''
+            // Only fall back to offline on network errors — propagate auth errors immediately
+            const isNetworkError = msg.includes('fetch') || msg.includes('network') || msg.includes('ECONNREFUSED') || msg.includes('Failed to fetch')
+            if (!isNetworkError) throw onlineErr
           }
 
           if (!profile) {
