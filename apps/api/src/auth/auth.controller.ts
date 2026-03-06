@@ -1,4 +1,5 @@
 import { Controller, Post, Body, Get, UseGuards, Request } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuthService } from './auth.service';
@@ -14,6 +15,8 @@ export class AuthController {
     private readonly inviteCodeRepo: Repository<InviteCodeEntity>,
   ) {}
 
+  // 10 login attempts per minute per IP
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('login')
   async login(@Body() dto: LoginDto) {
     return this.authService.login(dto.email_or_phone, dto.password, dto.device_id, dto.device_name);
@@ -24,6 +27,8 @@ export class AuthController {
     return this.authService.refresh(dto.refresh_token, dto.device_id);
   }
 
+  // 5 registrations per minute per IP
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('register')
   async register(@Body() dto: RegisterDto) {
     return this.authService.registerEmployee(
@@ -37,6 +42,8 @@ export class AuthController {
     );
   }
 
+  // 5 registrations per minute per IP
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('register/owner')
   async registerOwner(@Body() dto: OwnerRegisterDto) {
     return this.authService.registerOwner(
@@ -50,11 +57,15 @@ export class AuthController {
     );
   }
 
+  // 3 reset requests per 15 minutes per IP
+  @Throttle({ default: { limit: 3, ttl: 900000 } })
   @Post('forgot-password')
   async forgotPassword(@Body() dto: ForgotPasswordDto) {
     return this.authService.forgotPassword(dto.email_or_phone);
   }
 
+  // 5 attempts per 15 minutes per IP
+  @Throttle({ default: { limit: 5, ttl: 900000 } })
   @Post('reset-password')
   async resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto.token, dto.new_password);

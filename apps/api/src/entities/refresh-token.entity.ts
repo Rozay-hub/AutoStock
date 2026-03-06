@@ -1,4 +1,4 @@
-import { Entity, PrimaryColumn, Column, CreateDateColumn, ManyToOne, JoinColumn } from 'typeorm';
+import { Entity, PrimaryColumn, Column, CreateDateColumn, Index, ManyToOne, JoinColumn } from 'typeorm';
 import { UserEntity } from './user.entity';
 
 @Entity('refresh_tokens')
@@ -12,6 +12,12 @@ export class RefreshTokenEntity {
   @Column('varchar', { length: 255 })
   token_hash!: string;
 
+  // First 16 chars of the plain token — used for fast pre-filter before bcrypt compare
+  @Index()
+  @Column('varchar', { length: 16, nullable: true })
+  token_prefix!: string | null;
+
+  @Index()
   @Column('varchar', { length: 255 })
   device_id!: string;
 

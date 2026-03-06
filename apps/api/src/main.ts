@@ -1,6 +1,16 @@
 import 'reflect-metadata';
 import { config } from 'dotenv';
 config();
+
+// Validate required env vars before starting
+if (!process.env.JWT_SECRET) {
+  console.error('FATAL: JWT_SECRET environment variable is not set. Refusing to start.');
+  process.exit(1);
+}
+if (!process.env.BREVO_API_KEY) {
+  console.warn('WARNING: BREVO_API_KEY not set — password reset emails will not be sent');
+}
+
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';

@@ -38,7 +38,10 @@ function loadRegistry(): BusinessRegistry {
 }
 
 function saveRegistry(registry: BusinessRegistry): void {
-  fs.writeFileSync(getRegistryPath(), JSON.stringify(registry, null, 2), 'utf-8')
+  const registryPath = getRegistryPath()
+  const tmpPath = registryPath + '.tmp'
+  fs.writeFileSync(tmpPath, JSON.stringify(registry, null, 2), 'utf-8')
+  fs.renameSync(tmpPath, registryPath)
 }
 
 function getDbPathForBusiness(businessId: string): string {

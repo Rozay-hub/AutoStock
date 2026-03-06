@@ -677,6 +677,23 @@ export class SyncService {
       return;
     }
 
+    if (eventType === 'INVENTORY_MOVEMENT_CREATED') {
+      const qtyDelta = Number(payload?.qty_delta ?? 0);
+      const productId = String(payload?.product_id || '').trim();
+      const variantId = payload?.variant_id ? String(payload.variant_id).trim() : null;
+
+      // Only validate negative movements (sales/removals) — additions always allowed
+      if (qtyDelta < 0 && productId) {
+        const currentStock = await this.computeCurrentStock(businessId, productId, variantId);
+        if (currentStock + qtyDelta < 0) {
+          throw new Error(
+            `Insufficient stock: current=${currentStock}, requested=${qtyDelta}. Event rejected to prevent negative inventory.`,
+          );
+        }
+      }
+      return;
+    }
+
     if (eventType !== 'EMPLOYEE_DEACTIVATED' && eventType !== 'EMPLOYEE_REACTIVATED') {
       return;
     }
@@ -693,5 +710,51 @@ export class SyncService {
       { id: targetUserId, business_id: businessId, role: 'employee' },
       { is_active: nextActive },
     );
+  }
+
+  /**
+   * Compute current stock for a product/variant from the event log.
+   * Accounts for INVENTORY_RESET_ALL (zeroes stock) + subsequent movements.
+   */
+  private async computeCurrentStock(businessId: string, productId: string, variantId: string | null): Promise<number> {
+    const rows: Array<{ current_stock: string }> = await this.eventLogRepo.manager.query(
+      `
+      WITH last_reset AS (
+        SELECT COALESCE(MAX(created_at), '1970-01-01'::timestamptz) AS reset_at
+        FROM event_log
+        WHERE business_id = $1 AND event_type = 'INVENTORY_RESET_ALL'
+      ),
+      movement_sum AS (
+        SELECT COALESCE(SUM((payload_json->>'qty_delta')::numeric), 0) AS total
+        FROM event_log, last_reset
+        WHERE business_id = $1
+          AND event_type = 'INVENTORY_MOVEMENT_CREATED'
+          AND payload_json->>'product_id' = $2
+          AND (
+            ($3::text IS NULL AND (payload_json->>'variant_id' IS NULL OR payload_json->>'variant_id' = ''))
+            OR payload_json->>'variant_id' = $3
+          )
+          AND created_at > last_reset.reset_at
+      ),
+      reset_applied_sum AS (
+        SELECT COALESCE(SUM((m->>'qty_delta')::numeric), 0) AS total
+        FROM event_log, last_reset,
+          jsonb_array_elements(payload_json->'movements') AS m
+        WHERE business_id = $1
+          AND event_type = 'INVENTORY_RESET_APPLIED'
+          AND m->>'product_id' = $2
+          AND (
+            ($3::text IS NULL AND (m->>'variant_id' IS NULL OR m->>'variant_id' = ''))
+            OR m->>'variant_id' = $3
+          )
+          AND created_at > last_reset.reset_at
+      )
+      SELECT (movement_sum.total + reset_applied_sum.total) AS current_stock
+      FROM movement_sum, reset_applied_sum
+      `,
+      [businessId, productId, variantId],
+    );
+
+    return rows.length > 0 ? Number(rows[0].current_stock) : 0;
   }
 }

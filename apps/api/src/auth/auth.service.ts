@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
+import * as crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, EventLogEntity, PasswordResetTokenEntity } from '../entities';
 import { InviteCodeEntity } from '../entities';
@@ -63,7 +64,6 @@ export class AuthService {
       throw new BadRequestException('Email or phone is required');
     }
 
-    // Check if email/phone already exists
     if (email) {
       const existing = await this.userRepo.findOne({ where: { email } });
       if (existing) throw new BadRequestException('Email already registered');
@@ -169,13 +169,14 @@ export class AuthService {
   }
 
   async refresh(refreshToken: string, deviceId: string) {
-    // Find by iterating (bcrypt comparison needed)
-    const tokens = await this.refreshTokenRepo.find({
-      where: { device_id: deviceId },
+    // O(1) pre-filter: match on token_prefix + device_id before doing bcrypt
+    const prefix = refreshToken.substring(0, 16);
+    const candidates = await this.refreshTokenRepo.find({
+      where: { token_prefix: prefix, device_id: deviceId },
     });
 
     let foundToken: RefreshTokenEntity | null = null;
-    for (const t of tokens) {
+    for (const t of candidates) {
       const match = await bcrypt.compare(refreshToken, t.token_hash);
       if (match) {
         foundToken = t;
@@ -230,14 +231,16 @@ export class AuthService {
           { used: true },
         );
 
-        // Generate a reset token (plain value sent via email, hash stored in DB)
+        // Generate a reset token (plain value sent via email, hashes stored in DB)
         const tokenValue = uuidv4() + '-' + uuidv4();
         const tokenHash = await bcrypt.hash(tokenValue, 10);
+        const tokenSha256 = crypto.createHash('sha256').update(tokenValue).digest('hex');
 
         const resetToken = this.resetTokenRepo.create({
           id: uuidv4(),
           user_id: user.id,
           token_hash: tokenHash,
+          token_sha256: tokenSha256,
           expires_at: new Date(Date.now() + 60 * 60 * 1000), // 1 hour
           used: false,
         });
@@ -245,8 +248,7 @@ export class AuthService {
 
         await this.emailService.sendPasswordResetEmail(user.email, tokenValue);
       } catch (err) {
-        // Log but do not expose to client (prevents user enumeration)
-        console.error("[forgotPassword] Error creating reset token:", err);
+        console.error('[forgotPassword] Error creating reset token:', err);
       }
     }
 
@@ -254,44 +256,38 @@ export class AuthService {
   }
 
   async resetPassword(token: string, newPassword: string) {
-    // Find matching token by checking hashes
-    const candidates = await this.resetTokenRepo.find({
-      where: { used: false },
-      order: { created_at: 'DESC' },
-      take: 50,
+    // O(1) lookup via SHA-256 hash
+    const tokenSha256 = crypto.createHash('sha256').update(token).digest('hex');
+    const candidate = await this.resetTokenRepo.findOne({
+      where: { token_sha256: tokenSha256, used: false },
     });
 
-    let foundToken: PasswordResetTokenEntity | null = null;
-    for (const candidate of candidates) {
-      const match = await bcrypt.compare(token, candidate.token_hash);
-      if (match) {
-        foundToken = candidate;
-        break;
-      }
-    }
-
-    if (!foundToken) {
+    if (!candidate) {
       throw new BadRequestException('Invalid or expired reset token');
     }
 
-    if (new Date(foundToken.expires_at) < new Date()) {
-      foundToken.used = true;
-      await this.resetTokenRepo.save(foundToken);
+    // Second-factor: bcrypt verify (guards against SHA-256 collision)
+    const match = await bcrypt.compare(token, candidate.token_hash);
+    if (!match) {
+      throw new BadRequestException('Invalid or expired reset token');
+    }
+
+    if (new Date(candidate.expires_at) < new Date()) {
+      candidate.used = true;
+      await this.resetTokenRepo.save(candidate);
       throw new BadRequestException('Reset token has expired');
     }
 
-    const user = await this.userRepo.findOne({ where: { id: foundToken.user_id } });
+    const user = await this.userRepo.findOne({ where: { id: candidate.user_id } });
     if (!user) {
       throw new BadRequestException('User not found');
     }
 
-    // Update password
     user.password_hash = await bcrypt.hash(newPassword, 10);
     await this.userRepo.save(user);
 
-    // Mark token as used
-    foundToken.used = true;
-    await this.resetTokenRepo.save(foundToken);
+    candidate.used = true;
+    await this.resetTokenRepo.save(candidate);
 
     return { success: true, message: 'Password has been reset successfully.' };
   }
@@ -443,6 +439,7 @@ export class AuthService {
       id: uuidv4(),
       user_id: user.id,
       token_hash: refreshTokenHash,
+      token_prefix: refreshTokenValue.substring(0, 16),
       device_id: deviceId,
       expires_at: refreshExpires,
     });

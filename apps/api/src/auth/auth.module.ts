@@ -12,7 +12,7 @@ import { EmailService } from './email.service';
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'autostock-jwt-secret-change-in-production',
+      secret: process.env.JWT_SECRET, // validated in main.ts on startup
       signOptions: { expiresIn: '15m' },
     }),
     TypeOrmModule.forFeature([BusinessEntity, UserEntity, RefreshTokenEntity, DeviceRegistryEntity, InviteCodeEntity, EventLogEntity, PasswordResetTokenEntity]),
