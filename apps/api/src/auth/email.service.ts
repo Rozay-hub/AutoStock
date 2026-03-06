@@ -1,47 +1,39 @@
 import { Injectable, Logger } from '@nestjs/common';
-import * as nodemailer from 'nodemailer';
+import * as sgMail from '@sendgrid/mail';
 
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
-  private readonly transporter: nodemailer.Transporter | null;
+  private readonly ready: boolean;
   private readonly fromAddress: string;
 
   constructor() {
-    const gmailUser = process.env.GMAIL_USER;
-    const gmailPass = process.env.GMAIL_APP_PASSWORD;
+    const apiKey = process.env.SENDGRID_API_KEY;
+    this.fromAddress = process.env.SENDGRID_FROM || 'noreply@autostock.app';
 
-    this.fromAddress = `AutoStock <${gmailUser || 'noreply@autostock.app'}>`;
-
-    if (!gmailUser || !gmailPass) {
-      this.logger.warn('GMAIL_USER or GMAIL_APP_PASSWORD not set — emails will be logged but not sent');
-      this.transporter = null;
+    if (!apiKey) {
+      this.logger.warn('SENDGRID_API_KEY not set — emails will be logged but not sent');
+      this.ready = false;
       return;
     }
 
-    this.transporter = nodemailer.createTransport({
-      service: 'gmail',
-      auth: {
-        user: gmailUser,
-        pass: gmailPass,
-      },
-    });
+    sgMail.setApiKey(apiKey);
+    this.ready = true;
   }
 
   async sendPasswordResetEmail(to: string, resetToken: string): Promise<boolean> {
     const resetUrl = `${process.env.APP_URL || 'https://autostockapi-production.up.railway.app'}/reset-password?token=${resetToken}`;
 
-    if (!this.transporter) {
+    if (!this.ready) {
       this.logger.log(`[DEV] Password reset email for ${to}`);
       this.logger.log(`[DEV] Reset token: ${resetToken}`);
-      this.logger.log(`[DEV] Reset URL: ${resetUrl}`);
       return true;
     }
 
     try {
-      await this.transporter.sendMail({
-        from: this.fromAddress,
+      await sgMail.send({
         to,
+        from: this.fromAddress,
         subject: 'Reset your AutoStock password',
         html: `
           <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 32px;">
