@@ -432,6 +432,16 @@ export function OnboardingWizard() {
         <Button variant="secondary" onClick={handleRestoreBackup} fullWidth>
           Restore from Backup
         </Button>
+        <p className="text-center text-sm text-gray-500 pt-1">
+          Already have an account?{' '}
+          <a
+            href="#"
+            className="text-primary-600 hover:text-primary-700 font-medium"
+            onClick={(e) => { e.preventDefault(); navigate('/login') }}
+          >
+            Sign In
+          </a>
+        </p>
       </div>
     </div>
   )
@@ -653,7 +663,10 @@ export function OnboardingWizard() {
         {saleComplete ? (
           <Button onClick={next}>Continue</Button>
         ) : (
-          <Button onClick={handleRecordSale} loading={saving}>Record Sale</Button>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={next}>Skip</Button>
+            <Button onClick={handleRecordSale} loading={saving}>Record Sale</Button>
+          </div>
         )}
       </div>
     </div>
