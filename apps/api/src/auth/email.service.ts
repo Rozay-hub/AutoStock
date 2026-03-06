@@ -5,42 +5,45 @@ export class EmailService {
   private readonly logger = new Logger(EmailService.name);
 
   async sendPasswordResetEmail(to: string, resetToken: string): Promise<boolean> {
-    const apiKey = process.env.BREVO_API_KEY;
-    const from = process.env.BREVO_FROM || 'noreply@autostock.app';
+    const apiKey = process.env.MAILGUN_API_KEY;
+    const domain = process.env.MAILGUN_DOMAIN;
+    const from = process.env.MAILGUN_FROM || `AutoStock <noreply@${domain}>`;
     const resetUrl = `${process.env.APP_URL || 'https://autostockapi-production.up.railway.app'}/reset-password?token=${resetToken}`;
 
-    if (!apiKey) {
+    if (!apiKey || !domain) {
       this.logger.log(`[DEV] Reset token for ${to}: ${resetToken}`);
       return true;
     }
 
     try {
-      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      const body = new URLSearchParams({
+        from,
+        to,
+        subject: 'Reset your AutoStock password',
+        html: `
+          <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px">
+            <h2 style="color:#1E40AF">AutoStock Password Reset</h2>
+            <p>You requested a password reset. Click below to set a new password. Expires in 1 hour.</p>
+            <a href="${resetUrl}" style="display:inline-block;background:#1E40AF;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;margin:16px 0">
+              Reset Password
+            </a>
+            <p style="color:#6B7280;font-size:13px;margin-top:24px">If you didn't request this, ignore this email.</p>
+          </div>
+        `,
+      });
+
+      const res = await fetch(`https://api.mailgun.net/v3/${domain}/messages`, {
         method: 'POST',
         headers: {
-          'api-key': apiKey,
-          'Content-Type': 'application/json',
+          Authorization: `Basic ${Buffer.from(`api:${apiKey}`).toString('base64')}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
         },
-        body: JSON.stringify({
-          sender: { name: 'AutoStock', email: from },
-          to: [{ email: to }],
-          subject: 'Reset your AutoStock password',
-          htmlContent: `
-            <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px">
-              <h2 style="color:#1E40AF">AutoStock Password Reset</h2>
-              <p>You requested a password reset. Click below to set a new password. Expires in 1 hour.</p>
-              <a href="${resetUrl}" style="display:inline-block;background:#1E40AF;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;margin:16px 0">
-                Reset Password
-              </a>
-              <p style="color:#6B7280;font-size:13px;margin-top:24px">If you didn't request this, ignore this email.</p>
-            </div>
-          `,
-        }),
+        body: body.toString(),
       });
 
       if (!res.ok) {
         const err = await res.text();
-        this.logger.error(`Brevo send failed: ${res.status} ${err}`);
+        this.logger.error(`Mailgun send failed: ${res.status} ${err}`);
         return false;
       }
 
