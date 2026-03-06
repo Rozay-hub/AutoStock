@@ -244,9 +244,9 @@ export class AuthService {
         await this.resetTokenRepo.save(resetToken);
 
         await this.emailService.sendPasswordResetEmail(user.email, tokenValue);
-      } catch (err: any) {
-        // Temporarily expose error for debugging
-        return { success: false, debug_error: err?.message || String(err) };
+      } catch (err) {
+        // Log but do not expose to client (prevents user enumeration)
+        console.error("[forgotPassword] Error creating reset token:", err);
       }
     }
 

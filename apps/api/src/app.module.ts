@@ -17,6 +17,7 @@ import {
   SnapshotRequestAuditEntity,
   SyncTombstoneEntity,
   SyncIngestAuditEntity,
+  PasswordResetTokenEntity,
 } from './entities';
 
 @Module({
@@ -43,6 +44,7 @@ import {
         SnapshotRequestAuditEntity,
         SyncTombstoneEntity,
         SyncIngestAuditEntity,
+        PasswordResetTokenEntity,
       ],
       synchronize: true,
       logging: process.env.NODE_ENV !== 'production',
