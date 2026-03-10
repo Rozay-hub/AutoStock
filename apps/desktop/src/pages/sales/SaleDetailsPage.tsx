@@ -195,8 +195,6 @@ export function SaleDetailsPage() {
   const netInvoiceSubtotal = invoiceItems.reduce((sum, item) => sum + Number(item.subtotal || 0), 0)
   const netInvoiceTotal = Math.max(0, Number(sale?.total || 0) - totalRefundAmount)
 
-  console.log('[RETURN DEBUG] returnedItems count:', returnedItems.length, 'items:', returnedItems)
-  console.log('[RETURN DEBUG] totalRefundAmount:', totalRefundAmount)
 
   const executeSaleReversal = async (
     mode: 'refund' | 'void',
