@@ -48,7 +48,7 @@ function DashboardScreen() {
   return (
     <div className="space-y-4">
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-3">
         {[
           { label: "Today's Revenue", value: '₦84,500', change: '+12%', color: 'text-emerald-400' },
           { label: 'Sales Today', value: '17', change: '+3', color: 'text-blue-400' },
@@ -341,14 +341,15 @@ export default function Demo() {
             <div className="w-3 h-3 rounded-full bg-emerald-500/80" />
             <div className="flex-1 flex justify-center">
               <div className="glass px-4 py-1 rounded-md text-xs text-slate-500 font-mono">
-                AutoStock Desktop
+                <span className="hidden md:inline">AutoStock Desktop</span>
+                <span className="md:hidden">AutoStock Mobile</span>
               </div>
             </div>
           </div>
 
-          <div className="flex" style={{ minHeight: '480px' }}>
-            {/* Sidebar */}
-            <div className="w-48 shrink-0 bg-surface-nav border-r border-white/5 flex flex-col">
+          <div className="flex flex-col md:flex-row" style={{ minHeight: '480px' }}>
+            {/* Sidebar — desktop only */}
+            <div className="hidden md:flex w-48 shrink-0 bg-surface-nav border-r border-white/5 flex-col">
               <div className="px-4 py-4 border-b border-white/5">
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-lg bg-primary-600 flex items-center justify-center text-xs font-bold text-white">AS</div>
@@ -388,9 +389,25 @@ export default function Demo() {
             </div>
 
             {/* Main content */}
-            <div className="flex-1 bg-[#0c1a2e] p-5 overflow-y-auto">
+            <div className="flex-1 bg-[#0c1a2e] p-4 md:p-5 overflow-y-auto">
               {SCREENS[active]}
             </div>
+          </div>
+
+          {/* Mobile bottom tab bar */}
+          <div className="flex md:hidden bg-surface-nav border-t border-white/5">
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setActive(item.id)}
+                className={`flex-1 flex flex-col items-center gap-1 py-2.5 text-[10px] font-medium transition-all ${
+                  active === item.id ? 'text-primary-400' : 'text-slate-500'
+                }`}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            ))}
           </div>
         </div>
 
