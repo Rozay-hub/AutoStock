@@ -1,7 +1,7 @@
 import { Injectable, UnauthorizedException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, ILike } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
@@ -25,7 +25,7 @@ export class AuthService {
   async login(emailOrPhone: string, password: string, deviceId: string, deviceName?: string) {
     const user = await this.userRepo.findOne({
       where: [
-        { email: emailOrPhone, is_active: true },
+        { email: ILike(emailOrPhone), is_active: true },
         { phone: emailOrPhone, is_active: true },
       ],
     });
@@ -218,7 +218,7 @@ export class AuthService {
     // Always return success to prevent enumeration
     const user = await this.userRepo.findOne({
       where: [
-        { email: emailOrPhone },
+        { email: ILike(emailOrPhone) },
         { phone: emailOrPhone },
       ],
     });
