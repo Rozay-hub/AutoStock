@@ -17,7 +17,7 @@ export class AppController {
   @Header('Content-Type', 'text/html')
   resetPasswordPage(@Query('token') token: string, @Res() res: Response) {
     const safeToken = token ? String(token).replace(/[<>"']/g, '') : '';
-    const apiBase = process.env.APP_URL || 'https://autostockapi-production.up.railway.app';
+    const apiBase = process.env.APP_URL || 'https://api.autostock.com.ng';
 
     res.send(`<!DOCTYPE html>
 <html lang="en">

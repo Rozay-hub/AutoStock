@@ -6,8 +6,8 @@ export class EmailService {
 
   async sendPasswordResetEmail(to: string, resetToken: string): Promise<boolean> {
     const apiKey = process.env.SENDGRID_API_KEY;
-    const from = process.env.SENDGRID_FROM || 'noreply@autostock.app';
-    const resetUrl = `${process.env.APP_URL || 'https://autostockapi-production.up.railway.app'}/reset-password?token=${resetToken}`;
+    const from = process.env.SENDGRID_FROM || 'noreply@autostock.com.ng';
+    const resetUrl = `${process.env.APP_URL || 'https://api.autostock.com.ng'}/reset-password?token=${resetToken}`;
 
     if (!apiKey) {
       this.logger.log(`[DEV] Reset token for ${to}: ${resetToken}`);
