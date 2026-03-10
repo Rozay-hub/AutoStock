@@ -17,7 +17,6 @@ export class AppController {
   @Header('Content-Type', 'text/html')
   resetPasswordPage(@Query('token') token: string, @Res() res: Response) {
     const safeToken = token ? String(token).replace(/[<>"']/g, '') : '';
-    const apiBase = process.env.APP_URL || 'https://api.autostock.com.ng';
 
     res.send(`<!DOCTYPE html>
 <html lang="en">
@@ -92,7 +91,7 @@ export class AppController {
         btn.disabled = true;
         btn.textContent = 'Saving...';
         try {
-          const res = await fetch('${apiBase}/auth/reset-password', {
+          const res = await fetch(window.location.origin + '/auth/reset-password', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: '${safeToken}', new_password: pw }),
