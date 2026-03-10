@@ -7,8 +7,8 @@ if (!process.env.JWT_SECRET) {
   console.error('FATAL: JWT_SECRET environment variable is not set. Refusing to start.');
   process.exit(1);
 }
-if (!process.env.SENDGRID_API_KEY) {
-  console.warn('WARNING: SENDGRID_API_KEY not set — password reset emails will not be sent');
+if (!process.env.RESEND_API_KEY) {
+  console.warn('WARNING: RESEND_API_KEY not set — password reset emails will not be sent');
 }
 
 import { NestFactory } from '@nestjs/core';
