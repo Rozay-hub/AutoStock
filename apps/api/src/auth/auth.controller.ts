@@ -22,6 +22,8 @@ export class AuthController {
     return this.authService.login(dto.email_or_phone, dto.password, dto.device_id, dto.device_name);
   }
 
+  // 30 refresh attempts per minute per IP
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @Post('refresh')
   async refresh(@Body() dto: RefreshDto) {
     return this.authService.refresh(dto.refresh_token, dto.device_id);
