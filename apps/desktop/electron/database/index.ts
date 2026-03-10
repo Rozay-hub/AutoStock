@@ -224,6 +224,8 @@ async function migrateLegacyDatabase(legacyPath: string): Promise<void> {
 
 export function saveDatabase(): void {
   if (db && dbPath) {
+    const dir = path.dirname(dbPath)
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
     const data = db.export()
     const buffer = Buffer.from(data)
     fs.writeFileSync(dbPath, buffer)
