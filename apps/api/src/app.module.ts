@@ -4,6 +4,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { AppController } from './app.controller';
+import { InitialSchema1716200000000 } from './migrations/1716200000000-InitialSchema';
 import { AuthModule } from './auth/auth.module';
 import { SyncModule } from './sync/sync.module';
 import { SyncSnapshotsModule } from './sync-snapshots/sync-snapshots.module';
@@ -55,7 +56,9 @@ import {
         SyncIngestAuditEntity,
         PasswordResetTokenEntity,
       ],
-      synchronize: true,
+      synchronize: process.env.NODE_ENV !== 'production',
+      migrationsRun: true,
+      migrations: [InitialSchema1716200000000],
       logging: process.env.NODE_ENV !== 'production',
     }),
     AuthModule,
