@@ -7,6 +7,9 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  */
 export class InitialSchema1716200000000 implements MigrationInterface {
   public async up(queryRunner: QueryRunner): Promise<void> {
+    // Ensure uuid-ossp extension FIRST — required by snapshot_request_audit and sync_ingest_audit defaults
+    await queryRunner.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
+
     // --- businesses ---
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS "businesses" (
@@ -190,9 +193,6 @@ export class InitialSchema1716200000000 implements MigrationInterface {
       )
     `);
     await queryRunner.query(`CREATE UNIQUE INDEX IF NOT EXISTS "IDX_password_reset_tokens_sha256" ON "password_reset_tokens" ("token_sha256") WHERE "token_sha256" IS NOT NULL`);
-
-    // Ensure uuid-ossp extension for uuid_generate_v4() used by PrimaryGeneratedColumn('uuid')
-    await queryRunner.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
