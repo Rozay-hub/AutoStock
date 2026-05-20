@@ -56,7 +56,7 @@ import {
         SyncIngestAuditEntity,
         PasswordResetTokenEntity,
       ],
-      synchronize: process.env.NODE_ENV !== 'production',
+      synchronize: false,
       migrationsRun: true,
       migrations: [InitialSchema1716200000000],
       logging: process.env.NODE_ENV !== 'production',
