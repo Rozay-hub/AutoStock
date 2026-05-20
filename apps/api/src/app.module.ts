@@ -2,8 +2,10 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { SentryModule, SentryGlobalFilter } from '@sentry/nestjs/setup';
 import { AppController } from './app.controller';
+import { InitialSchema1716200000000 } from './migrations/1716200000000-InitialSchema';
 import { AuthModule } from './auth/auth.module';
 import { SyncModule } from './sync/sync.module';
 import { SyncSnapshotsModule } from './sync-snapshots/sync-snapshots.module';
@@ -24,6 +26,7 @@ import {
 
 @Module({
   imports: [
+    SentryModule.forRoot(),
     ScheduleModule.forRoot(),
     ThrottlerModule.forRoot([
       {
@@ -55,7 +58,9 @@ import {
         SyncIngestAuditEntity,
         PasswordResetTokenEntity,
       ],
-      synchronize: true,
+      synchronize: false,
+      migrationsRun: true,
+      migrations: [InitialSchema1716200000000],
       logging: process.env.NODE_ENV !== 'production',
     }),
     AuthModule,
@@ -66,6 +71,10 @@ import {
   ],
   controllers: [AppController],
   providers: [
+    {
+      provide: APP_FILTER,
+      useClass: SentryGlobalFilter,
+    },
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,

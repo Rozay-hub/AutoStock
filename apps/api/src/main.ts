@@ -2,6 +2,9 @@ import 'reflect-metadata';
 import { config } from 'dotenv';
 config();
 
+// Sentry must initialize before all other imports
+import './instrument';
+
 // Validate required env vars before starting
 if (!process.env.JWT_SECRET) {
   console.error('FATAL: JWT_SECRET environment variable is not set. Refusing to start.');
