@@ -116,6 +116,13 @@ export function SettingsScreen({ navigation }: any) {
       </View>
 
       <View style={styles.section}>
+        <Text style={styles.sectionTitle}>REFERENCE</Text>
+        <View style={styles.card}>
+          <NavRow label="📖 Bearing Catalog" onPress={() => navigation.navigate('Catalog')} isLast />
+        </View>
+      </View>
+
+      <View style={styles.section}>
         <Text style={styles.sectionTitle}>SECURITY</Text>
         <View style={styles.card}>
           <NavRow label="Change Password" onPress={() => navigation.navigate('ChangePassword')} isLast />

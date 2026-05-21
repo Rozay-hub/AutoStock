@@ -650,11 +650,15 @@ function applyMigrationIfNeeded(name: string, fn: () => void): void {
   if (!db) return
   const result = db.exec(`SELECT * FROM _migrations WHERE name = '${name}'`)
   if (result.length === 0 || result[0].values.length === 0) {
-    console.log(`Applying migration: ${name}...`)
-    fn()
-    db.run('INSERT INTO _migrations (name) VALUES (?)', [name])
-    saveDatabase()
-    console.log(`Migration applied: ${name}`)
+    try {
+      console.log(`Applying migration: ${name}...`)
+      fn()
+      db.run('INSERT INTO _migrations (name) VALUES (?)', [name])
+      saveDatabase()
+      console.log(`Migration applied: ${name}`)
+    } catch (err: any) {
+      console.error(`Migration ${name} failed:`, err?.message || err)
+    }
   }
 }
 
@@ -1767,6 +1771,9 @@ function applyMigration026(): void {
   // Add onboarding_complete and device_name columns
   if (!columnExists('businesses', 'onboarding_complete')) {
     db.run('ALTER TABLE businesses ADD COLUMN onboarding_complete INTEGER DEFAULT 0')
+    // Backfill: mark existing businesses with data as onboarded
+    db.run(`UPDATE businesses SET onboarding_complete = 1
+            WHERE id IN (SELECT DISTINCT business_id FROM products)`)
   }
   if (!columnExists('businesses', 'backup_nag_snooze_until')) {
     db.run('ALTER TABLE businesses ADD COLUMN backup_nag_snooze_until TEXT')

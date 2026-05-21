@@ -686,7 +686,6 @@ export function NewSalePage() {
 
       // Resolve customer directly from DB (not just stale page state)
       let customerId = null
-      let resolvedCustomer: Customer | null = null
       let createdCustomer: { id: string; name: string } | null = null
       if (customerName.trim()) {
         const [existingFromDb] = await query<Customer>(
@@ -700,7 +699,6 @@ export function NewSalePage() {
           (c) => c.name.toLowerCase() === customerName.trim().toLowerCase()
         )
         if (existing) {
-          resolvedCustomer = existing
           if ((existing.is_blocked as unknown as number) === 1 || existing.is_blocked === true) {
             alert('This customer is blocked and cannot be used for new sales.')
             setCompleting(false)

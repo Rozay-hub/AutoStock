@@ -118,6 +118,10 @@ function createWindow() {
     console.error(`[AutoStock] Renderer failed to load (${code}) ${desc} URL=${validatedURL}`)
   })
 
+  mainWindow.webContents.on('did-finish-load', () => {
+    console.log('[AutoStock] Renderer page finished loading')
+  })
+
   mainWindow.on('closed', () => {
     mainWindow = null
   })
@@ -136,6 +140,18 @@ app.whenReady().then(async () => {
 
   // Restore tokens from cached_auth and start auto-sync if valid session exists
   restoreSession()
+
+  // Backfill: mark onboarding complete only for businesses that already have products
+  // (existing users before migration 026 added the column)
+  try {
+    const currentDb = getDatabase()
+    if (currentDb) {
+      currentDb.run(`UPDATE businesses SET onboarding_complete = 1
+        WHERE (onboarding_complete = 0 OR onboarding_complete IS NULL)
+        AND id IN (SELECT DISTINCT business_id FROM products)`)
+      saveDatabase()
+    }
+  } catch {}
 
   createWindow()
 
@@ -627,6 +643,17 @@ ipcMain.handle('sync:retry-event', async (_event: any, { eventId }: { eventId: s
   }
 })
 
+ipcMain.handle('sync:discard-event', async (_event: any, { eventId }: { eventId: string }) => {
+  try {
+    const db = getDatabase()
+    db.run('DELETE FROM sync_outbox WHERE event_id = ?', [eventId])
+    saveDatabase()
+    return { success: true }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
 ipcMain.handle('sync:resolve-conflict', async (_event: any, { caseId, resolutionChoice }: { caseId: string; resolutionChoice: 'keep_local' | 'keep_server' | 'merge' }) => {
   try {
     return resolveConflictCase(caseId, resolutionChoice)
@@ -640,14 +667,23 @@ ipcMain.handle('sync:resolve-conflict', async (_event: any, { caseId, resolution
 // ============================================
 
 ipcMain.handle('auth:login-online', async (_event: any, { emailOrPhone, password }: { emailOrPhone: string; password: string }) => {
+  console.log('[auth:login-online] attempt for:', emailOrPhone)
   try {
     const result = await loginOnline(emailOrPhone, password)
+    console.log('[auth:login-online] success, business_id:', result?.user_profile?.business_id)
     // Switch to the business-specific database
     if (result?.user_profile?.business_id) {
       await switchDatabase(result.user_profile.business_id, result.business_name || undefined)
+      // Mark onboarding complete for returning users logging in online
+      try {
+        const currentDb = getDatabase()
+        currentDb.run('UPDATE businesses SET onboarding_complete = 1 WHERE id = ?', [result.user_profile.business_id])
+        saveDatabase()
+      } catch {}
     }
     return { success: true, data: result }
   } catch (error: any) {
+    console.log('[auth:login-online] error:', error.message)
     return { success: false, error: error.message }
   }
 })

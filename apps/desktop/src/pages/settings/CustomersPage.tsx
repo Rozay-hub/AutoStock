@@ -351,7 +351,7 @@ export function CustomersPage() {
         isActive: latest.is_active !== 0,
         isBlocked: latest.is_blocked === 1,
         updatedAt: now,
-        clientLastSeenUpdatedAt: latest.updated_at || null,
+        clientLastSeenUpdatedAt: now,
       })
       if (outstandingFilterActive && nextBalance <= 0 && outstandingRows.length <= 1) {
         setSearchParams({}, { replace: true })

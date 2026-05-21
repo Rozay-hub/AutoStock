@@ -342,7 +342,8 @@ export class SyncService {
     userId: string,
   ): Promise<void> {
     if (businessId !== userBusinessId) {
-      throw new ForbiddenException('Business mismatch');
+      this.logger.warn(`Business mismatch: request=${businessId}, jwt=${userBusinessId}, device=${deviceId}, user=${userId}`);
+      throw new ForbiddenException(`Business mismatch`);
     }
 
     const existingDevice = await this.deviceRepo.findOne({

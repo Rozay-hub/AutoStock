@@ -842,7 +842,7 @@ function buildLocalSnapshotIntegrityData(domain: string, data: any): any {
 
 function countSnapshotRows(value: any): number {
   if (!value || typeof value !== 'object') return 0;
-  return Object.values(value as Record<string, unknown>).reduce((sum, entry) => {
+  return Object.values(value as Record<string, unknown>).reduce<number>((sum, entry) => {
     if (Array.isArray(entry)) return sum + entry.length;
     return sum;
   }, 0);

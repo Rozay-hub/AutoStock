@@ -3,6 +3,7 @@ import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, Modal, ScrollView, Pressable,
   RefreshControl, useWindowDimensions,
 } from 'react-native';
+import { CatalogLookupModal, type CatalogSelection } from '../components/CatalogLookupModal';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
@@ -57,6 +58,8 @@ export function ProductsScreen() {
   const [newQty, setNewQty] = useState('');
   const [newEngineTypeId, setNewEngineTypeId] = useState('');
   const [newProductType, setNewProductType] = useState<'main' | 'conrod' | 'other'>('other');
+  const [showCatalog, setShowCatalog] = useState(false);
+  const [showInactive, setShowInactive] = useState(false);
   const [engineTypes, setEngineTypes] = useState<Array<{ id: string; name: string }>>([]);
   const [refreshing, setRefreshing] = useState(false);
   const { width } = useWindowDimensions();
@@ -67,7 +70,8 @@ export function ProductsScreen() {
     const data = query<Product>(
       `SELECT p.*, e.name as engine_name FROM products p
        LEFT JOIN engine_types e ON p.engine_type_id = e.id
-       WHERE p.business_id = ? AND p.is_active = 1 ORDER BY p.name`,
+       WHERE p.business_id = ?
+       ORDER BY p.is_active DESC, p.name`,
       [businessId]
     );
     setProducts(data);
@@ -87,7 +91,21 @@ export function ProductsScreen() {
     loadEngineTypes();
   }, [loadProducts, loadEngineTypes]));
 
-  const filtered = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
+  const filtered = products.filter((p) => {
+    if (!showInactive && !p.is_active) return false;
+    return p.name.toLowerCase().includes(search.toLowerCase());
+  });
+
+  const handleToggleProductActive = (product: Product) => {
+    const newActive = product.is_active ? 0 : 1;
+    run('UPDATE products SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [newActive, product.id]);
+    emitProductUpdated({
+      productId: product.id, businessId: businessId!, engineTypeId: product.engine_type_id || null,
+      name: product.name, type: product.type as 'main' | 'conrod' | 'other',
+      price: product.price, costPrice: product.cost_price || 0, isActive: newActive === 1,
+    });
+    loadProducts();
+  };
 
   const handleAddProduct = () => {
     if (!newName.trim() || !businessId || !user) return;
@@ -345,11 +363,24 @@ export function ProductsScreen() {
             </TouchableOpacity>
           )}
         </View>
-        {isOwner && (
-          <TouchableOpacity style={styles.addBtn} onPress={() => setShowAdd(true)} activeOpacity={0.7}>
-            <Text style={styles.addBtnText}>+ New Product</Text>
-          </TouchableOpacity>
-        )}
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          {isOwner && (
+            <TouchableOpacity
+              style={[styles.addBtn, { backgroundColor: showInactive ? '#64748b' : '#f1f5f9', paddingHorizontal: 12 }]}
+              onPress={() => setShowInactive(!showInactive)}
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.addBtnText, { color: showInactive ? '#fff' : '#64748b', fontSize: 12 }]}>
+                {showInactive ? '👁 Hide inactive' : '👁 Show inactive'}
+              </Text>
+            </TouchableOpacity>
+          )}
+          {isOwner && (
+            <TouchableOpacity style={styles.addBtn} onPress={() => setShowAdd(true)} activeOpacity={0.7}>
+              <Text style={styles.addBtnText}>+ New Product</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       <Text style={styles.countLabel}>{filtered.length} product{filtered.length !== 1 ? 's' : ''}</Text>
@@ -364,7 +395,7 @@ export function ProductsScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#0b6ef9']} />}
         renderItem={({ item }) => (
           <TouchableOpacity
-            style={[styles.card, isTablet && { flex: 1 }]}
+            style={[styles.card, isTablet && { flex: 1 }, !item.is_active && { opacity: 0.5 }]}
             onPress={() => {
               if (!isOwner) return;
               setShowStock(item);
@@ -387,6 +418,19 @@ export function ProductsScreen() {
               );
               setVariantPrices(variants);
             }}
+            onLongPress={() => {
+              if (!isOwner) return;
+              Alert.alert(
+                item.is_active ? 'Disable Product' : 'Enable Product',
+                item.is_active
+                  ? `Disable "${item.name}"? It will be hidden from sales until re-enabled.`
+                  : `Re-enable "${item.name}"?`,
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: item.is_active ? 'Disable' : 'Enable', style: item.is_active ? 'destructive' : 'default', onPress: () => handleToggleProductActive(item) },
+                ]
+              );
+            }}
             activeOpacity={0.7}
           >
             <View style={styles.cardLeft}>
@@ -394,7 +438,14 @@ export function ProductsScreen() {
                 <Ionicons name="disc-outline" size={20} color="#64748b" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
+                  {!item.is_active && (
+                    <View style={{ backgroundColor: '#f1f5f9', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 }}>
+                      <Text style={{ fontSize: 9, color: '#64748b', fontWeight: '700' }}>OFF</Text>
+                    </View>
+                  )}
+                </View>
                 {item.engine_name && (
                   <View style={styles.engineBadge}>
                     <Text style={styles.engineText}>{item.engine_name}</Text>
@@ -507,9 +558,29 @@ export function ProductsScreen() {
             )}
 
             <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Product Name *</Text>
-              <TextInput style={styles.modalInput} placeholder="e.g. Brake Pad Toyota Camry" placeholderTextColor="#9ca3af" value={newName} onChangeText={setNewName} />
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <Text style={styles.inputLabel}>Product Name / Part No. *</Text>
+                <TouchableOpacity
+                  onPress={() => setShowCatalog(true)}
+                  style={{ backgroundColor: '#eff6ff', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: '#bfdbfe' }}
+                >
+                  <Text style={{ fontSize: 11, color: '#2563eb', fontWeight: '700' }}>📖 Catalog</Text>
+                </TouchableOpacity>
+              </View>
+              <TextInput style={styles.modalInput} placeholder="Enter name or use Catalog to look up" placeholderTextColor="#9ca3af" value={newName} onChangeText={setNewName} />
             </View>
+
+            <CatalogLookupModal
+              isOpen={showCatalog}
+              onClose={() => setShowCatalog(false)}
+              onSelect={(selection: CatalogSelection) => {
+                setNewName(selection.productName);
+                const pt = selection.bearingType === 'main' ? 'main'
+                  : selection.bearingType === 'conrod' ? 'conrod'
+                  : 'other';
+                setNewProductType(pt);
+              }}
+            />
             <View style={isTablet ? styles.modalRow : undefined}>
               <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
                 <Text style={styles.inputLabel}>Selling Price (₦)</Text>

@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     exportDiagnosticReport: (report?: any) => ipcRenderer.invoke('sync:export-diagnostic-report', { report }),
     setLowBandwidthMode: (enabled: boolean) => ipcRenderer.invoke('sync:set-low-bandwidth', { enabled }),
     retryEvent: (eventId: string) => ipcRenderer.invoke('sync:retry-event', { eventId }),
+    discardEvent: (eventId: string) => ipcRenderer.invoke('sync:discard-event', { eventId }),
     resolveConflict: (caseId: string, resolutionChoice: 'keep_local' | 'keep_server' | 'merge') =>
       ipcRenderer.invoke('sync:resolve-conflict', { caseId, resolutionChoice }),
     onStatusChanged: (callback: (data: any) => void) => {
@@ -194,6 +195,7 @@ declare global {
         exportDiagnosticReport: (report?: any) => Promise<{ success: boolean; canceled?: boolean; data?: { filePath: string }; error?: string }>
         setLowBandwidthMode: (enabled: boolean) => Promise<{ success: boolean; error?: string }>
         retryEvent: (eventId: string) => Promise<{ success: boolean; error?: string }>
+        discardEvent: (eventId: string) => Promise<{ success: boolean; error?: string }>
         resolveConflict: (caseId: string, resolutionChoice: 'keep_local' | 'keep_server' | 'merge') => Promise<{ success: boolean; error?: string }>
         onStatusChanged: (callback: (data: any) => void) => void
         removeStatusListener: () => void

@@ -1,12 +1,13 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, Modal,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, Alert,
   useWindowDimensions,
 } from 'react-native';
+import { EnginePickerModal } from '../components/EnginePickerModal';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID, ensureDefaultVariantLabelsForBusiness, ensureProductVariantsForProduct } from '../lib/db';
-import { emitEngineTypeCreated, emitEngineTypeDeactivated, emitProductCreated, emitProductVariantCreated } from '../lib/sync-events';
+import { emitEngineTypeCreated, emitEngineTypeDeactivated, emitProductCreated, emitProductVariantCreated, emitSetCreated } from '../lib/sync-events';
 
 interface EngineType {
   id: string;
@@ -21,7 +22,6 @@ export function EngineTypesScreen() {
   const { businessId, user } = useAuth();
   const [engineTypes, setEngineTypes] = useState<EngineType[]>([]);
   const [showAdd, setShowAdd] = useState(false);
-  const [newName, setNewName] = useState('');
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
 
@@ -41,8 +41,8 @@ export function EngineTypesScreen() {
 
   useFocusEffect(useCallback(() => { loadEngineTypes(); }, [loadEngineTypes]));
 
-  const handleAddEngineType = () => {
-    const trimmed = newName.trim();
+  const handleAddEngineType = (engineModel: string) => {
+    const trimmed = engineModel.trim();
     if (!trimmed || !businessId || !user) return;
 
     const engineId = generateUUID();
@@ -112,10 +112,23 @@ export function EngineTypesScreen() {
       });
     }
 
-    setNewName('');
-    setShowAdd(false);
+    // Auto-create Set since both Main and Conrod now exist
+    const setId = generateUUID();
+    run(
+      `INSERT INTO sets (id, business_id, engine_type_id, name, price) VALUES (?, ?, ?, ?, 0)`,
+      [setId, businessId, engineId, `${normalizedName} Set`]
+    );
+    run(`INSERT INTO set_items (id, set_id, product_id, qty_required) VALUES (?, ?, ?, 1)`, [generateUUID(), setId, mainId]);
+    run(`INSERT INTO set_items (id, set_id, product_id, qty_required) VALUES (?, ?, ?, 1)`, [generateUUID(), setId, conrodId]);
+    emitSetCreated({
+      setId, businessId, engineTypeId: engineId,
+      name: `${normalizedName} Set`, price: 0,
+      items: [{ productId: mainId, qtyRequired: 1 }, { productId: conrodId, qtyRequired: 1 }],
+      createdAt: now,
+    });
+
     loadEngineTypes();
-    Alert.alert('Engine Type Created', `"${normalizedName}" added with Main & Conrod bearing products.`);
+    Alert.alert('Engine Type Created', `"${normalizedName}" added with Main Bearing, Conrod Bearing, and Set.`);
   };
 
   const handleToggleActive = (item: EngineType) => {
@@ -213,47 +226,15 @@ export function EngineTypesScreen() {
         }
       />
 
-      {/* Add Engine Type Modal */}
-      <Modal visible={showAdd} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, isTablet && styles.modalTablet]}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>New Engine Type</Text>
-              <TouchableOpacity onPress={() => setShowAdd(false)}>
-                <Text style={styles.modalClose}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.infoBox}>
-              <Text style={styles.infoIcon}>💡</Text>
-              <Text style={styles.infoText}>
-                Creating an engine type will automatically add Main Bearing and Conrod Bearing products for it.
-              </Text>
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Engine Type Name *</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="e.g. Toyota 2AZ-FE"
-                placeholderTextColor="#9ca3af"
-                value={newName}
-                onChangeText={setNewName}
-                autoFocus
-              />
-            </View>
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.cancelBtn} onPress={() => { setNewName(''); setShowAdd(false); }}>
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.confirmBtn} onPress={handleAddEngineType} activeOpacity={0.8}>
-                <Text style={styles.confirmBtnText}>Create</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <EnginePickerModal
+        isOpen={showAdd}
+        onClose={() => setShowAdd(false)}
+        existingNames={engineTypes.map((e) => e.name)}
+        onSelect={(engineModel) => {
+          handleAddEngineType(engineModel);
+          setShowAdd(false);
+        }}
+      />
     </View>
   );
 }
@@ -299,33 +280,4 @@ const styles = StyleSheet.create({
   emptyIcon: { fontSize: 48, marginBottom: 12 },
   emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220' },
   emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4, textAlign: 'center' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
-  modalContent: { backgroundColor: '#fff', borderRadius: 20, padding: 24 },
-  modalTablet: { alignSelf: 'center', width: 500 },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-  modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
-  modalClose: { fontSize: 20, color: '#9ca3af', padding: 4 },
-  infoBox: {
-    flexDirection: 'row', backgroundColor: '#eff6ff', borderRadius: 12, padding: 14, gap: 10,
-    marginBottom: 16, alignItems: 'flex-start',
-  },
-  infoIcon: { fontSize: 16 },
-  infoText: { fontSize: 13, color: '#1e40af', flex: 1, lineHeight: 18 },
-  inputGroup: { marginBottom: 14 },
-  inputLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
-  modalInput: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', backgroundColor: '#f9fafb',
-    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: '#0c1220',
-  },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 8 },
-  cancelBtn: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
-    paddingVertical: 12, paddingHorizontal: 20,
-  },
-  cancelBtnText: { color: '#6b7280', fontWeight: '600', fontSize: 14 },
-  confirmBtn: {
-    backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 24,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
-  },
-  confirmBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
 });

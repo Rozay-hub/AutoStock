@@ -640,7 +640,7 @@ export function SaleDetailScreen() {
               </Text>
               {returnedItems.map((item, idx) => (
                 <View key={idx} style={styles.returnItemRow}>
-                  <Text style={styles.returnItemName}>{item.item_name} (x{item.quantity})</Text>
+                  <Text style={styles.returnItemSummaryName}>{item.item_name} (x{item.quantity})</Text>
                   <Text style={styles.returnItemValue}>-{formatNaira(item.subtotal)}</Text>
                 </View>
               ))}
@@ -769,7 +769,7 @@ const styles = StyleSheet.create({
   grandTotalValue: { fontSize: 19, fontWeight: '800', color: '#059669' },
   returnValue: { fontSize: 15, fontWeight: '700', color: '#dc2626' },
   returnItemRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
-  returnItemName: { fontSize: 12, color: '#64748b', flex: 1 },
+  returnItemSummaryName: { fontSize: 12, color: '#64748b', flex: 1 },
   returnItemValue: { fontSize: 12, fontWeight: '600', color: '#64748b' },
   soldByLabel: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
   soldByName: { fontSize: 15, fontWeight: '700', color: '#0c1220' },

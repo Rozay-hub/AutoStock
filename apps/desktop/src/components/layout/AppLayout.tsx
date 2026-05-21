@@ -59,6 +59,12 @@ const CustomersIcon = () => (
   </svg>
 )
 
+const CatalogIcon = () => (
+  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+  </svg>
+)
+
 interface NavItemProps {
   to: string
   icon: React.ReactNode
@@ -573,12 +579,26 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
                     <p className="text-slate-500">
                       Retry at: {row.next_retry_at ? new Date(row.next_retry_at).toLocaleString() : 'Manual retry required'}
                     </p>
-                    <button
-                      onClick={() => handleRetryEvent(row.event_id)}
-                      className="mt-2 rounded bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white"
-                    >
-                      Retry
-                    </button>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        onClick={() => handleRetryEvent(row.event_id)}
+                        className="rounded bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white"
+                      >
+                        Retry
+                      </button>
+                      <button
+                        onClick={async () => {
+                          if (confirm('Discard this event? It will not be synced to the server.')) {
+                            await window.electronAPI.sync.discardEvent(row.event_id)
+                            await refreshStatus()
+                            await loadDetails()
+                          }
+                        }}
+                        className="rounded border border-danger-300 bg-white px-2 py-1 text-[11px] font-semibold text-danger-700"
+                      >
+                        Discard
+                      </button>
+                    </div>
                   </div>
                 ))}
 
@@ -749,6 +769,7 @@ export function AppLayout() {
     if (path.startsWith('/inventory/products')) return 'Products'
     if (path.startsWith('/inventory/sets')) return 'Sets'
     if (path.startsWith('/inventory/engine-types')) return 'Engine Types'
+    if (path.startsWith('/catalog')) return 'Bearing Catalog'
     if (path.startsWith('/reports')) return 'Reports'
     if (path.startsWith('/reconciliation')) return 'Reconciliation'
     if (path.startsWith('/customers')) return 'Customers'
@@ -800,6 +821,7 @@ export function AppLayout() {
                     <NavItem to="/inventory/engine-types" icon={<span className="w-5" />} label="Engine Types" />
                   )}
                 </NavGroup>
+                <NavItem to="/catalog" icon={<CatalogIcon />} label="Bearing Catalog" />
               </>
             ) : (
               <>
@@ -807,6 +829,7 @@ export function AppLayout() {
                 <NavItem to="/sales/history" icon={<SalesIcon />} label="Sales History" />
                 <NavItem to="/inventory/products" icon={<InventoryIcon />} label="Stock Lookup" />
                 <NavItem to="/inventory/sets" icon={<InventoryIcon />} label="Set Lookup" />
+                <NavItem to="/catalog" icon={<CatalogIcon />} label="Bearing Catalog" />
               </>
             )}
 
@@ -919,15 +942,6 @@ export function AppLayout() {
               </div>
               <div className="flex items-center gap-3">
                 <SyncIndicator onSessionExpired={handleLogout} />
-                {isOffline ? (
-                  <span className="rounded-full border border-warning-500 bg-warning-50 px-3 py-1 text-xs font-medium text-amber-700">
-                    Save to Device
-                  </span>
-                ) : (
-                  <span className="rounded-full border border-success-500 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
-                    Online
-                  </span>
-                )}
                 <span className="text-sm font-medium text-slate-600">{business?.name}</span>
               </div>
             </div>

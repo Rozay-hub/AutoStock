@@ -4,11 +4,11 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import { useAuth } from '../context/AuthContext';
-import { getDatabase } from '../lib/db';
+import { getDatabase, getActiveBusinessId } from '../lib/db';
 
 interface BackupInfo {
   size: string;
@@ -22,10 +22,16 @@ export function BackupRestoreScreen() {
   const [dbInfo, setDbInfo] = useState<BackupInfo | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const getDbPath = () => {
+    const businessId = getActiveBusinessId();
+    const dbFile = businessId ? `autostock_${businessId}.db` : 'autostock.db';
+    return `${FileSystem.documentDirectory}SQLite/${dbFile}`;
+  };
+
   const loadDbInfo = useCallback(async () => {
     try {
       const db = getDatabase();
-      const dbPath = `${FileSystem.documentDirectory}SQLite/autostock.db`;
+      const dbPath = getDbPath();
 
       // Get file size
       const fileInfo = await FileSystem.getInfoAsync(dbPath);
@@ -63,7 +69,7 @@ export function BackupRestoreScreen() {
       setLoading(true);
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5);
       const backupFileName = `autostock-backup-${timestamp}.db`;
-      const dbPath = `${FileSystem.documentDirectory}SQLite/autostock.db`;
+      const dbPath = getDbPath();
       const backupPath = `${FileSystem.cacheDirectory}${backupFileName}`;
 
       // Copy database to cache
@@ -127,7 +133,7 @@ export function BackupRestoreScreen() {
               }
 
               const pickedFile = result.assets[0];
-              const dbPath = `${FileSystem.documentDirectory}SQLite/autostock.db`;
+              const dbPath = getDbPath();
 
               // Verify file is a valid SQLite database
               const fileInfo = await FileSystem.getInfoAsync(pickedFile.uri);

@@ -120,31 +120,45 @@ export const useAuthStore = create<AuthState>()(
       error: null,
 
       initialize: async () => {
+        // Timeout guard: never hang on initialization
+        const timeout = setTimeout(() => {
+          console.warn('[auth] initialize timed out, forcing isInitialized=true')
+          const { isInitialized } = get()
+          if (!isInitialized) {
+            set({ isInitialized: true })
+          }
+        }, 5000)
+
         try {
           const { session } = get()
 
           if (!session) {
+            clearTimeout(timeout)
             set({ isInitialized: true })
             return
           }
 
           if (new Date(session.expires_at) < new Date()) {
             await run('DELETE FROM sessions WHERE id = ?', [session.id])
+            clearTimeout(timeout)
             set({ user: null, business: null, session: null, isInitialized: true })
             return
           }
 
           const user = await getOne<User>('SELECT * FROM users WHERE id = ? AND is_active = 1', [session.user_id])
           if (!user) {
+            clearTimeout(timeout)
             set({ user: null, business: null, session: null, isInitialized: true })
             return
           }
 
           const business = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [user.business_id])
+          clearTimeout(timeout)
           set({ user, business, isInitialized: true })
 
-          window.electronAPI.auth.restoreSession().catch(() => {})
+          window.electronAPI?.auth?.restoreSession().catch(() => {})
         } catch (error: any) {
+          clearTimeout(timeout)
           console.error('Failed to initialize auth:', error)
           set({ isInitialized: true, error: error.message })
         }
@@ -184,6 +198,10 @@ export const useAuthStore = create<AuthState>()(
           }
 
           await upsertLocalUserAndBusiness(profile, businessNameHint)
+          // Mark onboarding complete for returning users logging in online
+          if (!offline) {
+            await run('UPDATE businesses SET onboarding_complete = 1 WHERE id = ?', [profile.business_id]).catch(() => {})
+          }
           const user = await getOne<User>('SELECT * FROM users WHERE id = ?', [profile.id])
           const business = await getOne<Business>('SELECT * FROM businesses WHERE id = ?', [profile.business_id])
           const session = await createRememberSession(profile.id, rememberMe)

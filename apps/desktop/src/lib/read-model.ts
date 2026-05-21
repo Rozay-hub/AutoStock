@@ -21,17 +21,20 @@ function parseDashboardValue(raw: string | null | undefined): DashboardPayload {
 
 export async function getStockOnHand(skuId: string): Promise<number> {
   if (!skuId) return 0
-  const row = await getOne<{ qty_on_hand: number }>(
-    `SELECT COALESCE(qty_on_hand, 0) AS qty_on_hand
-     FROM stock_on_hand
-     WHERE variant_id = ?
-     LIMIT 1`,
-    [skuId]
-  )
-  if (row) return Number(row.qty_on_hand || 0)
-  // Fallback: read from product_variants when stock_on_hand is not populated
+  try {
+    const row = await getOne<{ qty_on_hand: number }>(
+      `SELECT COALESCE(qty_on_hand, 0) AS qty_on_hand
+       FROM stock_on_hand
+       WHERE variant_id = ?
+       LIMIT 1`,
+      [skuId]
+    )
+    if (row) return Number(row.qty_on_hand || 0)
+  } catch {
+    // stock_on_hand table may not exist yet
+  }
   const fallback = await getOne<{ quantity: number }>(
-    `SELECT COALESCE(quantity, 0) AS quantity FROM product_variants WHERE id = ? LIMIT 1`,
+    `SELECT COALESCE(quantity, 0) AS quantity FROM product_variants WHERE variant_id = ? LIMIT 1`,
     [skuId]
   )
   return Number(fallback?.quantity || 0)

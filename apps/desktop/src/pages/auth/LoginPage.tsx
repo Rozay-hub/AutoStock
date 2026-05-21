@@ -49,14 +49,19 @@ export function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    console.log('[LoginPage] handleSubmit fired, emailOrPhone:', formData.emailOrPhone)
 
-    if (!validate()) return
+    if (!validate()) {
+      console.log('[LoginPage] validation failed:', formErrors)
+      return
+    }
 
+    console.log('[LoginPage] calling login...')
     try {
       await login(formData.emailOrPhone, formData.password, formData.rememberMe)
-      // Navigation handled by auth state change
-    } catch {
-      // Error is set in store
+      console.log('[LoginPage] login succeeded')
+    } catch (err: any) {
+      console.error('[LoginPage] login error:', err?.message)
     }
   }
 

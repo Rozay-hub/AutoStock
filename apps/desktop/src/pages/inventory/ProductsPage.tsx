@@ -12,6 +12,7 @@ import {
   emitProductVariantCreated,
   emitProductVariantUpdated,
 } from '@/lib/sync-events'
+import { CatalogLookupModal, type CatalogSelection } from '@/components/CatalogLookupModal'
 
 async function ensureCostPriceColumn() {
   try {
@@ -38,6 +39,7 @@ export function ProductsPage() {
   const [showEditModal, setShowEditModal] = useState(false)
   const [inventoryAction, setInventoryAction] = useState<'add' | 'remove'>('add')
   const [searchTerm, setSearchTerm] = useState('')
+  const [showInactive, setShowInactive] = useState(false)
 
   useEffect(() => {
     loadData()
@@ -52,8 +54,8 @@ export function ProductsPage() {
           `SELECT p.*, e.name as engine_name
            FROM products p
            LEFT JOIN engine_types e ON p.engine_type_id = e.id
-           WHERE p.business_id = ? AND p.is_active = 1
-           ORDER BY p.name`,
+           WHERE p.business_id = ?
+           ORDER BY p.is_active DESC, p.name`,
           [business.id]
         ),
         query<EngineType>(
@@ -71,10 +73,27 @@ export function ProductsPage() {
     }
   }
 
-  const filteredProducts = products.filter((p) =>
-    p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    p.engine_name?.toLowerCase().includes(searchTerm.toLowerCase())
-  )
+  const filteredProducts = products.filter((p) => {
+    if (!showInactive && !p.is_active) return false
+    const term = searchTerm.toLowerCase()
+    return p.name.toLowerCase().includes(term) || p.engine_name?.toLowerCase().includes(term)
+  })
+
+  const handleToggleActive = async (product: Product) => {
+    const newActive = product.is_active ? 0 : 1
+    await run('UPDATE products SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [newActive, product.id])
+    await emitProductUpdated({
+      productId: product.id,
+      businessId: business!.id,
+      engineTypeId: product.engine_type_id || null,
+      name: product.name,
+      type: product.type as 'main' | 'conrod' | 'other',
+      price: product.price,
+      costPrice: product.cost_price || 0,
+      isActive: newActive === 1,
+    })
+    await loadData()
+  }
 
   const handleInventoryClick = (product: Product, action: 'add' | 'remove') => {
     setSelectedProduct(product)
@@ -102,11 +121,20 @@ export function ProductsPage() {
           <h1 className="text-2xl font-bold text-gray-900">Products</h1>
           <p className="text-gray-500">Manage your auto parts inventory</p>
         </div>
-        {isOwner && (
-          <Button onClick={() => setShowAddModal(true)}>
-            Add Product
-          </Button>
-        )}
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 text-sm text-slate-500 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={showInactive}
+              onChange={(e) => setShowInactive(e.target.checked)}
+              className="rounded"
+            />
+            Show inactive
+          </label>
+          {isOwner && (
+            <Button onClick={() => setShowAddModal(true)}>Add Product</Button>
+          )}
+        </div>
       </div>
 
       <Card>
@@ -144,8 +172,15 @@ export function ProductsPage() {
               </thead>
               <tbody>
                 {filteredProducts.map((product) => (
-                  <tr key={product.id} className="border-b border-gray-100 hover:bg-gray-50">
-                    <td className="py-3 px-4 font-medium">{product.name}</td>
+                  <tr key={product.id} className={`border-b border-gray-100 hover:bg-gray-50 ${!product.is_active ? 'opacity-50' : ''}`}>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{product.name}</span>
+                        {!product.is_active && (
+                          <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-medium">Inactive</span>
+                        )}
+                      </div>
+                    </td>
                     <td className="py-3 px-4">{product.engine_name || '-'}</td>
                     <td className="py-3 px-4 capitalize">{product.type}</td>
                     <td className="py-3 px-4 text-right">{formatNaira(product.price)}</td>
@@ -157,28 +192,16 @@ export function ProductsPage() {
                     {isOwner && (
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-2">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleEditClick(product)}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => handleInventoryClick(product, 'add')}
-                          >
-                            +
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => handleInventoryClick(product, 'remove')}
-                            disabled={product.quantity === 0}
-                          >
-                            -
-                          </Button>
+                          {product.is_active ? (
+                            <>
+                              <Button size="sm" variant="ghost" onClick={() => handleEditClick(product)}>Edit</Button>
+                              <Button size="sm" variant="secondary" onClick={() => handleInventoryClick(product, 'add')}>+</Button>
+                              <Button size="sm" variant="secondary" onClick={() => handleInventoryClick(product, 'remove')} disabled={product.quantity === 0}>-</Button>
+                              <Button size="sm" variant="danger" onClick={() => handleToggleActive(product)}>Disable</Button>
+                            </>
+                          ) : (
+                            <Button size="sm" variant="primary" onClick={() => handleToggleActive(product)}>Enable</Button>
+                          )}
                         </div>
                       </td>
                     )}
@@ -254,6 +277,7 @@ function AddProductModal({
   })
   const [loading, setLoading] = useState(false)
   const [autoName, setAutoName] = useState(true)
+  const [showCatalog, setShowCatalog] = useState(false)
 
   const selectedEngine = engineTypes.find((e) => e.id === formData.engineTypeId)
 
@@ -432,22 +456,60 @@ function AddProductModal({
         )}
 
         <div>
-          <Input
-            label="Product Name"
-            value={formData.name}
-            onChange={(e) => {
-              setAutoName(false)
-              setFormData((prev) => ({ ...prev, name: e.target.value }))
-            }}
-            placeholder="Enter product name"
-            required
-          />
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <Input
+                label="Product Name / Part Number"
+                value={formData.name}
+                onChange={(e) => {
+                  setAutoName(false)
+                  setFormData((prev) => ({ ...prev, name: e.target.value }))
+                }}
+                placeholder="Enter product name or part number"
+                required
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCatalog(true)}
+              className="shrink-0 mb-0.5 rounded-lg border border-primary-300 bg-primary-50 px-3 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-100 transition-colors whitespace-nowrap"
+              title="Look up TAIHO bearing part number"
+            >
+              📖 Catalog
+            </button>
+          </div>
           {formData.engineTypeId && formData.type !== 'other' && (
             <p className="text-xs text-gray-500 mt-1">
-              Auto-generated name. Edit to customize.
+              Auto-generated name. Edit or use Catalog to look up part number.
             </p>
           )}
         </div>
+
+        <CatalogLookupModal
+          isOpen={showCatalog}
+          onClose={() => setShowCatalog(false)}
+          onSelect={(selection: CatalogSelection) => {
+            setAutoName(false)
+            // Map bearing type → product type field
+            const productType =
+              selection.bearingType === 'main' ? 'main'
+              : selection.bearingType === 'conrod' ? 'conrod'
+              : 'other'
+            // Try to find a matching engine type already in the business
+            const normalize = (s: string) => s.toLowerCase().replace(/[-\s/]/g, '')
+            const matchingEngine = engineTypes.find(
+              (e) => normalize(e.name) === normalize(selection.engineModel)
+                || normalize(e.name).includes(normalize(selection.engineModel))
+                || normalize(selection.engineModel).includes(normalize(e.name))
+            )
+            setFormData((prev) => ({
+              ...prev,
+              name: selection.productName,
+              type: productType,
+              engineTypeId: matchingEngine?.id || prev.engineTypeId,
+            }))
+          }}
+        />
 
         <Input
           label="Price"

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { Component } from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,7 +14,7 @@ import { RegisterScreen } from './src/screens/RegisterScreen';
 import { EmployeeRegisterScreen } from './src/screens/EmployeeRegisterScreen';
 import { OnboardingWizardScreen } from './src/screens/OnboardingWizardScreen';
 import { DeviceRevokedScreen } from './src/screens/DeviceRevokedScreen';
-import { getOne } from './src/lib/db';
+import { getOne, run } from './src/lib/db';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import { EmployeeHomeScreen } from './src/screens/EmployeeHomeScreen';
 import { NewSaleScreen } from './src/screens/NewSaleScreen';
@@ -29,6 +30,7 @@ import { BusinessSettingsScreen } from './src/screens/BusinessSettingsScreen';
 import { EmployeesScreen } from './src/screens/EmployeesScreen';
 import { VariantLabelsScreen } from './src/screens/VariantLabelsScreen';
 import { CustomersScreen } from './src/screens/CustomersScreen';
+import { CatalogScreen } from './src/screens/CatalogScreen';
 import { SyncCenterScreen } from './src/screens/SyncCenterScreen';
 import { ForgotPasswordScreen } from './src/screens/ForgotPasswordScreen';
 import { ChangePasswordScreen } from './src/screens/ChangePasswordScreen';
@@ -38,6 +40,36 @@ import { colorTokens, touchTokens, typographyTokens } from './src/theme/tokens';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
+
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('App crashed:', error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: '#f8fafc' }}>
+          <Text style={{ fontSize: 20, fontWeight: '700', color: '#dc2626', marginBottom: 12 }}>Something went wrong</Text>
+          <Text style={{ fontSize: 14, color: '#64748b', textAlign: 'center', marginBottom: 24 }}>{this.state.error.message}</Text>
+          <TouchableOpacity
+            onPress={() => this.setState({ error: null })}
+            style={{ paddingHorizontal: 24, paddingVertical: 12, backgroundColor: '#0b6ef9', borderRadius: 12 }}
+          >
+            <Text style={{ color: '#fff', fontWeight: '600' }}>Try Again</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const NAV_HEADER_STYLE = {
   backgroundColor: colorTokens.panelSurface,
@@ -298,7 +330,7 @@ function MainTabs() {
 }
 
 function RootNavigator() {
-  const { user, businessId, isInitialized } = useAuth();
+  const { user, businessId, isInitialized, isOffline } = useAuth();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isTablet = width >= 768;
@@ -313,14 +345,29 @@ function RootNavigator() {
     return () => clearInterval(id);
   }, []);
 
-  // Check onboarding status when user logs in
+  // Check onboarding status when user logs in (employees skip onboarding)
   React.useEffect(() => {
     if (user && businessId) {
+      if (user.role === 'employee') {
+        setNeedsOnboarding(false);
+        setOnboardingChecked(true);
+        return;
+      }
       try {
         const row = getOne<{ onboarding_complete: number }>(
           'SELECT onboarding_complete FROM businesses WHERE id = ?', [businessId]
         );
-        setNeedsOnboarding(!row || row.onboarding_complete !== 1);
+        if (!row || row.onboarding_complete !== 1) {
+          // Online-authenticated owner: business exists on server, mark complete
+          if (!isOffline) {
+            try { run('UPDATE businesses SET onboarding_complete = 1 WHERE id = ?', [businessId]); } catch {}
+            setNeedsOnboarding(false);
+          } else {
+            setNeedsOnboarding(true);
+          }
+        } else {
+          setNeedsOnboarding(false);
+        }
       } catch {
         setNeedsOnboarding(false);
       }
@@ -329,7 +376,7 @@ function RootNavigator() {
       setOnboardingChecked(true);
       setNeedsOnboarding(false);
     }
-  }, [user, businessId]);
+  }, [user, businessId, isOffline]);
 
   if (!isInitialized || (user && !onboardingChecked)) {
     return (
@@ -379,6 +426,7 @@ function RootNavigator() {
             <Stack.Screen name="Employees" component={EmployeesScreen} options={{ title: 'Employees' }} />
             <Stack.Screen name="VariantLabels" component={VariantLabelsScreen} options={{ title: 'Variant Labels' }} />
             <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: 'Customers' }} />
+            <Stack.Screen name="Catalog" component={CatalogScreen} options={{ title: 'Bearing Catalog' }} />
             <Stack.Screen name="SyncCenter" component={SyncCenterScreen} options={{ title: 'Sync Center' }} />
             <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: 'Change Password' }} />
           </>
@@ -402,14 +450,16 @@ export default function App() {
   }, []);
 
   return (
-    <SafeAreaProvider>
-      <AuthProvider>
-        <NavigationContainer theme={APP_THEME}>
-          <StatusBar style="dark" />
-          <RootNavigator />
-        </NavigationContainer>
-      </AuthProvider>
-    </SafeAreaProvider>
+    <ErrorBoundary>
+      <SafeAreaProvider>
+        <AuthProvider>
+          <NavigationContainer theme={APP_THEME}>
+            <StatusBar style="dark" />
+            <RootNavigator />
+          </NavigationContainer>
+        </AuthProvider>
+      </SafeAreaProvider>
+    </ErrorBoundary>
   );
 }
 

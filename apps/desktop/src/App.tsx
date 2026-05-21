@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { Component, useEffect, useState } from 'react'
+import type { ErrorInfo, ReactNode } from 'react'
 import { BrowserRouter, HashRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 import { getOne } from '@/lib/db'
@@ -42,11 +43,47 @@ import { ReportDetailPage } from '@/pages/reports/ReportDetailPage'
 // Reconciliation
 import { ReconciliationPage } from '@/pages/reconciliation/ReconciliationPage'
 
+// Catalog
+import { CatalogPage } from '@/pages/catalog/CatalogPage'
+
 // Layout
 import { AppLayout } from '@/components/layout/AppLayout'
 
 // Device revoked screen
 import { DeviceRevokedScreen } from '@/pages/auth/DeviceRevokedScreen'
+
+// Error boundary to prevent blank white screen on crashes
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('App crashed:', error, info.componentStack)
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-gray-50 p-8">
+          <div className="max-w-md text-center">
+            <h1 className="text-2xl font-bold text-red-600 mb-4">Something went wrong</h1>
+            <p className="text-gray-600 mb-4">{this.state.error.message}</p>
+            <button
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 bg-primary-600 text-white rounded hover:bg-primary-700"
+            >
+              Reload App
+            </button>
+          </div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 // Loading spinner
 function LoadingScreen() {
@@ -102,19 +139,51 @@ function AppEntryRedirect() {
   const [needsOnboarding, setNeedsOnboarding] = useState(false)
 
   useEffect(() => {
-    if (!business) {
+    if (!business || user?.role === 'employee') {
       setChecked(true)
       return
     }
+
+    let timedOut = false
+
+    // Timeout fallback - never hang on loading screen forever
+    const timeout = setTimeout(() => {
+      timedOut = true
+      console.warn('[AppEntryRedirect] onboarding check timed out, proceeding')
+      setChecked(true)
+    }, 3000)
+
     getOne<{ onboarding_complete: number }>('SELECT onboarding_complete FROM businesses WHERE id = ?', [business.id])
-      .then((row) => {
+      .then(async (row) => {
+        if (timedOut) return
+        clearTimeout(timeout)
+
+        // If onboarding_complete isn't set, check if business already has data
+        if (!row || row.onboarding_complete !== 1) {
+          try {
+            const products = await getOne<{ cnt: number }>('SELECT COUNT(*) as cnt FROM products WHERE business_id = ?', [business.id])
+            if (products && products.cnt > 0) {
+              // Business has data - mark onboarding complete and skip
+              await import('@/lib/db').then(m => m.run('UPDATE businesses SET onboarding_complete = 1 WHERE id = ?', [business.id]))
+              setNeedsOnboarding(false)
+              setChecked(true)
+              return
+            }
+          } catch { /* fall through to normal onboarding check */ }
+        }
+
         setNeedsOnboarding(!row || row.onboarding_complete !== 1)
         setChecked(true)
       })
       .catch(() => {
-        setChecked(true)
+        if (!timedOut) {
+          clearTimeout(timeout)
+          setChecked(true)
+        }
       })
-  }, [business])
+
+    return () => clearTimeout(timeout)
+  }, [business, user])
 
   if (!checked) return <LoadingScreen />
 
@@ -136,13 +205,14 @@ export default function App() {
 
   // Listen for device revocation
   useEffect(() => {
+    if (!window.electronAPI?.sync) return
     window.electronAPI.sync.onSessionInvalidated((data: any) => {
       if (data?.reason === 'DEVICE_REVOKED' || data?.code === 'DEVICE_REVOKED') {
         setDeviceRevoked(true)
       }
     })
     return () => {
-      window.electronAPI.sync.removeSessionInvalidatedListener()
+      window.electronAPI?.sync?.removeSessionInvalidatedListener()
     }
   }, [])
 
@@ -155,62 +225,65 @@ export default function App() {
   }
 
   return (
-    <Router>
-      <Routes>
-        {/* Public routes (login/signup) */}
-        <Route element={<PublicRoute />}>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/signup" element={<OwnerSignupPage />} />
-          <Route path="/signup/employee" element={<EmployeeSignupPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        </Route>
+    <ErrorBoundary>
+      <Router>
+        <Routes>
+          {/* Public routes (login/signup) */}
+          <Route element={<PublicRoute />}>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/signup" element={<OwnerSignupPage />} />
+            <Route path="/signup/employee" element={<EmployeeSignupPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          </Route>
 
-        {/* Onboarding wizard (authenticated but not yet onboarded) */}
-        <Route element={<ProtectedRoute />}>
-          <Route path="/onboarding" element={<OnboardingWizard />} />
-        </Route>
+          {/* Onboarding wizard (authenticated but not yet onboarded) */}
+          <Route element={<ProtectedRoute />}>
+            <Route path="/onboarding" element={<OnboardingWizard />} />
+          </Route>
 
-        {/* App entry redirect (checks onboarding status) */}
-        <Route element={<ProtectedRoute />}>
-          <Route path="/app-entry" element={<AppEntryRedirect />} />
-        </Route>
+          {/* App entry redirect (checks onboarding status) */}
+          <Route element={<ProtectedRoute />}>
+            <Route path="/app-entry" element={<AppEntryRedirect />} />
+          </Route>
 
-        {/* Protected routes with layout */}
-        <Route element={<ProtectedRoute />}>
-          <Route element={<AppLayout />}>
-            {/* Employee accessible routes */}
-            <Route path="/sales/new" element={<NewSalePage />} />
-            <Route path="/sales/history" element={<SalesHistoryPage />} />
-            <Route path="/sales/:saleId" element={<SaleDetailsPage />} />
-            <Route path="/inventory/products" element={<ProductsPage />} />
-            <Route path="/inventory/sets" element={<SetsPage />} />
+          {/* Protected routes with layout */}
+          <Route element={<ProtectedRoute />}>
+            <Route element={<AppLayout />}>
+              {/* Employee accessible routes */}
+              <Route path="/sales/new" element={<NewSalePage />} />
+              <Route path="/sales/history" element={<SalesHistoryPage />} />
+              <Route path="/sales/:saleId" element={<SaleDetailsPage />} />
+              <Route path="/inventory/products" element={<ProductsPage />} />
+              <Route path="/inventory/sets" element={<SetsPage />} />
+              <Route path="/catalog" element={<CatalogPage />} />
 
-            {/* Owner only routes */}
-            <Route element={<ProtectedRoute ownerOnly />}>
-              <Route path="/dashboard" element={<DashboardPage />} />
-              <Route path="/inventory/engine-types" element={<EngineTypesPage />} />
-              <Route path="/reconciliation" element={<ReconciliationPage />} />
-              <Route path="/reports" element={<ReportsCenterPage />} />
-              <Route path="/reports/:reportType" element={<ReportDetailPage />} />
-              <Route path="/settings/business" element={<BusinessSettingsPage />} />
-              <Route path="/settings/payment" element={<PaymentSettingsPage />} />
-              <Route path="/settings/employees" element={<EmployeesPage />} />
-              <Route path="/customers" element={<CustomersPage />} />
-              <Route path="/settings/customers" element={<Navigate to="/customers" replace />} />
-              <Route path="/settings/variant-labels" element={<VariantLabelsPage />} />
-              <Route path="/settings/devices" element={<DevicesPage />} />
-              <Route path="/settings/backup" element={<BackupRestorePage />} />
-              <Route path="/settings/reset" element={<ResetPage />} />
+              {/* Owner only routes */}
+              <Route element={<ProtectedRoute ownerOnly />}>
+                <Route path="/dashboard" element={<DashboardPage />} />
+                <Route path="/inventory/engine-types" element={<EngineTypesPage />} />
+                <Route path="/reconciliation" element={<ReconciliationPage />} />
+                <Route path="/reports" element={<ReportsCenterPage />} />
+                <Route path="/reports/:reportType" element={<ReportDetailPage />} />
+                <Route path="/settings/business" element={<BusinessSettingsPage />} />
+                <Route path="/settings/payment" element={<PaymentSettingsPage />} />
+                <Route path="/settings/employees" element={<EmployeesPage />} />
+                <Route path="/customers" element={<CustomersPage />} />
+                <Route path="/settings/customers" element={<Navigate to="/customers" replace />} />
+                <Route path="/settings/variant-labels" element={<VariantLabelsPage />} />
+                <Route path="/settings/devices" element={<DevicesPage />} />
+                <Route path="/settings/backup" element={<BackupRestorePage />} />
+                <Route path="/settings/reset" element={<ResetPage />} />
+              </Route>
             </Route>
           </Route>
-        </Route>
 
-        {/* Redirect root to appropriate page */}
-        <Route path="/" element={<Navigate to="/login" replace />} />
+          {/* Redirect root to appropriate page */}
+          <Route path="/" element={<Navigate to="/login" replace />} />
 
-        {/* Catch all - 404 */}
-        <Route path="*" element={<Navigate to="/login" replace />} />
-      </Routes>
-    </Router>
+          {/* Catch all - 404 */}
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+      </Router>
+    </ErrorBoundary>
   )
 }

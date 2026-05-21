@@ -1,18 +1,18 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Input, Modal } from '@/components/ui'
+import { Button, Card } from '@/components/ui'
 import { query, run } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
 import type { EngineType } from '@/types'
 import { v4 as uuid } from 'uuid'
-import { emitEngineTypeCreated, emitEngineTypeDeactivated, emitProductCreated, emitProductVariantCreated } from '@/lib/sync-events'
+import { emitEngineTypeCreated, emitEngineTypeDeactivated, emitProductCreated, emitProductVariantCreated, emitSetCreated } from '@/lib/sync-events'
+import { EnginePickerModal } from '@/components/EnginePickerModal'
 
 export function EngineTypesPage() {
   const { business } = useAuthStore()
   const [engineTypes, setEngineTypes] = useState<EngineType[]>([])
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [_saving, setSaving] = useState(false)
 
   useEffect(() => {
     loadEngineTypes()
@@ -33,14 +33,13 @@ export function EngineTypesPage() {
     }
   }
 
-  const handleAdd = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!business || !newName.trim()) return
+  const handleAdd = async (engineModel: string, _manufacturer: string) => {
+    if (!business || !engineModel.trim()) return
 
     setSaving(true)
     try {
       const engineId = uuid()
-      const engineName = newName.trim().toUpperCase()
+      const engineName = engineModel.trim().toUpperCase()
       const defaultLabels: Array<{ label: string; numeric: number | null }> = [
         { label: 'STD', numeric: null },
         { label: '0.25', numeric: 0.25 },
@@ -137,14 +136,36 @@ export function EngineTypesPage() {
         }
       }
 
+      // Auto-create Set since both Main and Conrod now exist
+      const setId = uuid()
+      await run(
+        `INSERT INTO sets (id, business_id, engine_type_id, name, price) VALUES (?, ?, ?, ?, 0)`,
+        [setId, business.id, engineId, `${engineName} Set`]
+      )
+      await run(
+        `INSERT INTO set_items (id, set_id, product_id, qty_required) VALUES (?, ?, ?, 1)`,
+        [uuid(), setId, mainProductId]
+      )
+      await run(
+        `INSERT INTO set_items (id, set_id, product_id, qty_required) VALUES (?, ?, ?, 1)`,
+        [uuid(), setId, conrodProductId]
+      )
+
       // Emit sync events
       await emitEngineTypeCreated({ engineTypeId: engineId, businessId: business.id, name: engineName, createdAt: now })
       await emitProductCreated({ productId: mainProductId, businessId: business.id, engineTypeId: engineId, name: `${engineName} Main`, type: 'main', price: 0, costPrice: 0, quantity: 0, isActive: true, createdAt: now })
       await emitProductCreated({ productId: conrodProductId, businessId: business.id, engineTypeId: engineId, name: `${engineName} Conrod`, type: 'conrod', price: 0, costPrice: 0, quantity: 0, isActive: true, createdAt: now })
+      await emitSetCreated({
+        setId, businessId: business.id, engineTypeId: engineId,
+        name: `${engineName} Set`, price: 0,
+        items: [
+          { productId: mainProductId, qtyRequired: 1 },
+          { productId: conrodProductId, qtyRequired: 1 },
+        ],
+        createdAt: now,
+      })
 
       await loadEngineTypes()
-      setShowModal(false)
-      setNewName('')
     } catch (error) {
       console.error('Failed to add engine type:', error)
     } finally {
@@ -219,23 +240,15 @@ export function EngineTypesPage() {
         )}
       </Card>
 
-      <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="Add Engine Type" size="sm">
-        <form onSubmit={handleAdd} className="space-y-4">
-          <Input
-            label="Engine Type Name"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="e.g., 1AZ, 2GR, K24"
-            required
-          />
-          <div className="flex justify-end gap-3">
-            <Button type="button" variant="secondary" onClick={() => setShowModal(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={saving}>Add</Button>
-          </div>
-        </form>
-      </Modal>
+      <EnginePickerModal
+        isOpen={showModal}
+        onClose={() => setShowModal(false)}
+        existingNames={engineTypes.map((e) => e.name)}
+        onSelect={(engineModel, manufacturer) => {
+          handleAdd(engineModel, manufacturer)
+          setShowModal(false)
+        }}
+      />
     </div>
   )
 }

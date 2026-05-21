@@ -305,7 +305,7 @@ export function CustomersScreen({ navigation, route }: any) {
         isActive: true,
         isBlocked: latest.is_blocked === 1,
         updatedAt: now,
-        clientLastSeenUpdatedAt: latest.updated_at || null,
+        clientLastSeenUpdatedAt: now,
       });
       if (outstandingFilterActive && nextBalance <= 0 && outstandingRows.length <= 1) {
         navigation.setParams({ filter: undefined });

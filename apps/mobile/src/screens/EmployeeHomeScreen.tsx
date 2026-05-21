@@ -26,7 +26,7 @@ interface RecentSale {
 }
 
 export function EmployeeHomeScreen({ navigation }: any) {
-  const { businessName, user, business } = useAuth();
+  const { businessName, user, businessId } = useAuth();
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus());
   const [refreshing, setRefreshing] = useState(false);
   const [stats, setStats] = useState<EmployeeStats>({ salesToday: 0, revenueToday: 0, salesThisWeek: 0, lowStockCount: 0 });
@@ -70,10 +70,10 @@ export function EmployeeHomeScreen({ navigation }: any) {
 
       // Get low stock count (only if business is available)
       let lowStockCount = 0;
-      if (business?.id) {
+      if (businessId) {
         const lowStockRows = await query<{ count: number }>(
           'SELECT COUNT(*) as count FROM products WHERE business_id = ? AND is_active = 1 AND quantity < 50 AND quantity >= 0',
-          [business.id]
+          [businessId]
         );
         lowStockCount = lowStockRows[0]?.count || 0;
       }
@@ -100,7 +100,7 @@ export function EmployeeHomeScreen({ navigation }: any) {
       console.error('[EmployeeHome] Failed to load data:', error);
       // Don't throw, just show what we can
     }
-  }, [user, business]);
+  }, [user, businessId]);
 
   const loadStatus = useCallback(() => {
     setSyncStatus(getSyncStatus());

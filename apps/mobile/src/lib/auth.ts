@@ -60,6 +60,9 @@ export async function loginOnline(emailOrPhone: string, password: string): Promi
   }
   ensureDefaultVariantLabelsForBusiness(data.user_profile.business_id);
 
+  // Mark onboarding complete for returning owners (they already set up via server)
+  run('UPDATE businesses SET onboarding_complete = 1 WHERE id = ?', [data.user_profile.business_id]);
+
   // Ensure user exists locally
   const existingUser = getOne('SELECT 1 FROM users WHERE id = ?', [data.user_profile.id]);
   if (!existingUser) {

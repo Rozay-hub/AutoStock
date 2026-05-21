@@ -266,22 +266,6 @@ export function SaleDetailsPage() {
       const customerColumnSet = new Set(customerColumns.map((column) => String(column.name || '')))
       const hasCustomerCreditBalanceColumn = customerColumnSet.has('credit_balance')
       const hasCustomerUpdatedAtColumn = customerColumnSet.has('updated_at')
-      const customerLedgerColumns = hasCustomerLedgerTable ? await query<{ name: string }>('PRAGMA table_info(customer_ledger)') : []
-      const customerLedgerColumnSet = new Set(customerLedgerColumns.map((column) => String(column.name || '')))
-      const hasCustomerLedgerRequiredColumns = [
-        'id',
-        'business_id',
-        'customer_id',
-        'entry_type',
-        'amount',
-        'balance_delta',
-        'balance_after',
-        'reference_type',
-        'reference_id',
-        'note',
-        'created_by',
-        'created_at',
-      ].every((name) => customerLedgerColumnSet.has(name))
 
       const resolveVariantIdForProduct = async (
         productId: string,
