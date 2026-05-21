@@ -351,9 +351,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   actionCard: {
-    width: '48.5%',
+    width: '47%',
     minHeight: 120,
-    minWidth: 150,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,

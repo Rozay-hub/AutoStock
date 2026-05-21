@@ -108,7 +108,7 @@ const styles = StyleSheet.create({
     shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08, shadowRadius: 20, elevation: 4,
   },
-  cardTablet: { width: 560, padding: 36 },
+  cardTablet: { width: '92%', maxWidth: 560, alignSelf: 'center', padding: 36 },
   backBtn: { marginBottom: 8 },
   backText: { color: '#0b6ef9', fontSize: 15, fontWeight: '600' },
   headerArea: { marginBottom: 20 },

@@ -783,7 +783,7 @@ const styles = StyleSheet.create({
   modalContent: { width: '100%', backgroundColor: '#fff', borderRadius: 20, padding: 20, maxHeight: '86%' },
   modalScroll: { maxHeight: '100%' },
   modalScrollContent: { paddingBottom: 12 },
-  modalTablet: { alignSelf: 'center', width: 500 },
+  modalTablet: { alignSelf: 'center', width: '92%', maxWidth: 500 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
   modalClose: { fontSize: 20, color: '#9ca3af', padding: 4 },

@@ -791,7 +791,7 @@ const styles = StyleSheet.create({
   emptySection: { alignItems: 'center', paddingVertical: 12 },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
   modalKeyboardWrap: { flex: 1, width: '100%', justifyContent: 'flex-end' },
-  modalCard: { backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 16, paddingBottom: 20, maxHeight: '85%' },
+  modalCard: { backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 16, paddingBottom: 20, maxHeight: '85%', width: '100%', maxWidth: 640, alignSelf: 'center' },
   modalTitle: { fontSize: 18, fontWeight: '800', color: '#0c1220' },
   modalSubtitle: { fontSize: 12, color: '#6b7280', marginTop: 4, marginBottom: 10 },
   returnList: { maxHeight: 320 },

@@ -501,7 +501,7 @@ const styles = StyleSheet.create({
   emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4, textAlign: 'center' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
   modalContent: { backgroundColor: '#fff', borderRadius: 20, padding: 24, maxHeight: '85%' },
-  modalTablet: { alignSelf: 'center', width: 540 },
+  modalTablet: { alignSelf: 'center', width: '92%', maxWidth: 540 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220', flex: 1 },
   modalClose: { fontSize: 20, color: '#9ca3af', padding: 4 },

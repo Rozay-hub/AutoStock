@@ -151,7 +151,7 @@ const styles = StyleSheet.create({
     shadowRadius: 20,
     elevation: 4,
   },
-  cardTablet: { width: 480, padding: 40 },
+  cardTablet: { width: '92%', maxWidth: 480, alignSelf: 'center', padding: 40 },
   logoArea: { alignItems: 'center', marginBottom: 28 },
   logoBadge: {
     width: 68, height: 68, borderRadius: 20,

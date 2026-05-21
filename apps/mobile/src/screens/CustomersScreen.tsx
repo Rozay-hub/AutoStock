@@ -554,7 +554,7 @@ const styles = StyleSheet.create({
   addBtnText: { color: '#fff', fontWeight: '700' },
   emptyText: { color: '#64748b', textAlign: 'center', paddingVertical: 8 },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'center', padding: 16 },
-  modalBody: { backgroundColor: '#fff', borderRadius: 16, padding: 14 },
+  modalBody: { backgroundColor: '#fff', borderRadius: 16, padding: 14, maxWidth: 520, width: '100%', alignSelf: 'center' },
   modalTitle: { fontSize: 18, fontWeight: '800', color: '#0f172a', marginBottom: 10 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 4 },
   cancelBtn: { backgroundColor: '#e2e8f0', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
