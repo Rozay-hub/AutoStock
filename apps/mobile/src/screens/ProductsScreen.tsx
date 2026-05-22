@@ -14,7 +14,8 @@ import { syncNow } from '../lib/sync-engine';
 
 interface Product {
   id: string; name: string; type: string; price: number; cost_price: number;
-  quantity: number; engine_type_id: string | null; engine_name: string | null; updated_at?: string | null;
+  quantity: number; engine_type_id: string | null; engine_name: string | null;
+  updated_at?: string | null; is_active?: number;
 }
 interface VariantRow {
   variant_id: string;
