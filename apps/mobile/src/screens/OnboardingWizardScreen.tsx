@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView,
-  Alert, KeyboardAvoidingView, Platform, ActivityIndicator,
+  Alert, KeyboardAvoidingView, Platform, ActivityIndicator, useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
@@ -524,14 +524,19 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
   );
 
   const steps = [renderStep0, renderStep1, renderStep2, renderStep3, renderStep4, renderStep5, renderStep6];
+  const { width } = useWindowDimensions();
+  const isTablet = width >= 768;
 
   return (
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={[styles.scrollContent, isTablet && styles.scrollContentTablet]}
+          keyboardShouldPersistTaps="handled"
+        >
           <Text style={styles.brand}>AutoStock</Text>
           {step > 0 && renderProgressBar()}
-          <View style={styles.card}>
+          <View style={[styles.card, isTablet && styles.cardTablet]}>
             {steps[step]()}
           </View>
           {step > 0 && (
@@ -546,8 +551,10 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#EFF6FF' },
   scrollContent: { padding: 20, paddingBottom: 40 },
+  scrollContentTablet: { alignItems: 'center', paddingHorizontal: 40 },
   brand: { fontSize: 24, fontWeight: '700', color: colorTokens.brandPrimary, textAlign: 'center', marginBottom: 16 },
   card: { backgroundColor: '#fff', borderRadius: 16, padding: 20, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 8, elevation: 3 },
+  cardTablet: { width: '100%', maxWidth: 600, alignSelf: 'center' },
   progressRow: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginBottom: 16 },
   progressDot: { width: 28, height: 4, borderRadius: 2, backgroundColor: '#E2E8F0' },
   progressDotActive: { backgroundColor: colorTokens.brandPrimary },

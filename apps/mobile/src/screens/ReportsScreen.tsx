@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   View,
   TextInput,
+  useWindowDimensions,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { query } from '../lib/db';
@@ -51,6 +52,8 @@ const TABLE_ROWS_STEP = 10;
 
 export function ReportsScreen() {
   const { businessId } = useAuth();
+  const { width } = useWindowDimensions();
+  const isTablet = width >= 768;
   const [mode, setMode] = useState<ScreenMode>('center');
   const [selectedType, setSelectedType] = useState<ReportType | null>(null);
   const [filters, setFilters] = useState<ReportFilters>(defaultFilters());
@@ -564,7 +567,7 @@ function looksLikeInternalId(value: string): boolean {
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: colorTokens.surfaceBase },
-  container: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 24, gap: 12 },
+  container: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 24, gap: 12, maxWidth: 900, alignSelf: 'center', width: '100%' },
   backLink: { color: colorTokens.brandPrimary, fontSize: typographyTokens.meta, fontWeight: '700' },
   title: { fontSize: typographyTokens.sectionHeading, color: colorTokens.textPrimary, fontWeight: '700' },
   subtitle: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
@@ -635,7 +638,7 @@ const styles = StyleSheet.create({
   disabledBtn: { opacity: 0.6 },
   kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   kpiCard: {
-    width: '48%',
+    width: '47%',
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
     borderRadius: 12,

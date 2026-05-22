@@ -265,8 +265,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center', alignItems: 'center', padding: 24,
   },
   modalContent: {
-    backgroundColor: '#fff', borderRadius: 24, padding: 28, width: '100%', maxWidth: 360,
-    alignItems: 'center',
+    backgroundColor: '#fff', borderRadius: 24, padding: 28, width: '100%', maxWidth: 480,
+    alignSelf: 'center', alignItems: 'center',
     shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.15, shadowRadius: 24, elevation: 8,
   },
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220', marginBottom: 8 },

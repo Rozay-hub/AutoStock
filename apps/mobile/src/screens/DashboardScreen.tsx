@@ -257,7 +257,7 @@ function QuickActionCard({
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: colorTokens.surfaceBase },
   container: { paddingHorizontal: 24 },
-  containerTablet: { paddingHorizontal: 32 },
+  containerTablet: { paddingHorizontal: 32, maxWidth: 960, alignSelf: 'center', width: '100%' },
   screenHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -324,7 +324,7 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 4 },
   gridTablet: { gap: 16 },
   stat: {
-    width: '48%',
+    width: '47%',
     borderRadius: 16,
     padding: 14,
     minHeight: 108,

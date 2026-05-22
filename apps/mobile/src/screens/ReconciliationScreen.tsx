@@ -632,7 +632,7 @@ const styles = StyleSheet.create({
   // Modal
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
   modalContent: { backgroundColor: '#fff', borderRadius: 20, padding: 24 },
-  modalTablet: { alignSelf: 'center', width: 500 },
+  modalTablet: { alignSelf: 'center', width: '92%', maxWidth: 500 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
   modalClose: { fontSize: 20, color: '#9ca3af', padding: 4 },

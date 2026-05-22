@@ -310,7 +310,7 @@ const styles = StyleSheet.create({
   content: { padding: 20 },
   header: { alignItems: 'center', marginBottom: 24 },
   title: { fontSize: 24, fontWeight: '700', color: '#0f172a', marginTop: 12 },
-  subtitle: { fontSize: 14, color: '#64748b', textAlign: 'center', marginTop: 6, maxWidth: 280 },
+  subtitle: { fontSize: 14, color: '#64748b', textAlign: 'center', marginTop: 6, maxWidth: '85%', alignSelf: 'center' },
   infoCard: {
     backgroundColor: '#fff',
     borderRadius: 16,

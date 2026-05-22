@@ -360,7 +360,7 @@ export function SyncCenterScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colorTokens.surfaceBase },
-  content: { padding: 16, gap: 10 },
+  content: { padding: 16, gap: 10, maxWidth: 800, alignSelf: 'center', width: '100%' },
   title: { fontSize: typographyTokens.sectionHeading, fontWeight: '700', color: colorTokens.textPrimary },
   subtitle: { fontSize: typographyTokens.body, color: colorTokens.textMuted, marginTop: 2, marginBottom: 2 },
   card: {
