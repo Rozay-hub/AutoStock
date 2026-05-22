@@ -3,7 +3,7 @@
     "name": "AutoStock",
     "slug": "autostock-mobile",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "light",
     "splash": {
       "backgroundColor": "#0b6ef9"
@@ -19,7 +19,9 @@
       "adaptiveIcon": {
         "backgroundColor": "#0b6ef9"
       },
-      "package": "com.autostock.mobile"
+      "package": "com.autostock.mobile",
+      "resizeableActivity": true,
+      "allowBackup": true
     },
     "plugins": [
       "expo-asset",
