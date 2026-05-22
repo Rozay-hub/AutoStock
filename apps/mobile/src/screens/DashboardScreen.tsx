@@ -25,8 +25,11 @@ export function DashboardScreen({ navigation }: any) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [employeeBreakdown, setEmployeeBreakdown] = useState<{ name: string; salesCount: number; revenue: number }[]>([]);
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const isTablet = width >= 768;
+  const isLandscape = width > height;
+  const gridCols = width >= 1400 ? 4 : (width >= 1024 && isLandscape) ? 3 : 2;
+  const statW = gridCols === 4 ? '22.5%' : gridCols === 3 ? '31%' : '47%';
 
   const loadData = useCallback(() => {
     if (!businessId) return;
@@ -131,12 +134,16 @@ export function DashboardScreen({ navigation }: any) {
         </View>
       </View>
 
-      <View style={[styles.grid, isTablet && styles.gridTablet]}>
-        <StatCard title="Sales Today" label="Completed sales" value={String(todaySales)} accent={colorTokens.brandPrimary} bg="#eaf2ff" />
-        <StatCard title="Revenue Today" label="Gross revenue" value={formatNaira(todayRevenue)} accent={colorTokens.success} bg="#ecfdf5" />
-        <StatCard title="Profit Today" label="Net profit" value={formatNaira(todayProfit)} accent={colorTokens.success} bg="#ecfdf5" />
-        <StatCard title="Products" label="Active products" value={String(productCount)} accent={colorTokens.brandPrimary} bg="#eef2ff" />
-        <StatCard title="Low Stock" label="Needs restock" value={String(lowStock)} accent={colorTokens.warning} bg="#fffbeb" />
+      <View style={[styles.grid, { gap: gridCols > 2 ? 10 : 12 }]}>
+        {[
+          { title: 'Sales Today', label: 'Completed sales', value: String(todaySales), accent: colorTokens.brandPrimary, bg: '#eaf2ff' },
+          { title: 'Revenue Today', label: 'Gross revenue', value: formatNaira(todayRevenue), accent: colorTokens.success, bg: '#ecfdf5' },
+          { title: 'Profit Today', label: 'Net profit', value: formatNaira(todayProfit), accent: colorTokens.success, bg: '#ecfdf5' },
+          { title: 'Products', label: 'Active products', value: String(productCount), accent: colorTokens.brandPrimary, bg: '#eef2ff' },
+          { title: 'Low Stock', label: 'Needs restock', value: String(lowStock), accent: colorTokens.warning, bg: '#fffbeb' },
+        ].map((card) => (
+          <StatCard key={card.title} {...card} extraStyle={{ width: statW }} />
+        ))}
         <StatCard
           title="Negative Stock"
           label="Needs reconciliation"
@@ -145,6 +152,7 @@ export function DashboardScreen({ navigation }: any) {
           bg="#fef2f2"
           onPress={negativeStock > 0 ? () => navigation.navigate('Reconciliation') : undefined}
           dimmed={negativeStock === 0}
+          extraStyle={{ width: statW }}
         />
       </View>
 
@@ -202,6 +210,7 @@ function StatCard({
   bg,
   onPress,
   dimmed,
+  extraStyle,
 }: {
   title: string;
   label: string;
@@ -210,8 +219,9 @@ function StatCard({
   bg: string;
   onPress?: () => void;
   dimmed?: boolean;
+  extraStyle?: object;
 }) {
-  const cardStyle = [styles.stat, { backgroundColor: bg }, dimmed && styles.statDimmed];
+  const cardStyle = [styles.stat, { backgroundColor: bg }, dimmed && styles.statDimmed, extraStyle];
 
   if (onPress) {
     return (
@@ -256,8 +266,8 @@ function QuickActionCard({
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: colorTokens.surfaceBase },
-  container: { paddingHorizontal: 24 },
-  containerTablet: { paddingHorizontal: 32, maxWidth: 960, alignSelf: 'center', width: '100%' },
+  container: { paddingHorizontal: 16 },
+  containerTablet: { paddingHorizontal: 28 },
   screenHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -324,7 +334,7 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 4 },
   gridTablet: { gap: 16 },
   stat: {
-    width: '47%',
+    width: '47%',  // overridden inline via statW
     borderRadius: 16,
     padding: 14,
     minHeight: 108,

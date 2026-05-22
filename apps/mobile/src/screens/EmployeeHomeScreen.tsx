@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
@@ -27,6 +27,11 @@ interface RecentSale {
 
 export function EmployeeHomeScreen({ navigation }: any) {
   const { businessName, user, businessId } = useAuth();
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
+  const isTablet = width >= 768;
+  const gridCols = (isTablet && isLandscape) || width >= 1024 ? 4 : isTablet ? 2 : 2;
+  const cardW = gridCols === 4 ? '22.5%' : '47%';
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus());
   const [refreshing, setRefreshing] = useState(false);
   const [stats, setStats] = useState<EmployeeStats>({ salesToday: 0, revenueToday: 0, salesThisWeek: 0, lowStockCount: 0 });
@@ -185,10 +190,10 @@ export function EmployeeHomeScreen({ navigation }: any) {
 
       {/* Quick Actions */}
       <Text style={styles.sectionTitle}>Quick Actions</Text>
-      <View style={styles.quickGrid}>
-        <QuickAction icon="add-circle-outline" title="New Sale" subtitle="Create a sale" onPress={openNewSale} primary />
-        <QuickAction icon="search-outline" title="Products" subtitle="Search stock" onPress={openProducts} />
-        <QuickAction icon="receipt-outline" title="My Sales" subtitle="View history" onPress={openMySales} />
+      <View style={[styles.quickGrid, { gap: gridCols > 2 ? 10 : 12 }]}>
+        <QuickAction icon="add-circle-outline" title="New Sale" subtitle="Create a sale" onPress={openNewSale} primary cardWidth={cardW} />
+        <QuickAction icon="search-outline" title="Products" subtitle="Search stock" onPress={openProducts} cardWidth={cardW} />
+        <QuickAction icon="receipt-outline" title="My Sales" subtitle="View history" onPress={openMySales} cardWidth={cardW} />
       </View>
 
       {/* Recent Sales */}
@@ -238,16 +243,18 @@ function QuickAction({
   subtitle,
   onPress,
   primary,
+  cardWidth,
 }: {
   icon: IoniconName;
   title: string;
   subtitle: string;
   onPress: () => void;
   primary?: boolean;
+  cardWidth?: string;
 }) {
   return (
     <TouchableOpacity
-      style={[styles.actionCard, primary && styles.actionCardPrimary]}
+      style={[styles.actionCard, primary && styles.actionCardPrimary, cardWidth ? { width: cardWidth as any } : null]}
       onPress={onPress}
       activeOpacity={0.8}
     >

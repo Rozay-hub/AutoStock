@@ -178,9 +178,11 @@ function SyncTopBar({
 
 function MainTabs() {
   const { user } = useAuth();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isTablet = width >= 768;
+  const isLandscape = width > height;
+  const isPhoneLandscape = isLandscape && !isTablet;
   const [syncStatus, setSyncStatus] = React.useState<SyncStatus>(getSyncStatus());
   const [showSyncedPulse, setShowSyncedPulse] = React.useState(false);
   const pulseTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -247,8 +249,8 @@ function MainTabs() {
 
   const labelStyle = isTablet ? styles.tabLabelTablet : styles.tabLabelPhone;
   const headerTitleStyle = isTablet ? styles.headerTitleTablet : styles.headerTitlePhone;
-  const tabBarBaseStyle = isTablet ? styles.tabBarTablet : styles.tabBarPhone;
-  const tabBarStyle = [tabBarBaseStyle, { paddingBottom: Math.max(8, insets.bottom), paddingHorizontal: 10 }];
+  const tabBarBaseStyle = isTablet ? styles.tabBarTablet : isPhoneLandscape ? styles.tabBarLandscape : styles.tabBarPhone;
+  const tabBarStyle = [tabBarBaseStyle, { paddingBottom: Math.max(isPhoneLandscape ? 2 : 8, insets.bottom), paddingHorizontal: isPhoneLandscape ? 16 : 10 }];
 
   return (
     <View style={styles.tabsShell}>
@@ -265,6 +267,7 @@ function MainTabs() {
             tabBarStyle,
             tabBarItemStyle: styles.tabBarItem,
             tabBarHideOnKeyboard: true,
+            tabBarShowLabel: !isPhoneLandscape,
             headerStyle: NAV_HEADER_STYLE,
             headerStatusBarHeight: 0,
             headerTitleStyle,
@@ -511,6 +514,15 @@ const styles = StyleSheet.create({
     height: Platform.OS === 'android' ? 86 : 92,
     paddingTop: 8,
     paddingBottom: Platform.OS === 'android' ? 10 : 12,
+    backgroundColor: colorTokens.panelSurface,
+    borderTopWidth: 1,
+    borderTopColor: colorTokens.borderDefault,
+    elevation: 6,
+  },
+  tabBarLandscape: {
+    height: Platform.OS === 'android' ? 52 : 56,
+    paddingTop: 4,
+    paddingBottom: 4,
     backgroundColor: colorTokens.panelSurface,
     borderTopWidth: 1,
     borderTopColor: colorTokens.borderDefault,
