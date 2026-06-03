@@ -695,6 +695,26 @@ export class SyncService {
       return;
     }
 
+    if (eventType === 'USER_UPDATED') {
+      const targetUserId = String(payload?.user_id || '').trim();
+      if (!targetUserId) return;
+
+      // Users may only update their own profile
+      if (targetUserId !== userId) {
+        throw new ForbiddenException('You can only update your own profile');
+      }
+
+      const updates: Record<string, any> = {};
+      if (payload?.full_name) updates.full_name = String(payload.full_name).trim();
+      if (payload?.email !== undefined) updates.email = payload.email ? String(payload.email).trim() : null;
+      if (payload?.phone !== undefined) updates.phone = payload.phone ? String(payload.phone).trim() : null;
+
+      if (Object.keys(updates).length > 0) {
+        await this.userRepo.update({ id: targetUserId, business_id: businessId }, updates);
+      }
+      return;
+    }
+
     if (eventType !== 'EMPLOYEE_DEACTIVATED' && eventType !== 'EMPLOYEE_REACTIVATED') {
       return;
     }

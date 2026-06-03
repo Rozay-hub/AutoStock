@@ -100,6 +100,16 @@ export class ResetPasswordDto {
   new_password!: string;
 }
 
+export class AdminResetEmployeePasswordDto {
+  @IsString()
+  @IsNotEmpty()
+  user_id!: string;
+
+  @IsString()
+  @MinLength(6)
+  new_password!: string;
+}
+
 export class RevokeDeviceDto {
   @IsString()
   @IsNotEmpty()

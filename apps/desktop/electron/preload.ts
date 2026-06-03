@@ -102,6 +102,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getCached: () => ipcRenderer.invoke('auth:cached'),
     restoreSession: () => ipcRenderer.invoke('auth:restore-session'),
     logout: () => ipcRenderer.invoke('auth:logout'),
+    adminResetEmployeePassword: (params: { userId: string; newPassword: string }) =>
+      ipcRenderer.invoke('auth:admin-reset-employee-password', params),
   },
 
   invites: {
@@ -210,6 +212,7 @@ declare global {
         getCached: () => Promise<{ success: boolean; data?: any; error?: string }>
         restoreSession: () => Promise<{ success: boolean; data?: { restored: boolean }; error?: string }>
         logout: () => Promise<{ success: boolean; error?: string }>
+        adminResetEmployeePassword: (params: { userId: string; newPassword: string }) => Promise<{ success: boolean; data?: any; error?: string }>
       }
       invites: {
         generateOnline: () => Promise<{ success: boolean; data?: any; error?: string }>

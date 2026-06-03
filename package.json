@@ -7,8 +7,12 @@
     "packages/*",
     "apps/desktop",
     "apps/api",
-    "apps/web"
+    "apps/web",
+    "apps/mobile"
   ],
+  "devDependencies": {
+    "expo": "~54.0.33"
+  },
   "scripts": {
     "dev:web": "npm run dev -w apps/web",
     "build:web": "npm run build -w apps/web",

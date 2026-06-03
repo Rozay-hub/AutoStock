@@ -1,0 +1,28 @@
+# EAS Build ignore - reduce archive size for mobile builds
+# node_modules excluded - EAS runs npm ci from package-lock.json
+
+# Node modules (reinstalled on server)
+node_modules/
+apps/mobile/node_modules/
+
+# Other apps not needed for mobile build
+apps/desktop/
+apps/web/
+apps/api/
+
+# Git history
+.git/
+
+# Log files
+*.log
+
+# Build cache
+apps/mobile/dist-export/
+apps/mobile/.expo/
+apps/mobile/android/.gradle/
+apps/mobile/android/app/build/
+
+# Docs
+CODE_REVIEW_FINDINGS.md
+EMPLOYEE_CODE_REVIEW.md
+TEST_EXECUTION_REPORT.md

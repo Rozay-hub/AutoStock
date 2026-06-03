@@ -3,7 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuthService } from './auth.service';
-import { LoginDto, RefreshDto, RegisterDto, OwnerRegisterDto, RevokeDeviceDto, ForgotPasswordDto, ResetPasswordDto } from './auth.dto';
+import { LoginDto, RefreshDto, RegisterDto, OwnerRegisterDto, RevokeDeviceDto, ForgotPasswordDto, ResetPasswordDto, AdminResetEmployeePasswordDto } from './auth.dto';
 import { InviteCodeEntity } from '../entities';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 
@@ -71,6 +71,14 @@ export class AuthController {
   @Post('reset-password')
   async resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto.token, dto.new_password);
+  }
+
+  // Owner resets an employee's password (5 attempts per 15 min per IP)
+  @Throttle({ default: { limit: 5, ttl: 900000 } })
+  @Post('admin-reset-employee-password')
+  @UseGuards(JwtAuthGuard)
+  async adminResetEmployeePassword(@Request() req: any, @Body() dto: AdminResetEmployeePasswordDto) {
+    return this.authService.adminResetEmployeePassword(req.user.id, dto.user_id, dto.new_password);
   }
 
   @Get('me')

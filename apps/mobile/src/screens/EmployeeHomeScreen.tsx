@@ -1,5 +1,8 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import {
+  Alert, RefreshControl, ScrollView, StyleSheet, Text,
+  TouchableOpacity, View, useWindowDimensions,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
@@ -25,6 +28,14 @@ interface RecentSale {
   payment_method: string;
 }
 
+function getGreeting(name: string): string {
+  const hour = new Date().getHours();
+  const first = name.split(' ')[0];
+  if (hour < 12) return `Good morning, ${first}`;
+  if (hour < 17) return `Good afternoon, ${first}`;
+  return `Good evening, ${first}`;
+}
+
 export function EmployeeHomeScreen({ navigation }: any) {
   const { businessName, user, businessId } = useAuth();
   const { width, height } = useWindowDimensions();
@@ -34,15 +45,13 @@ export function EmployeeHomeScreen({ navigation }: any) {
   const cardW = gridCols === 4 ? '22.5%' : '47%';
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus());
   const [refreshing, setRefreshing] = useState(false);
-  const [stats, setStats] = useState<EmployeeStats>({ salesToday: 0, revenueToday: 0, salesThisWeek: 0, lowStockCount: 0 });
+  const [stats, setStats] = useState<EmployeeStats>({
+    salesToday: 0, revenueToday: 0, salesThisWeek: 0, lowStockCount: 0,
+  });
   const [recentSales, setRecentSales] = useState<RecentSale[]>([]);
 
   const loadData = useCallback(async () => {
-    if (!user) {
-      console.log('[EmployeeHome] No user, skipping data load');
-      return;
-    }
-
+    if (!user) return;
     try {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
@@ -53,13 +62,10 @@ export function EmployeeHomeScreen({ navigation }: any) {
       weekAgo.setHours(0, 0, 0, 0);
       const weekIso = weekAgo.toISOString();
 
-      // Get employee's sales stats
       const salesTodayRows = await query<{ count: number; total: number }>(
         'SELECT COUNT(*) as count, COALESCE(SUM(total), 0) as total FROM sales WHERE created_by = ? AND created_at >= ?',
         [user.id, todayIso]
       );
-
-      // Get returns for employee's sales today
       const returnsTodayRows = await query<{ total_refund: number }>(
         `SELECT COALESCE(SUM(sr.total_refund), 0) as total_refund
          FROM sale_returns sr
@@ -67,13 +73,11 @@ export function EmployeeHomeScreen({ navigation }: any) {
          WHERE s.created_by = ? AND s.created_at >= ?`,
         [user.id, todayIso]
       );
-
       const salesWeekRows = await query<{ count: number }>(
         'SELECT COUNT(*) as count FROM sales WHERE created_by = ? AND created_at >= ?',
         [user.id, weekIso]
       );
 
-      // Get low stock count (only if business is available)
       let lowStockCount = 0;
       if (businessId) {
         const lowStockRows = await query<{ count: number }>(
@@ -83,40 +87,32 @@ export function EmployeeHomeScreen({ navigation }: any) {
         lowStockCount = lowStockRows[0]?.count || 0;
       }
 
-      // Get recent sales
       const recentSalesRows = await query<RecentSale>(
-        'SELECT id, customer_name, total as total_amount, created_at, payment_method FROM sales WHERE created_by = ? ORDER BY created_at DESC LIMIT 3',
+        'SELECT id, customer_name, total as total_amount, created_at, payment_method FROM sales WHERE created_by = ? ORDER BY created_at DESC LIMIT 5',
         [user.id]
       );
 
       const grossRevenue = salesTodayRows[0]?.total || 0;
       const totalReturns = returnsTodayRows[0]?.total_refund || 0;
-      const netRevenue = Math.max(0, grossRevenue - totalReturns);
 
       setStats({
         salesToday: salesTodayRows[0]?.count || 0,
-        revenueToday: netRevenue,
+        revenueToday: Math.max(0, grossRevenue - totalReturns),
         salesThisWeek: salesWeekRows[0]?.count || 0,
         lowStockCount,
       });
-
       setRecentSales(recentSalesRows);
     } catch (error) {
       console.error('[EmployeeHome] Failed to load data:', error);
-      // Don't throw, just show what we can
     }
   }, [user, businessId]);
 
-  const loadStatus = useCallback(() => {
-    setSyncStatus(getSyncStatus());
-  }, []);
+  const loadStatus = useCallback(() => setSyncStatus(getSyncStatus()), []);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadStatus();
-      loadData();
-    }, [loadStatus, loadData])
-  );
+  useFocusEffect(useCallback(() => {
+    loadStatus();
+    loadData();
+  }, [loadStatus, loadData]));
 
   const handleSync = async () => {
     const result = await syncNow({ reason: 'manual', forcePull: true });
@@ -133,67 +129,70 @@ export function EmployeeHomeScreen({ navigation }: any) {
     setRefreshing(false);
   };
 
-  const openCustomers = () => {
-    navigation.navigate('Customers');
-  };
-
-  const openOutstandingCredit = () => {
-    navigation.navigate('Customers', { filter: 'outstanding-credit' });
-  };
-
-  const openNewSale = () => {
-    navigation.navigate('NewSale');
-  };
-
-  const openProducts = () => {
-    navigation.navigate('Products');
-  };
-
-  const openMySales = () => {
-    navigation.navigate('History', { filterByEmployee: true });
-  };
-
-  const openSaleDetail = (saleId: string) => {
-    navigation.navigate('SaleDetail', { saleId });
-  };
+  const syncDotColor = syncStatus.pendingCount > 0 ? colorTokens.warning : colorTokens.success;
 
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={[styles.container, { paddingTop: 16, paddingBottom: 40 }]}
+      contentContainerStyle={[styles.container, isTablet && { paddingHorizontal: 32 }]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colorTokens.brandPrimary]} />}
     >
+      {/* Header */}
       <View style={styles.headerRow}>
-        <Text style={styles.title}>Employee Dashboard</Text>
-        <View style={styles.syncPill}>
-          <View style={[styles.syncPillDot, { backgroundColor: syncStatus.pendingCount > 0 ? colorTokens.warning : colorTokens.success }]} />
-          <Text style={styles.syncPillText}>{syncStatus.pendingCount > 0 ? `${syncStatus.pendingCount} pending` : 'Synced'}</Text>
+        <View style={styles.headerLeft}>
+          <Text style={styles.greeting}>{getGreeting(user?.full_name || 'there')}</Text>
+          <Text style={styles.businessName}>{businessName || 'My Business'}</Text>
         </View>
+        <TouchableOpacity style={styles.syncPill} onPress={handleSync} activeOpacity={0.7}>
+          <View style={[styles.syncDot, { backgroundColor: syncDotColor }]} />
+          <Text style={styles.syncText}>
+            {syncStatus.pendingCount > 0 ? `${syncStatus.pendingCount} pending` : 'Synced'}
+          </Text>
+        </TouchableOpacity>
       </View>
-      <Text style={styles.subtitle}>{businessName || 'My Business'}</Text>
 
-      {/* Stats Row */}
+      {/* Primary CTA */}
+      <TouchableOpacity
+        style={styles.newSaleBtn}
+        onPress={() => navigation.navigate('NewSale')}
+        activeOpacity={0.85}
+      >
+        <Ionicons name="add-circle" size={26} color="#fff" />
+        <Text style={styles.newSaleBtnText}>New Sale</Text>
+        <Ionicons name="chevron-forward" size={20} color="rgba(255,255,255,0.7)" style={styles.newSaleChevron} />
+      </TouchableOpacity>
+
+      {/* Stats */}
       <View style={styles.statsRow}>
-        <View style={styles.statCard}>
-          <Text style={styles.statValue}>{stats.salesToday}</Text>
-          <Text style={styles.statLabel}>Sales Today</Text>
-        </View>
-        <View style={styles.statCard}>
-          <Text style={styles.statValue}>{formatNaira(stats.revenueToday)}</Text>
-          <Text style={styles.statLabel}>Revenue Today</Text>
-        </View>
-        <View style={styles.statCard}>
-          <Text style={styles.statValue}>{stats.salesThisWeek}</Text>
-          <Text style={styles.statLabel}>This Week</Text>
-        </View>
+        <StatCard
+          icon="receipt-outline"
+          value={String(stats.salesToday)}
+          label="Sales Today"
+          color={colorTokens.brandPrimary}
+          width={cardW}
+        />
+        <StatCard
+          icon="cash-outline"
+          value={formatNaira(stats.revenueToday)}
+          label="Revenue Today"
+          color="#10b981"
+          width={cardW}
+        />
+        <StatCard
+          icon="bar-chart-outline"
+          value={String(stats.salesThisWeek)}
+          label="This Week"
+          color="#8b5cf6"
+          width={cardW}
+        />
       </View>
 
       {/* Quick Actions */}
-      <Text style={styles.sectionTitle}>Quick Actions</Text>
-      <View style={[styles.quickGrid, { gap: gridCols > 2 ? 10 : 12 }]}>
-        <QuickAction icon="add-circle-outline" title="New Sale" subtitle="Create a sale" onPress={openNewSale} primary cardWidth={cardW} />
-        <QuickAction icon="search-outline" title="Products" subtitle="Search stock" onPress={openProducts} cardWidth={cardW} />
-        <QuickAction icon="receipt-outline" title="My Sales" subtitle="View history" onPress={openMySales} cardWidth={cardW} />
+      <Text style={styles.sectionTitle}>Quick Access</Text>
+      <View style={[styles.quickRow, { gap: 10 }]}>
+        <QuickAction icon="cube-outline" label="Products" onPress={() => navigation.navigate('Products')} cardWidth={cardW} />
+        <QuickAction icon="receipt-outline" label="My Sales" onPress={() => navigation.navigate('History', { filterByEmployee: true })} cardWidth={cardW} />
+        <QuickAction icon="people-outline" label="Customers" onPress={() => navigation.navigate('Customers')} cardWidth={cardW} />
       </View>
 
       {/* Recent Sales */}
@@ -201,16 +200,26 @@ export function EmployeeHomeScreen({ navigation }: any) {
         <>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Recent Sales</Text>
-            <TouchableOpacity onPress={openMySales}>
-              <Text style={styles.seeAllLink}>See all</Text>
+            <TouchableOpacity onPress={() => navigation.navigate('History', { filterByEmployee: true })}>
+              <Text style={styles.seeAll}>See all</Text>
             </TouchableOpacity>
           </View>
           {recentSales.map((sale) => (
-            <TouchableOpacity key={sale.id} style={styles.saleCard} onPress={() => openSaleDetail(sale.id)} activeOpacity={0.7}>
-              <View style={styles.saleCardLeft}>
-                <Text style={styles.saleCustomer}>{sale.customer_name || 'Walk-in Customer'}</Text>
+            <TouchableOpacity
+              key={sale.id}
+              style={styles.saleRow}
+              onPress={() => navigation.navigate('SaleDetail', { saleId: sale.id })}
+              activeOpacity={0.7}
+            >
+              <View style={styles.saleIconShell}>
+                <Ionicons name="receipt-outline" size={16} color={colorTokens.brandPrimary} />
+              </View>
+              <View style={styles.saleInfo}>
+                <Text style={styles.saleName}>{sale.customer_name || 'Walk-in Customer'}</Text>
                 <Text style={styles.saleMeta}>
-                  {new Date(sale.created_at).toLocaleDateString('en-NG', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · {sale.payment_method}
+                  {new Date(sale.created_at).toLocaleDateString('en-NG', {
+                    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+                  })} · {sale.payment_method}
                 </Text>
               </View>
               <Text style={styles.saleAmount}>{formatNaira(sale.total_amount)}</Text>
@@ -219,252 +228,200 @@ export function EmployeeHomeScreen({ navigation }: any) {
         </>
       )}
 
+      {recentSales.length === 0 && (
+        <View style={styles.emptyState}>
+          <Ionicons name="receipt-outline" size={40} color={colorTokens.textDim} />
+          <Text style={styles.emptyText}>No sales yet today</Text>
+          <Text style={styles.emptySubtext}>Tap "New Sale" to record your first sale</Text>
+        </View>
+      )}
+
       {/* Low Stock Alert */}
       {stats.lowStockCount > 0 && (
-        <TouchableOpacity style={styles.alertCard} onPress={openProducts} activeOpacity={0.8}>
-          <View style={styles.alertIconShell}>
-            <Ionicons name="warning-outline" size={18} color={colorTokens.warning} />
+        <TouchableOpacity style={styles.alertCard} onPress={() => navigation.navigate('Products')} activeOpacity={0.8}>
+          <View style={styles.alertIcon}>
+            <Ionicons name="warning-outline" size={18} color="#d97706" />
           </View>
-          <View style={styles.alertContent}>
+          <View style={styles.alertInfo}>
             <Text style={styles.alertTitle}>{stats.lowStockCount} Low Stock Items</Text>
-            <Text style={styles.alertSubtitle}>Products running low</Text>
+            <Text style={styles.alertSub}>Tap to view affected products</Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color={colorTokens.textMuted} />
+          <Ionicons name="chevron-forward" size={18} color={colorTokens.textMuted} />
         </TouchableOpacity>
       )}
 
+      <View style={{ height: 32 }} />
     </ScrollView>
   );
 }
 
-function QuickAction({
-  icon,
-  title,
-  subtitle,
-  onPress,
-  primary,
-  cardWidth,
+function StatCard({
+  icon, value, label, color, width,
 }: {
-  icon: IoniconName;
-  title: string;
-  subtitle: string;
-  onPress: () => void;
-  primary?: boolean;
-  cardWidth?: string;
+  icon: IoniconName; value: string; label: string; color: string; width: string;
+}) {
+  return (
+    <View style={[styles.statCard, { width: width as any }]}>
+      <View style={[styles.statIconShell, { backgroundColor: color + '18' }]}>
+        <Ionicons name={icon} size={16} color={color} />
+      </View>
+      <Text style={[styles.statValue, { color }]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
+}
+
+function QuickAction({
+  icon, label, onPress, cardWidth,
+}: {
+  icon: IoniconName; label: string; onPress: () => void; cardWidth: string;
 }) {
   return (
     <TouchableOpacity
-      style={[styles.actionCard, primary && styles.actionCardPrimary, cardWidth ? { width: cardWidth as any } : null]}
+      style={[styles.quickCard, { width: cardWidth as any }]}
       onPress={onPress}
-      activeOpacity={0.8}
+      activeOpacity={0.75}
     >
-      <View style={[styles.actionIconShell, primary && styles.actionIconShellPrimary]}>
-        <Ionicons name={icon} size={20} color={primary ? '#ffffff' : colorTokens.brandPrimary} style={styles.actionIcon} />
+      <View style={styles.quickIconShell}>
+        <Ionicons name={icon} size={20} color={colorTokens.brandPrimary} />
       </View>
-      <Text style={[styles.actionTitle, primary && styles.actionTitlePrimary]}>{title}</Text>
-      <Text style={[styles.actionSubtitle, primary && styles.actionSubtitlePrimary]}>{subtitle}</Text>
+      <Text style={styles.quickLabel}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: colorTokens.surfaceBg },
-  container: { paddingHorizontal: 24 },
+  container: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 40 },
+
+  // Header
   headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row', alignItems: 'flex-start',
+    justifyContent: 'space-between', marginBottom: 20,
   },
-  title: {
-    fontSize: typographyTokens.sectionHeading,
-    fontWeight: '700',
-    color: colorTokens.textPrimary,
+  headerLeft: { flex: 1, marginRight: 12 },
+  greeting: {
+    fontSize: 22, fontWeight: '800', color: colorTokens.textPrimary, letterSpacing: -0.5,
+  },
+  businessName: {
+    fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 3, fontWeight: '500',
   },
   syncPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
     backgroundColor: colorTokens.panelSurface,
-    borderWidth: 1,
-    borderColor: colorTokens.borderDefault,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    borderWidth: 1, borderColor: colorTokens.borderDefault,
+    borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6,
   },
-  syncPillDot: { width: 8, height: 8, borderRadius: 4 },
-  syncPillText: {
-    fontSize: typographyTokens.meta,
-    fontWeight: '700',
-    color: colorTokens.textPrimary,
-  },
-  subtitle: {
-    fontSize: typographyTokens.body,
-    color: colorTokens.textMuted,
-    marginTop: 4,
-    marginBottom: 16,
-    fontWeight: '500',
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: 12,
+  syncDot: { width: 8, height: 8, borderRadius: 4 },
+  syncText: { fontSize: 11, fontWeight: '700', color: colorTokens.textPrimary },
+
+  // New Sale CTA
+  newSaleBtn: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: colorTokens.brandPrimary,
+    borderRadius: 16, paddingVertical: 18, paddingHorizontal: 20,
     marginBottom: 20,
+    shadowColor: colorTokens.brandPrimary, shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3, shadowRadius: 10, elevation: 6,
+  },
+  newSaleBtnText: {
+    fontSize: 17, fontWeight: '800', color: '#fff', marginLeft: 10, flex: 1,
+  },
+  newSaleChevron: { marginLeft: 'auto' },
+
+  // Stats
+  statsRow: {
+    flexDirection: 'row', gap: 10, marginBottom: 24, flexWrap: 'wrap',
   },
   statCard: {
-    flex: 1,
+    flex: 1, minWidth: 90,
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colorTokens.borderDefault,
-    paddingVertical: 16,
-    paddingHorizontal: 12,
-    alignItems: 'center',
+    borderRadius: 14, borderWidth: 1, borderColor: colorTokens.borderDefault,
+    paddingVertical: 14, paddingHorizontal: 12,
+  },
+  statIconShell: {
+    width: 30, height: 30, borderRadius: 8,
+    alignItems: 'center', justifyContent: 'center', marginBottom: 8,
   },
   statValue: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: colorTokens.brandPrimary,
-    marginBottom: 4,
+    fontSize: 18, fontWeight: '800', marginBottom: 2,
   },
   statLabel: {
-    fontSize: typographyTokens.meta,
-    color: colorTokens.textMuted,
-    fontWeight: '600',
-    textAlign: 'center',
+    fontSize: 11, color: colorTokens.textMuted, fontWeight: '600',
   },
-  quickGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 12,
-    marginBottom: 20,
-  },
+
+  // Quick actions
   sectionTitle: {
-    fontSize: typographyTokens.heading,
-    fontWeight: '700',
-    color: colorTokens.textPrimary,
-    marginTop: 4,
-    marginBottom: 12,
+    fontSize: typographyTokens.heading, fontWeight: '700',
+    color: colorTokens.textPrimary, marginBottom: 10,
   },
   sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 4,
-    marginBottom: 12,
+    flexDirection: 'row', alignItems: 'center',
+    justifyContent: 'space-between', marginBottom: 10, marginTop: 4,
   },
-  seeAllLink: {
-    fontSize: typographyTokens.body,
-    color: colorTokens.brandPrimary,
-    fontWeight: '600',
+  seeAll: { fontSize: typographyTokens.body, color: colorTokens.brandPrimary, fontWeight: '600' },
+  quickRow: {
+    flexDirection: 'row', flexWrap: 'wrap', marginBottom: 24,
   },
-  actionCard: {
-    width: '47%',
-    minHeight: 120,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colorTokens.borderDefault,
+  quickCard: {
     backgroundColor: colorTokens.panelSurface,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
+    borderRadius: 14, borderWidth: 1, borderColor: colorTokens.borderDefault,
+    paddingVertical: 14, paddingHorizontal: 12,
+    alignItems: 'center', gap: 6,
   },
-  actionCardPrimary: {
-    backgroundColor: colorTokens.brandPrimary,
-    borderColor: colorTokens.brandPrimary,
+  quickIconShell: {
+    width: 42, height: 42, borderRadius: 12, backgroundColor: '#eaf2ff',
+    alignItems: 'center', justifyContent: 'center',
   },
-  actionIconShell: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#eaf2ff',
+  quickLabel: {
+    fontSize: 12, fontWeight: '700', color: colorTokens.textPrimary, textAlign: 'center',
   },
-  actionIconShellPrimary: {
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-  },
-  actionIcon: { marginTop: 1 },
-  actionTitle: {
-    marginTop: 8,
-    fontSize: typographyTokens.body,
-    fontWeight: '700',
-    color: colorTokens.textPrimary,
-  },
-  actionTitlePrimary: {
-    color: '#ffffff',
-  },
-  actionSubtitle: {
-    marginTop: 2,
-    fontSize: typographyTokens.meta,
-    color: colorTokens.textMuted,
-  },
-  actionSubtitlePrimary: {
-    color: 'rgba(255, 255, 255, 0.8)',
-  },
-  saleCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colorTokens.panelSurface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colorTokens.borderDefault,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    marginBottom: 8,
-  },
-  saleCardLeft: {
-    flex: 1,
-  },
-  saleCustomer: {
-    fontSize: typographyTokens.body,
-    fontWeight: '600',
-    color: colorTokens.textPrimary,
-    marginBottom: 4,
-  },
-  saleMeta: {
-    fontSize: typographyTokens.meta,
-    color: colorTokens.textMuted,
-  },
-  saleAmount: {
-    fontSize: typographyTokens.body,
-    fontWeight: '700',
-    color: colorTokens.brandPrimary,
-    marginLeft: 12,
-  },
-  alertCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#fffbeb',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#fef3c7',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    marginTop: 12,
-  },
-  alertIconShell: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fef3c7',
-    marginRight: 12,
-  },
-  alertContent: {
-    flex: 1,
-  },
-  alertTitle: {
-    fontSize: typographyTokens.body,
-    fontWeight: '700',
-    color: colorTokens.textPrimary,
-    marginBottom: 2,
-  },
-  alertSubtitle: {
-    fontSize: typographyTokens.meta,
-    color: colorTokens.textMuted,
-  },
-});
 
+  // Recent sales
+  saleRow: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: colorTokens.panelSurface,
+    borderRadius: 12, borderWidth: 1, borderColor: colorTokens.borderDefault,
+    paddingHorizontal: 14, paddingVertical: 12, marginBottom: 8,
+  },
+  saleIconShell: {
+    width: 34, height: 34, borderRadius: 10, backgroundColor: '#eaf2ff',
+    alignItems: 'center', justifyContent: 'center', marginRight: 12,
+  },
+  saleInfo: { flex: 1 },
+  saleName: { fontSize: typographyTokens.body, fontWeight: '600', color: colorTokens.textPrimary },
+  saleMeta: { fontSize: 11, color: colorTokens.textMuted, marginTop: 2 },
+  saleAmount: {
+    fontSize: typographyTokens.body, fontWeight: '800',
+    color: colorTokens.brandPrimary, marginLeft: 10,
+  },
+
+  // Empty state
+  emptyState: {
+    alignItems: 'center', paddingVertical: 40, paddingHorizontal: 24,
+    marginBottom: 16,
+  },
+  emptyText: {
+    fontSize: typographyTokens.heading, fontWeight: '700',
+    color: colorTokens.textMuted, marginTop: 12,
+  },
+  emptySubtext: {
+    fontSize: typographyTokens.meta, color: colorTokens.textDim,
+    marginTop: 6, textAlign: 'center',
+  },
+
+  // Alert
+  alertCard: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: '#fffbeb', borderRadius: 12,
+    borderWidth: 1, borderColor: '#fde68a',
+    paddingHorizontal: 14, paddingVertical: 12, marginTop: 8,
+  },
+  alertIcon: {
+    width: 34, height: 34, borderRadius: 10, backgroundColor: '#fef3c7',
+    alignItems: 'center', justifyContent: 'center', marginRight: 12,
+  },
+  alertInfo: { flex: 1 },
+  alertTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: '#92400e' },
+  alertSub: { fontSize: 11, color: '#b45309', marginTop: 2 },
+});

@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import {
-  View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, useWindowDimensions,
+  View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView,
+  useWindowDimensions, Modal, TextInput, ActivityIndicator,
+  KeyboardAvoidingView, Platform,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { getOne, query, run, generateUUID } from '../lib/db';
-import { emitInventoryResetApplied } from '../lib/sync-events';
+import { emitInventoryResetApplied, emitUserUpdated } from '../lib/sync-events';
 
 export function SettingsScreen({ navigation }: any) {
   const { user, businessId, businessName, isOffline, logout } = useAuth();
@@ -15,6 +18,13 @@ export function SettingsScreen({ navigation }: any) {
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
 
+  // Edit profile modal state
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [saving, setSaving] = useState(false);
+
   useFocusEffect(
     React.useCallback(() => {
       if (!businessId) return;
@@ -22,6 +32,49 @@ export function SettingsScreen({ navigation }: any) {
       setLocalBusinessName(row?.name || businessName || '-');
     }, [businessId, businessName])
   );
+
+  const openEditProfile = () => {
+    setEditName(user?.full_name || '');
+    setEditEmail(user?.email || '');
+    setEditPhone(user?.phone || '');
+    setEditModalVisible(true);
+  };
+
+  const handleSaveProfile = async () => {
+    if (!user || !businessId) return;
+    const name = editName.trim();
+    if (!name) {
+      Alert.alert('Error', 'Name cannot be empty');
+      return;
+    }
+    setSaving(true);
+    try {
+      const now = new Date().toISOString();
+      const email = editEmail.trim() || null;
+      const phone = editPhone.trim() || null;
+
+      run(
+        'UPDATE users SET full_name = ?, email = ?, phone = ?, updated_at = ? WHERE id = ? AND business_id = ?',
+        [name, email, phone, now, user.id, businessId]
+      );
+
+      emitUserUpdated({
+        userId: user.id,
+        businessId,
+        fullName: name,
+        email,
+        phone,
+        updatedAt: now,
+      });
+
+      setEditModalVisible(false);
+      Alert.alert('Saved', 'Profile updated successfully.');
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'Failed to save profile');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleLogout = () => {
     Alert.alert('Logout', 'Are you sure you want to log out?', [
@@ -94,73 +147,159 @@ export function SettingsScreen({ navigation }: any) {
   };
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}>
-      <View style={styles.profileCard}>
-        <View style={styles.avatarLarge}>
-          <Text style={styles.avatarText}>{(user?.full_name || 'U')[0].toUpperCase()}</Text>
+    <>
+      <ScrollView style={styles.scroll} contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}>
+        {/* Profile Card */}
+        <View style={styles.profileCard}>
+          <View style={styles.avatarLarge}>
+            <Text style={styles.avatarText}>{(user?.full_name || 'U')[0].toUpperCase()}</Text>
+          </View>
+          <Text style={styles.profileName}>{user?.full_name || '-'}</Text>
+          <View style={styles.roleBadge}>
+            <Text style={styles.roleText}>{isOwner ? 'Owner' : 'Employee'}</Text>
+          </View>
+          <TouchableOpacity style={styles.editProfileBtn} onPress={openEditProfile} activeOpacity={0.7}>
+            <Ionicons name="pencil-outline" size={14} color="#0b6ef9" />
+            <Text style={styles.editProfileText}>Edit Profile</Text>
+          </TouchableOpacity>
         </View>
-        <Text style={styles.profileName}>{user?.full_name || '-'}</Text>
-        <View style={styles.roleBadge}>
-          <Text style={styles.roleText}>{user?.role === 'owner' ? 'Owner' : 'Employee'}</Text>
-        </View>
-      </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>ACCOUNT</Text>
-        <View style={styles.card}>
-          <SettingRow label="Email" value={user?.email || 'Not set'} />
-          <SettingRow label="Phone" value={user?.phone || 'Not set'} />
-          <SettingRow label="Business" value={localBusinessName} />
-          <SettingRow label="Status" value={isOffline ? 'Offline' : 'Online'} isLast />
-        </View>
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>REFERENCE</Text>
-        <View style={styles.card}>
-          <NavRow label="📖 Bearing Catalog" onPress={() => navigation.navigate('Catalog')} isLast />
-        </View>
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>SECURITY</Text>
-        <View style={styles.card}>
-          <NavRow label="Change Password" onPress={() => navigation.navigate('ChangePassword')} isLast />
-        </View>
-      </View>
-
-      {isOwner && (
+        {/* Account */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>MANAGEMENT</Text>
+          <Text style={styles.sectionTitle}>ACCOUNT</Text>
           <View style={styles.card}>
-            <NavRow label="Engine Types" onPress={() => navigation.navigate('EngineTypes')} />
-            <NavRow label="Sets" onPress={() => navigation.navigate('Sets')} />
-            <NavRow label="Reports" onPress={() => navigation.navigate('Reports')} />
-            <NavRow label="Reconciliation" onPress={() => navigation.navigate('Reconciliation')} />
-            <NavRow label="Business Settings" onPress={() => navigation.navigate('BusinessSettings')} />
-            <NavRow label="Variant Labels" onPress={() => navigation.navigate('VariantLabels')} />
-            <NavRow label="Employees" onPress={() => navigation.navigate('Employees')} />
-            <TouchableOpacity
-              style={[styles.row]}
-              onPress={handleResetInventory}
-              disabled={resettingInventory}
-              activeOpacity={0.6}
-            >
-              <Text style={[styles.rowLabel, { color: '#ef4444', fontWeight: '500' }]}>
-                {resettingInventory ? 'Resetting...' : 'Reset Inventory'}
-              </Text>
-              <Text style={{ fontSize: 14, color: '#9ca3af' }}>{'>'}</Text>
-            </TouchableOpacity>
+            <SettingRow label="Email" value={user?.email || 'Not set'} />
+            <SettingRow label="Phone" value={user?.phone || 'Not set'} />
+            <SettingRow label="Business" value={localBusinessName} />
+            <SettingRow label="Status" value={isOffline ? 'Offline' : 'Online'} isLast />
           </View>
         </View>
-      )}
 
-      <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7}>
-        <Text style={styles.logoutText}>Log Out</Text>
-      </TouchableOpacity>
+        {/* Reference */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>REFERENCE</Text>
+          <View style={styles.card}>
+            <NavRow label="📖 Bearing Catalog" onPress={() => navigation.navigate('Catalog')} isLast />
+          </View>
+        </View>
 
-      <View style={{ height: 40 }} />
-    </ScrollView>
+        {/* Security */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>SECURITY</Text>
+          <View style={styles.card}>
+            <NavRow label="Change Password" onPress={() => navigation.navigate('ChangePassword')} isLast />
+          </View>
+        </View>
+
+        {/* Owner-only management */}
+        {isOwner && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>MANAGEMENT</Text>
+            <View style={styles.card}>
+              <NavRow label="Engine Types" onPress={() => navigation.navigate('EngineTypes')} />
+              <NavRow label="Sets" onPress={() => navigation.navigate('Sets')} />
+              <NavRow label="Reports" onPress={() => navigation.navigate('Reports')} />
+              <NavRow label="Reconciliation" onPress={() => navigation.navigate('Reconciliation')} />
+              <NavRow label="Business Settings" onPress={() => navigation.navigate('BusinessSettings')} />
+              <NavRow label="Variant Labels" onPress={() => navigation.navigate('VariantLabels')} />
+              <NavRow label="Employees" onPress={() => navigation.navigate('Employees')} />
+              <TouchableOpacity
+                style={[styles.row]}
+                onPress={handleResetInventory}
+                disabled={resettingInventory}
+                activeOpacity={0.6}
+              >
+                <Text style={[styles.rowLabel, { color: '#ef4444', fontWeight: '500' }]}>
+                  {resettingInventory ? 'Resetting...' : 'Reset Inventory'}
+                </Text>
+                <Text style={{ fontSize: 14, color: '#9ca3af' }}>{'>'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7}>
+          <Text style={styles.logoutText}>Log Out</Text>
+        </TouchableOpacity>
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+
+      {/* Edit Profile Modal */}
+      <Modal
+        visible={editModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setEditModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.modalBody, isTablet && styles.modalBodyTablet]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Edit Profile</Text>
+              <TouchableOpacity onPress={() => setEditModalVisible(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Ionicons name="close" size={22} color="#6b7280" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Full Name *</Text>
+              <TextInput
+                style={styles.fieldInput}
+                value={editName}
+                onChangeText={setEditName}
+                placeholder="Your full name"
+                placeholderTextColor="#9ca3af"
+                autoCorrect={false}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Email</Text>
+              <TextInput
+                style={styles.fieldInput}
+                value={editEmail}
+                onChangeText={setEditEmail}
+                placeholder="email@example.com"
+                placeholderTextColor="#9ca3af"
+                autoCapitalize="none"
+                keyboardType="email-address"
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Phone</Text>
+              <TextInput
+                style={styles.fieldInput}
+                value={editPhone}
+                onChangeText={setEditPhone}
+                placeholder="08012345678"
+                placeholderTextColor="#9ca3af"
+                keyboardType="phone-pad"
+              />
+            </View>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => setEditModalVisible(false)}>
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
+                onPress={handleSaveProfile}
+                disabled={saving}
+              >
+                {saving
+                  ? <ActivityIndicator color="#fff" size="small" />
+                  : <Text style={styles.saveBtnText}>Save</Text>
+                }
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </>
   );
 }
 
@@ -186,6 +325,8 @@ const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: '#f0f4fa' },
   container: { padding: 16 },
   containerTablet: { paddingHorizontal: 40, maxWidth: 600, alignSelf: 'center', width: '100%' },
+
+  // Profile card
   profileCard: {
     backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center',
     shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2,
@@ -196,8 +337,19 @@ const styles = StyleSheet.create({
   },
   avatarText: { fontSize: 28, fontWeight: '800', color: '#0b6ef9' },
   profileName: { fontSize: 22, fontWeight: '800', color: '#0c1220' },
-  roleBadge: { backgroundColor: '#f0f4fa', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 5, marginTop: 8 },
+  roleBadge: {
+    backgroundColor: '#f0f4fa', borderRadius: 20,
+    paddingHorizontal: 14, paddingVertical: 5, marginTop: 8,
+  },
   roleText: { fontSize: 13, fontWeight: '600', color: '#374151' },
+  editProfileBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    marginTop: 14, paddingHorizontal: 14, paddingVertical: 7,
+    borderRadius: 20, borderWidth: 1.5, borderColor: '#0b6ef9',
+  },
+  editProfileText: { fontSize: 13, fontWeight: '600', color: '#0b6ef9' },
+
+  // Sections
   section: { marginTop: 20 },
   sectionTitle: { fontSize: 11, fontWeight: '700', color: '#6b7280', letterSpacing: 1.2, marginBottom: 8, marginLeft: 4 },
   card: {
@@ -208,9 +360,45 @@ const styles = StyleSheet.create({
   rowBorder: { borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
   rowLabel: { fontSize: 14, color: '#6b7280', flex: 1 },
   rowValue: { fontSize: 14, fontWeight: '600', color: '#0c1220', maxWidth: '65%', textAlign: 'right' },
+
+  // Logout
   logoutBtn: {
     backgroundColor: '#fff', borderRadius: 16, paddingVertical: 16, alignItems: 'center',
     marginTop: 20, borderWidth: 1.5, borderColor: '#fecaca',
   },
   logoutText: { color: '#ef4444', fontWeight: '700', fontSize: 16 },
+
+  // Edit modal
+  modalOverlay: {
+    flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,6,23,0.45)',
+  },
+  modalBody: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 24, borderTopRightRadius: 24,
+    padding: 24, paddingBottom: 36,
+  },
+  modalBodyTablet: { maxWidth: 520, alignSelf: 'center', width: '100%', borderRadius: 20, marginBottom: 40 },
+  modalHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20,
+  },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: '#0c1220' },
+  fieldGroup: { marginBottom: 14 },
+  fieldLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
+  fieldInput: {
+    borderWidth: 1.5, borderColor: '#e5e7eb', backgroundColor: '#f9fafb',
+    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12,
+    fontSize: 15, color: '#0c1220',
+  },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
+  cancelBtn: {
+    flex: 1, borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
+    paddingVertical: 13, alignItems: 'center',
+  },
+  cancelBtnText: { fontSize: 15, fontWeight: '600', color: '#6b7280' },
+  saveBtn: {
+    flex: 1, backgroundColor: '#0b6ef9', borderRadius: 12,
+    paddingVertical: 13, alignItems: 'center',
+  },
+  saveBtnDisabled: { opacity: 0.6 },
+  saveBtnText: { fontSize: 15, fontWeight: '700', color: '#fff' },
 });

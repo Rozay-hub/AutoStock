@@ -111,6 +111,15 @@ export class AuthService {
       throw new BadRequestException('Email or phone is required');
     }
 
+    if (email) {
+      const existing = await this.userRepo.findOne({ where: { email: ILike(email) } });
+      if (existing) throw new BadRequestException('Email already registered');
+    }
+    if (phone) {
+      const existing = await this.userRepo.findOne({ where: { phone } });
+      if (existing) throw new BadRequestException('Phone already registered');
+    }
+
     const invite = await inviteCodeRepo.findOne({
       where: { code: inviteCode.toUpperCase() },
     });
@@ -290,6 +299,32 @@ export class AuthService {
     await this.resetTokenRepo.save(candidate);
 
     return { success: true, message: 'Password has been reset successfully.' };
+  }
+
+  async adminResetEmployeePassword(
+    ownerUserId: string,
+    targetUserId: string,
+    newPassword: string,
+  ) {
+    const owner = await this.userRepo.findOne({ where: { id: ownerUserId, role: 'owner', is_active: true } });
+    if (!owner) {
+      throw new ForbiddenException('Only active owners can reset employee passwords');
+    }
+
+    const target = await this.userRepo.findOne({
+      where: { id: targetUserId, business_id: owner.business_id, role: 'employee' },
+    });
+    if (!target) {
+      throw new BadRequestException('Employee not found in your business');
+    }
+
+    target.password_hash = await bcrypt.hash(newPassword, 10);
+    await this.userRepo.save(target);
+
+    // Invalidate all refresh tokens so the employee must log in again with the new password
+    await this.refreshTokenRepo.delete({ user_id: targetUserId });
+
+    return { success: true, message: 'Employee password has been reset.' };
   }
 
   async getMe(userId: string) {

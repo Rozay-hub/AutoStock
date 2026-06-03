@@ -49,6 +49,7 @@ import {
   validateInviteOnline,
   listRegisteredDevicesOnline,
   revokeDeviceOnline,
+  adminResetEmployeePasswordOnline,
   getCachedAuth,
   restoreSession,
   startAutoSync,
@@ -777,6 +778,15 @@ ipcMain.handle('devices:list-online', async () => {
 ipcMain.handle('devices:revoke-online', async (_event: any, { deviceId, reason }: { deviceId: string; reason?: string }) => {
   try {
     const result = await revokeDeviceOnline(deviceId, reason)
+    return { success: true, data: result }
+  } catch (error: any) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('auth:admin-reset-employee-password', async (_event: any, { userId, newPassword }: { userId: string; newPassword: string }) => {
+  try {
+    const result = await adminResetEmployeePasswordOnline(userId, newPassword)
     return { success: true, data: result }
   } catch (error: any) {
     return { success: false, error: error.message }

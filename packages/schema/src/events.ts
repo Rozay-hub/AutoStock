@@ -24,6 +24,7 @@ export type SyncEventType =
   | 'BUSINESS_UPDATED'
   | 'PAYMENT_DETAILS_UPDATED'
   | 'USER_CREATED'
+  | 'USER_UPDATED'
   | 'EMPLOYEE_DEACTIVATED'
   | 'EMPLOYEE_REACTIVATED'
   | 'VARIANT_LABEL_CREATED'
@@ -320,6 +321,15 @@ export interface PaymentRecordedPayload {
   note?: string | null;
   recorded_by_user_id: string;
   created_at: string;
+}
+
+export interface UserUpdatedPayload {
+  user_id: string;
+  business_id: string;
+  full_name: string;
+  email: string | null;
+  phone: string | null;
+  updated_at: string;
 }
 
 export interface DeviceRevokedPayload {

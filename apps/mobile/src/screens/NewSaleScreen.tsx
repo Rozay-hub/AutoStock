@@ -3,6 +3,7 @@ import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, ScrollView, Modal,
   useWindowDimensions, KeyboardAvoidingView, Platform, Keyboard, Vibration,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import * as SecureStore from 'expo-secure-store';
 import { useAuth } from '../context/AuthContext';
@@ -962,20 +963,33 @@ export function NewSaleScreen({ navigation }: any) {
     >
       <View style={styles.topBar}>
         <View style={styles.searchRow}>
-          <Text style={styles.searchIcon}>Search</Text>
+          <Ionicons name="search-outline" size={18} color={colorTokens.textMuted} style={styles.searchIconEl} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Find product or set"
+            placeholder="Find product or set…"
             placeholderTextColor={colorTokens.textDim}
             value={search}
             onChangeText={setSearch}
           />
+          {search.length > 0 && (
+            <TouchableOpacity onPress={() => setSearch('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Ionicons name="close-circle" size={18} color={colorTokens.textMuted} />
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.sectionTitle}>STEP 1: TAP PRODUCT</Text>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Products</Text>
+          <Text style={styles.sectionCount}>{filteredProducts.length}</Text>
+        </View>
         <View style={styles.grid}>
+          {filteredProducts.length === 0 && (
+            <View style={styles.emptyGrid}>
+              <Text style={styles.emptyGridText}>{search ? 'No products match your search' : 'No products available'}</Text>
+            </View>
+          )}
           {filteredProducts.map((product) => {
             const isZeroStock = product.quantity <= 0;
             const isLowStock = product.quantity > 0 && product.quantity <= 5;
@@ -987,49 +1001,66 @@ export function NewSaleScreen({ navigation }: any) {
                 disabled={isZeroStock}
               >
                 <View style={styles.cardHeaderRow}>
-                  <Text style={styles.cardName}>{product.name}</Text>
+                  <Text style={styles.cardName} numberOfLines={2}>{product.name}</Text>
                   {isLowStock && <Text style={styles.lowStockBadge}>Low</Text>}
                 </View>
-                <Text style={styles.cardMeta}>Stock: {product.quantity}</Text>
+                <Text style={styles.cardMeta}>Qty: {product.quantity}</Text>
                 <Text style={styles.cardPrice}>{formatNaira(product.price)}</Text>
               </TouchableOpacity>
             );
           })}
         </View>
 
-        <Text style={[styles.sectionTitle, styles.sectionTitleSpaced]}>SETS</Text>
-        <View style={styles.grid}>
-          {filteredSets.map((setItem) => {
-            const availableEstimate = Math.min(
-              ...setItem.items.map((component) => {
-                const prod = products.find((p) => p.id === component.product_id);
-                return Math.floor((prod?.quantity || 0) / Math.max(1, component.qty_required || 1));
-              })
-            );
-            const isZeroStock = !Number.isFinite(availableEstimate) || availableEstimate <= 0;
-            const isLowStock = availableEstimate > 0 && availableEstimate <= 2;
-            return (
-              <TouchableOpacity
-                key={setItem.id}
-                style={[styles.card, isLowStock && styles.cardLowStock, isZeroStock && styles.cardDisabled]}
-                onPress={() => openSetPicker(setItem)}
-                disabled={isZeroStock}
-              >
-                <View style={styles.cardHeaderRow}>
-                  <Text style={styles.cardName}>{setItem.name}</Text>
-                  {isLowStock && <Text style={styles.lowStockBadge}>Low</Text>}
-                </View>
-                <Text style={styles.cardMeta}>Available: {isZeroStock ? 0 : availableEstimate}</Text>
-                <Text style={styles.cardPrice}>{formatNaira(setItem.price)}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        {filteredSets.length > 0 && (
+          <>
+            <View style={[styles.sectionHeader, styles.sectionHeaderSpaced]}>
+              <Text style={styles.sectionTitle}>Sets</Text>
+              <Text style={styles.sectionCount}>{filteredSets.length}</Text>
+            </View>
+            <View style={styles.grid}>
+              {filteredSets.map((setItem) => {
+                const availableEstimate = Math.min(
+                  ...setItem.items.map((component) => {
+                    const prod = products.find((p) => p.id === component.product_id);
+                    return Math.floor((prod?.quantity || 0) / Math.max(1, component.qty_required || 1));
+                  })
+                );
+                const isZeroStock = !Number.isFinite(availableEstimate) || availableEstimate <= 0;
+                const isLowStock = availableEstimate > 0 && availableEstimate <= 2;
+                return (
+                  <TouchableOpacity
+                    key={setItem.id}
+                    style={[styles.card, styles.cardSet, isLowStock && styles.cardLowStock, isZeroStock && styles.cardDisabled]}
+                    onPress={() => openSetPicker(setItem)}
+                    disabled={isZeroStock}
+                  >
+                    <View style={styles.cardHeaderRow}>
+                      <Text style={styles.cardName} numberOfLines={2}>{setItem.name}</Text>
+                      {isLowStock && <Text style={styles.lowStockBadge}>Low</Text>}
+                    </View>
+                    <Text style={styles.cardMeta}>Avail: {isZeroStock ? 0 : availableEstimate}</Text>
+                    <Text style={styles.cardPrice}>{formatNaira(setItem.price)}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        )}
       </ScrollView>
 
       <View style={[styles.cart, keyboardOffset > 0 && cartLiftStyle]}>
-        <Text style={styles.cartTitle}>Current Sale ({cart.length})</Text>
-        <ScrollView style={styles.cartList} keyboardShouldPersistTaps="handled">
+        <View style={styles.cartTitleRow}>
+          <Text style={styles.cartTitle}>Cart</Text>
+          {cart.length > 0 && (
+            <View style={styles.cartBadge}>
+              <Text style={styles.cartBadgeText}>{cart.length}</Text>
+            </View>
+          )}
+        </View>
+        {cart.length === 0 && (
+          <Text style={styles.cartEmpty}>Tap a product above to add it</Text>
+        )}
+        <ScrollView style={[styles.cartList, cart.length === 0 && { maxHeight: 0 }]} keyboardShouldPersistTaps="handled">
           {cart.map((item) => (
             <View
               key={item.id}
@@ -1214,7 +1245,7 @@ export function NewSaleScreen({ navigation }: any) {
             <Text style={styles.modalTitle}>
               {pickerMode === 'product' ? selectedProduct?.name : selectedSet?.name}
             </Text>
-            <Text style={styles.modalSubtitle}>STEP 2: QUICK SIZE SELECT</Text>
+            <Text style={styles.modalSubtitle}>Select size</Text>
 
             <View style={styles.pillsWrap}>
               {(pickerMode === 'product' ? productVariantOptions : setVariantOptions).map((option: any) => {
@@ -1231,8 +1262,10 @@ export function NewSaleScreen({ navigation }: any) {
                     style={[styles.pill, active && styles.pillActive, stock <= 0 && styles.pillMuted]}
                     disabled={stock <= 0}
                   >
-                    <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                      {label} ({stock}) {active ? '[x]' : ''}
+                    {active && <Ionicons name="checkmark" size={14} color={colorTokens.brandPrimary} style={{ marginBottom: 2 }} />}
+                    <Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text>
+                    <Text style={[styles.pillStock, active && styles.pillStockActive]}>
+                      {stock <= 0 ? 'Out' : `${stock} left`}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -1255,7 +1288,7 @@ export function NewSaleScreen({ navigation }: any) {
               </View>
             ) : null}
 
-            <Text style={styles.modalSubtitle}>STEP 3: QUANTITY</Text>
+            <Text style={styles.modalSubtitle}>Quantity</Text>
             <View style={styles.qtyPicker}>
               <TouchableOpacity style={styles.qtyPill} onPress={() => {
                 setPickerQty((q) => {
@@ -1332,47 +1365,58 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colorTokens.borderSubtle,
   },
-  searchRow: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 12, paddingHorizontal: 12, backgroundColor: '#f9fbff' },
-  searchIcon: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 8 },
-  searchInput: { paddingVertical: 8, fontSize: typographyTokens.body, color: colorTokens.textPrimary },
-  content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 500 },
-  sectionTitle: { fontSize: typographyTokens.heading, fontWeight: '600', color: colorTokens.textPrimary, marginBottom: 8 },
-  sectionTitleSpaced: { marginTop: 16 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  searchRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 12,
+    paddingHorizontal: 12, backgroundColor: '#f9fbff',
+  },
+  searchIconEl: { marginTop: 1 },
+  searchInput: { flex: 1, paddingVertical: 10, fontSize: typographyTokens.body, color: colorTokens.textPrimary },
+  content: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 500 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  sectionHeaderSpaced: { marginTop: 20 },
+  sectionTitle: { fontSize: typographyTokens.heading, fontWeight: '700', color: colorTokens.textPrimary, flex: 1 },
+  sectionCount: {
+    fontSize: 12, fontWeight: '700', color: colorTokens.textMuted,
+    backgroundColor: colorTokens.panelSurface, borderWidth: 1, borderColor: colorTokens.borderSubtle,
+    paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999,
+  },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
+  emptyGrid: { width: '100%', paddingVertical: 20, alignItems: 'center' },
+  emptyGridText: { fontSize: typographyTokens.body, color: colorTokens.textMuted, fontStyle: 'italic' },
   card: {
     width: '48%',
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colorTokens.borderSubtle,
+    borderRadius: 14, padding: 12,
+    borderWidth: 1, borderColor: colorTokens.borderSubtle,
+    minHeight: 90,
   },
-  cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  cardName: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary, flex: 1, paddingRight: 6 },
+  cardSet: { borderStyle: 'dashed' },
+  cardHeaderRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 2 },
+  cardName: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary, flex: 1, paddingRight: 4 },
   cardMeta: { marginTop: 4, fontSize: typographyTokens.meta, color: colorTokens.textMuted },
-  cardPrice: { marginTop: 6, fontSize: 13, color: colorTokens.brandPrimary, fontWeight: '700' },
+  cardPrice: { marginTop: 6, fontSize: 14, color: colorTokens.brandPrimary, fontWeight: '800' },
   lowStockBadge: {
-    borderRadius: 999,
-    backgroundColor: '#fffbeb',
-    color: colorTokens.warning,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    fontSize: typographyTokens.meta,
-    fontWeight: '700',
+    borderRadius: 999, backgroundColor: '#fffbeb', color: colorTokens.warning,
+    paddingHorizontal: 6, paddingVertical: 2,
+    fontSize: 10, fontWeight: '700',
   },
   cardLowStock: { borderColor: colorTokens.warning },
-  cardDisabled: { opacity: 0.5 },
+  cardDisabled: { opacity: 0.45 },
   cart: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+    position: 'absolute', left: 0, right: 0, bottom: 0,
     backgroundColor: colorTokens.panelSurface,
-    borderTopWidth: 1,
-    borderTopColor: '#dbe3ef',
-    padding: 12,
+    borderTopWidth: 1.5, borderTopColor: colorTokens.borderDefault,
+    paddingHorizontal: 14, paddingTop: 12, paddingBottom: 8,
   },
-  cartTitle: { fontSize: typographyTokens.heading, fontWeight: '600', color: colorTokens.textPrimary, marginBottom: 8 },
+  cartTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
+  cartTitle: { fontSize: typographyTokens.heading, fontWeight: '700', color: colorTokens.textPrimary },
+  cartBadge: {
+    backgroundColor: colorTokens.brandPrimary, borderRadius: 999,
+    minWidth: 22, height: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6,
+  },
+  cartBadgeText: { fontSize: 11, fontWeight: '800', color: '#fff' },
+  cartEmpty: { fontSize: typographyTokens.meta, color: colorTokens.textDim, marginBottom: 8 },
   cartList: { maxHeight: 160 },
   cartRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingVertical: 8, borderRadius: 8 },
   cartRowOversell: { backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', paddingHorizontal: 6 },
@@ -1468,6 +1512,8 @@ const styles = StyleSheet.create({
   pillMuted: { opacity: 0.55 },
   pillText: { fontSize: 14, color: '#334155', fontWeight: '700' },
   pillTextActive: { color: colorTokens.brandPrimary },
+  pillStock: { fontSize: 11, color: colorTokens.textMuted, fontWeight: '500', marginTop: 2 },
+  pillStockActive: { color: colorTokens.brandPrimary },
   setSummary: { marginTop: 10, borderRadius: 12, backgroundColor: '#f8fafc', padding: 10 },
   setSummaryRow: { fontSize: 13, color: '#334155', marginBottom: 4 },
   warningText: { marginTop: 4, color: '#b45309', fontSize: 12, fontWeight: '700' },

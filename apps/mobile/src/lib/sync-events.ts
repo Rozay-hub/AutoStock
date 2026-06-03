@@ -393,6 +393,24 @@ export function emitBusinessUpdated(params: {
   });
 }
 
+export function emitUserUpdated(params: {
+  userId: string;
+  businessId: string;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  updatedAt: string;
+}): void {
+  emitSyncEvent('USER_UPDATED', {
+    user_id: params.userId,
+    business_id: params.businessId,
+    full_name: params.fullName,
+    email: params.email,
+    phone: params.phone,
+    updated_at: params.updatedAt,
+  });
+}
+
 export function emitEmployeeDeactivated(params: {
   businessId: string;
   userId: string;

@@ -6154,6 +6154,23 @@ export async function revokeDeviceOnline(targetDeviceId: string, reason?: string
   return data
 }
 
+export async function adminResetEmployeePasswordOnline(userId: string, newPassword: string): Promise<any> {
+  const response = await fetchWithAuthRefresh('/auth/admin-reset-employee-password', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ user_id: userId, new_password: newPassword }),
+  })
+
+  if (!response.ok) {
+    const err: any = await response.json().catch(() => ({ message: 'Failed to reset password' }))
+    throw new Error(err.message || 'Failed to reset password')
+  }
+
+  return response.json()
+}
+
 export function loginOffline(emailOrPhone: string, password: string): any {
   const db = getDatabase()
 

@@ -17,6 +17,13 @@ export function EmployeesPage() {
   const [newCodeExpiry, setNewCodeExpiry] = useState('')
   const [copied, setCopied] = useState(false)
 
+  const [resetTarget, setResetTarget] = useState<User | null>(null)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showNewPw, setShowNewPw] = useState(false)
+  const [showConfirmPw, setShowConfirmPw] = useState(false)
+  const [resetting, setResetting] = useState(false)
+
   useEffect(() => {
     loadData()
   }, [business])
@@ -101,6 +108,40 @@ export function EmployeesPage() {
     }
   }
 
+  const openResetModal = (emp: User) => {
+    setResetTarget(emp)
+    setNewPassword('')
+    setConfirmPassword('')
+    setShowNewPw(false)
+    setShowConfirmPw(false)
+  }
+
+  const handleResetPassword = async () => {
+    if (!resetTarget) return
+    if (newPassword.length < 6) {
+      alert('Password must be at least 6 characters.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      alert('Passwords do not match.')
+      return
+    }
+    try {
+      setResetting(true)
+      const result = await window.electronAPI.auth.adminResetEmployeePassword({
+        userId: resetTarget.id,
+        newPassword,
+      })
+      if (!result.success) throw new Error(result.error || 'Failed to reset password')
+      setResetTarget(null)
+      alert(`Password reset for ${resetTarget.full_name}. They will need to log in again.`)
+    } catch (error: any) {
+      alert(error.message || 'Failed to reset password')
+    } finally {
+      setResetting(false)
+    }
+  }
+
   if (loading) {
     return <div className="flex items-center justify-center h-64">
       <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
@@ -179,7 +220,7 @@ export function EmployeesPage() {
                     <p className="text-sm text-gray-500">{emp.email || emp.phone || 'No contact info'}</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
                   <span
                     className={`rounded-full px-2.5 py-1 text-xs font-medium ${
                       emp.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-200 text-gray-700'
@@ -195,12 +236,91 @@ export function EmployeesPage() {
                   >
                     {emp.is_active ? 'Deactivate' : 'Activate'}
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => openResetModal(emp)}
+                    className="border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100"
+                  >
+                    Reset Password
+                  </Button>
                 </div>
               </div>
             ))}
           </div>
         )}
       </Card>
+
+      <Modal isOpen={!!resetTarget} onClose={() => setResetTarget(null)} title="Reset Employee Password" size="sm">
+        {resetTarget && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3 rounded-xl bg-purple-50 p-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-100 text-purple-700 text-lg font-bold">
+                {(resetTarget.full_name || 'U').charAt(0).toUpperCase()}
+              </div>
+              <div>
+                <p className="font-medium text-gray-900">{resetTarget.full_name}</p>
+                <p className="text-xs text-gray-500">{resetTarget.email || resetTarget.phone || 'No contact'}</p>
+              </div>
+            </div>
+            <p className="text-sm text-gray-600">
+              The employee will be signed out of all devices and must log in again with the new password.
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700">New Password</label>
+                <div className="relative">
+                  <input
+                    type={showNewPw ? 'text' : 'password'}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Min. 6 characters"
+                    className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 pr-10 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPw(!showNewPw)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  >
+                    {showNewPw ? '🙈' : '👁'}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700">Confirm Password</label>
+                <div className="relative">
+                  <input
+                    type={showConfirmPw ? 'text' : 'password'}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Repeat new password"
+                    className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 pr-10 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPw(!showConfirmPw)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  >
+                    {showConfirmPw ? '🙈' : '👁'}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-2 justify-end pt-1">
+              <Button variant="secondary" onClick={() => setResetTarget(null)} disabled={resetting}>
+                Cancel
+              </Button>
+              <Button
+                onClick={handleResetPassword}
+                loading={resetting}
+                className="bg-purple-600 hover:bg-purple-700 text-white"
+              >
+                Reset Password
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal isOpen={showCodeModal} onClose={() => setShowCodeModal(false)} title="Invite Code Generated" size="sm">
         <div className="text-center">
