@@ -8,21 +8,53 @@ interface BusinessRegistryEntry {
   lastUsedAt: string;
 }
 
-const registryDb = SQLite.openDatabaseSync('autostock-registry.db');
-registryDb.execSync(`
-  CREATE TABLE IF NOT EXISTS business_registry (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    db_file TEXT NOT NULL,
-    last_used_at TEXT NOT NULL
-  )
-`);
-registryDb.execSync(`
-  CREATE TABLE IF NOT EXISTS registry_state (
-    key TEXT PRIMARY KEY,
-    value TEXT
-  )
-`);
+// ---------------------------------------------------------------------------
+// Lazy initialization
+// ---------------------------------------------------------------------------
+// Opening SQLite databases at module-load time fails on Hermes + React Native
+// new architecture (Fabric/Bridgeless): openDatabaseSync returns a JSI object
+// whose internal sqlite3* handle is null because the JS runtime is not fully
+// initialised yet. Any subsequent execSync / prepareSync call then throws
+// java.lang.NullPointerException.
+//
+// Fix: defer ALL openDatabaseSync calls until the first exported function is
+// called. By that point the caller is always inside a React useEffect or an
+// event handler — both of which run after the full RN runtime is ready.
+// ---------------------------------------------------------------------------
+
+let _initialized = false;
+let registryDb: SQLite.SQLiteDatabase;
+let dbName: string;
+let db: SQLite.SQLiteDatabase;
+
+function initDatabases(): void {
+  if (_initialized) return;
+  _initialized = true;
+
+  // 1. Open the registry (always 'autostock-registry.db')
+  registryDb = SQLite.openDatabaseSync('autostock-registry.db');
+  registryDb.execSync(`
+    CREATE TABLE IF NOT EXISTS business_registry (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      db_file TEXT NOT NULL,
+      last_used_at TEXT NOT NULL
+    )
+  `);
+  registryDb.execSync(`
+    CREATE TABLE IF NOT EXISTS registry_state (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    )
+  `);
+
+  // 2. Try to migrate legacy single-file DB (autostock-mobile.db → per-business)
+  migrateLegacyMobileDb();
+
+  // 3. Open the main business DB
+  dbName = resolveDbName();
+  db = SQLite.openDatabaseSync(dbName);
+}
 
 function getRegistryLastBusinessId(): string | null {
   const rows = registryDb.getAllSync<{ value: string }>(
@@ -39,6 +71,7 @@ function setRegistryLastBusinessId(businessId: string): void {
 }
 
 export function registerBusiness(businessId: string, businessName: string): void {
+  initDatabases();
   const dbFile = `autostock_${businessId}.db`;
   registryDb.runSync(
     `INSERT OR REPLACE INTO business_registry (id, name, db_file, last_used_at)
@@ -49,48 +82,48 @@ export function registerBusiness(businessId: string, businessName: string): void
 }
 
 export function listRegisteredBusinesses(): BusinessRegistryEntry[] {
+  initDatabases();
   return registryDb.getAllSync<BusinessRegistryEntry>(
     'SELECT id, name, db_file AS dbFile, last_used_at AS lastUsedAt FROM business_registry ORDER BY last_used_at DESC'
   );
 }
 
 export function getActiveBusinessId(): string | null {
+  initDatabases();
   return getRegistryLastBusinessId();
 }
 
-// Migrate legacy single-file DB if it exists
+// Migrate legacy single-file DB if it exists.
+// Called only from initDatabases(), so registryDb is already open.
 function migrateLegacyMobileDb(): void {
-  // expo-sqlite stores DBs in the SQLite directory; check if legacy file exists
-  // by trying to open it and checking for data
+  let legacyDb: SQLite.SQLiteDatabase | null = null;
   try {
-    const legacyDb = SQLite.openDatabaseSync('autostock-mobile.db');
+    legacyDb = SQLite.openDatabaseSync('autostock-mobile.db');
     const businesses = legacyDb.getAllSync<{ id: string; name: string }>('SELECT id, name FROM businesses LIMIT 1');
-    if (businesses.length === 0) return; // empty legacy DB, skip
+    if (businesses.length === 0) return;
 
     const businessId = businesses[0].id;
     const businessName = businesses[0].name || 'My Business';
 
-    // Check if already migrated
     const existing = registryDb.getAllSync<{ id: string }>(
       'SELECT id FROM business_registry WHERE id = ?', [businessId]
     );
     if (existing.length > 0) return;
 
-    // Copy legacy DB to new name by re-opening as new name
-    // expo-sqlite doesn't support direct file copy, so we'll just register the legacy file
-    // and keep using it. On mobile, we'll use a flag approach.
     registerBusiness(businessId, businessName);
-
-    // Mark as migrated using registry state
     registryDb.runSync(
       "INSERT OR REPLACE INTO registry_state (key, value) VALUES ('legacy_migrated', 'true')"
     );
   } catch {
-    // Legacy DB doesn't exist or has no schema yet, skip
+    // Legacy DB doesn't exist or has no schema yet — skip.
+  } finally {
+    // Always close legacyDb explicitly. If resolveDbName() returns
+    // 'autostock-mobile.db', the main `db` opens the same file; leaving
+    // legacyDb open (and later GC'd) would invalidate that handle.
+    try { legacyDb?.closeSync(); } catch {}
   }
 }
 
-// Determine which DB file to open
 function resolveDbName(): string {
   const legacyMigrated = registryDb.getAllSync<{ value: string }>(
     "SELECT value FROM registry_state WHERE key = 'legacy_migrated'"
@@ -102,13 +135,9 @@ function resolveDbName(): string {
     const entry = registryDb.getAllSync<{ db_file: string }>(
       'SELECT db_file FROM business_registry WHERE id = ?', [lastBusinessId]
     );
-    if (entry.length > 0) {
-      return entry[0].db_file;
-    }
+    if (entry.length > 0) return entry[0].db_file;
   }
 
-  // If legacy was migrated and we have a last business ID, use that
-  // Otherwise use the legacy DB name (for backward compatibility on first launch)
   if (legacyMigrated.length > 0 && lastBusinessId) {
     return `autostock_${lastBusinessId}.db`;
   }
@@ -116,12 +145,8 @@ function resolveDbName(): string {
   return 'autostock-mobile.db';
 }
 
-// Try to migrate legacy DB before resolving
-migrateLegacyMobileDb();
-
-let db = SQLite.openDatabaseSync(resolveDbName());
-
 export function switchDatabase(businessId: string, businessName?: string): void {
+  initDatabases();
   if (businessName) {
     registerBusiness(businessId, businessName);
   }
@@ -130,9 +155,14 @@ export function switchDatabase(businessId: string, businessName?: string): void 
   const entry = registryDb.getAllSync<{ db_file: string }>(
     'SELECT db_file FROM business_registry WHERE id = ?', [businessId]
   );
-  const dbFile = entry[0]?.db_file || `autostock_${businessId}.db`;
+  const newDbName = entry[0]?.db_file || `autostock_${businessId}.db`;
 
-  db = SQLite.openDatabaseSync(dbFile);
+  if (newDbName !== dbName) {
+    try { db.closeSync(); } catch {}
+  }
+
+  dbName = newDbName;
+  db = SQLite.openDatabaseSync(dbName);
   ensureSchema();
 }
 
@@ -420,6 +450,7 @@ const SCHEMA_STATEMENTS = [
 ];
 
 export function ensureSchema(): void {
+  initDatabases();
   for (const stmt of SCHEMA_STATEMENTS) {
     db.execSync(stmt);
   }
@@ -463,26 +494,31 @@ export function ensureSchema(): void {
 }
 
 export function getSqliteVersion(): string {
+  initDatabases();
   const rows = db.getAllSync<{ version: string }>('SELECT sqlite_version() AS version');
   return rows[0]?.version || 'unknown';
 }
 
-export function getDatabase(): SQLite.SQLiteDatabase { return db; }
+export function getDatabase(): SQLite.SQLiteDatabase { initDatabases(); return db; }
 
 export function query<T = any>(sql: string, params?: any[]): T[] {
+  initDatabases();
   return db.getAllSync<T>(sql, params ?? []);
 }
 
 export function getOne<T = any>(sql: string, params?: any[]): T | null {
+  initDatabases();
   const rows = db.getAllSync<T>(sql, params ?? []);
   return rows[0] ?? null;
 }
 
 export function run(sql: string, params?: any[]): void {
+  initDatabases();
   db.runSync(sql, params ?? []);
 }
 
 export function transact(queries: { sql: string; params?: any[] }[]): void {
+  initDatabases();
   db.withTransactionSync(() => {
     for (const q of queries) { db.runSync(q.sql, q.params ?? []); }
   });
@@ -1026,6 +1062,7 @@ function syncOutboxNeedsUpgrade(): boolean {
 }
 
 export function ensureDefaultVariantLabelsForBusiness(businessId: string): void {
+  initDatabases();
   if (!businessId) return;
   for (const entry of DEFAULT_VARIANT_LABELS) {
     db.runSync(
@@ -1042,6 +1079,7 @@ export function ensureProductVariantsForProduct(
   productId: string,
   productQuantitySeed: number = 0
 ): Array<{ variant_id: string; label: string; quantity: number; price_override: number | null; numeric_value: number | null; created: boolean }> {
+  initDatabases();
   ensureDefaultVariantLabelsForBusiness(businessId);
   const labels = db.getAllSync<{ label: string; numeric_value: number | null; is_active: number }>(
     'SELECT label, numeric_value, is_active FROM business_variant_labels WHERE business_id = ? AND is_active = 1',

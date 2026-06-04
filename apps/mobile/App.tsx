@@ -249,14 +249,17 @@ function MainTabs() {
 
   const labelStyle = isTablet ? styles.tabLabelTablet : styles.tabLabelPhone;
   const headerTitleStyle = isTablet ? styles.headerTitleTablet : styles.headerTitlePhone;
-  const tabBarBaseStyle = isTablet ? styles.tabBarTablet : isPhoneLandscape ? styles.tabBarLandscape : styles.tabBarPhone;
+  const isTabletLandscape = isTablet && isLandscape;
+  const tabBarBaseStyle = isTabletLandscape ? styles.tabBarTabletLandscape : isTablet ? styles.tabBarTablet : isPhoneLandscape ? styles.tabBarLandscape : styles.tabBarPhone;
   const tabBarStyle = [tabBarBaseStyle, { paddingBottom: Math.max(isPhoneLandscape ? 2 : 8, insets.bottom), paddingHorizontal: isPhoneLandscape ? 16 : 10 }];
 
   return (
     <View style={styles.tabsShell}>
-      <View style={{ paddingTop: insets.top }}>
-        {topBarVariant ? <SyncTopBar status={syncStatus} variant={topBarVariant} /> : null}
-      </View>
+      {topBarVariant ? (
+        <View style={{ paddingTop: insets.top }}>
+          <SyncTopBar status={syncStatus} variant={topBarVariant} />
+        </View>
+      ) : null}
       <View style={styles.tabsBody}>
         <Tab.Navigator
           screenOptions={({ navigation }) => ({
@@ -532,6 +535,15 @@ const styles = StyleSheet.create({
     height: Platform.OS === 'android' ? 94 : 104,
     paddingTop: 8,
     paddingBottom: Platform.OS === 'android' ? 12 : 14,
+    backgroundColor: colorTokens.panelSurface,
+    borderTopWidth: 1,
+    borderTopColor: colorTokens.borderDefault,
+    elevation: 6,
+  },
+  tabBarTabletLandscape: {
+    height: Platform.OS === 'android' ? 64 : 72,
+    paddingTop: 6,
+    paddingBottom: Platform.OS === 'android' ? 8 : 10,
     backgroundColor: colorTokens.panelSurface,
     borderTopWidth: 1,
     borderTopColor: colorTokens.borderDefault,
