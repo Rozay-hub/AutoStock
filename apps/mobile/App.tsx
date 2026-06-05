@@ -34,6 +34,7 @@ import { CatalogScreen } from './src/screens/CatalogScreen';
 import { SyncCenterScreen } from './src/screens/SyncCenterScreen';
 import { ForgotPasswordScreen } from './src/screens/ForgotPasswordScreen';
 import { ChangePasswordScreen } from './src/screens/ChangePasswordScreen';
+import { BackupRestoreScreen } from './src/screens/BackupRestoreScreen';
 import { getApiUrl } from './src/lib/api';
 import { getSyncStatus, type SyncStatus } from './src/lib/sync-engine';
 import { colorTokens, touchTokens, typographyTokens } from './src/theme/tokens';
@@ -435,6 +436,7 @@ function RootNavigator() {
             <Stack.Screen name="Catalog" component={CatalogScreen} options={{ title: 'Bearing Catalog' }} />
             <Stack.Screen name="SyncCenter" component={SyncCenterScreen} options={{ title: 'Sync Center' }} />
             <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: 'Change Password' }} />
+            <Stack.Screen name="BackupRestore" component={BackupRestoreScreen} options={{ title: 'Backup & Restore' }} />
           </>
         )
       ) : (

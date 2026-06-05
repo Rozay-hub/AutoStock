@@ -203,6 +203,7 @@ export function SettingsScreen({ navigation }: any) {
               <NavRow label="Business Settings" onPress={() => navigation.navigate('BusinessSettings')} />
               <NavRow label="Variant Labels" onPress={() => navigation.navigate('VariantLabels')} />
               <NavRow label="Employees" onPress={() => navigation.navigate('Employees')} />
+              <NavRow label="Backup & Restore" onPress={() => navigation.navigate('BackupRestore')} />
               <TouchableOpacity
                 style={[styles.row]}
                 onPress={handleResetInventory}
