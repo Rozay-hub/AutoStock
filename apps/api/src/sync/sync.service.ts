@@ -2,6 +2,7 @@ import { Injectable, ForbiddenException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
+  BusinessEntity,
   EventLogEntity,
   DeviceRegistryEntity,
   RefreshTokenEntity,
@@ -32,19 +33,28 @@ type SyncEventResult = {
 };
 
 type ConflictSpec = {
-  entityType: 'product' | 'inventory' | 'customer';
+  entityType: 'product' | 'inventory' | 'customer' | 'variant';
   entityId: string;
-  entityField: 'product_id' | 'customer_id';
+  entityField: 'product_id' | 'customer_id' | 'variant_id';
   eventTypes: string[];
   clientLastSeenAt: string;
   forceAllowed: boolean;
 };
+
+class InsufficientStockError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InsufficientStockError';
+  }
+}
 
 @Injectable()
 export class SyncService {
   private readonly logger = new Logger(SyncService.name);
 
   constructor(
+    @InjectRepository(BusinessEntity)
+    private readonly businessRepo: Repository<BusinessEntity>,
     @InjectRepository(EventLogEntity)
     private readonly eventLogRepo: Repository<EventLogEntity>,
     @InjectRepository(SyncIngestAuditEntity)
@@ -305,7 +315,10 @@ export class SyncService {
       return {
         eventId: event.event_id,
         status: 'rejected',
-        errorCode: err?.name === 'ForbiddenException' ? 'FORBIDDEN' : 'REJECTED',
+        errorCode:
+          err?.name === 'ForbiddenException' ? 'FORBIDDEN'
+          : err?.name === 'InsufficientStockError' ? 'INSUFFICIENT_STOCK'
+          : 'REJECTED',
         message: err?.message || 'Event rejected',
         stackTrace: err?.stack ? String(err.stack).substring(0, 5000) : undefined,
       };
@@ -471,6 +484,23 @@ export class SyncService {
         entityId,
         entityField: 'customer_id',
         eventTypes: ['CUSTOMER_CREATED', 'CUSTOMER_UPDATED', 'CUSTOMER_BLOCKED', 'PAYMENT_RECORDED'],
+        clientLastSeenAt,
+        forceAllowed: true,
+      };
+    }
+
+    if (eventType === 'PRODUCT_VARIANT_UPDATED') {
+      const entityId = String(payload?.variant_id || '').trim();
+      if (!entityId) return null;
+      return {
+        entityType: 'variant',
+        entityId,
+        entityField: 'variant_id',
+        // Keyed on variant_id (not product_id) so two devices editing different
+        // variants of the same product don't falsely conflict. INVENTORY_MOVEMENT_CREATED
+        // is deliberately excluded — variant quantity is never accepted from this event
+        // type (see applyProductVariantUpdated), so only price/label/active-state matter here.
+        eventTypes: ['PRODUCT_VARIANT_CREATED', 'PRODUCT_VARIANT_UPDATED'],
         clientLastSeenAt,
         forceAllowed: true,
       };
@@ -685,11 +715,19 @@ export class SyncService {
 
       // Only validate negative movements (sales/removals) — additions always allowed
       if (qtyDelta < 0 && productId) {
-        const currentStock = await this.computeCurrentStock(businessId, productId, variantId);
-        if (currentStock + qtyDelta < 0) {
-          throw new Error(
-            `Insufficient stock: current=${currentStock}, requested=${qtyDelta}. Event rejected to prevent negative inventory.`,
-          );
+        const business = await this.businessRepo.findOne({ where: { id: businessId } });
+        const allowOversell = business?.allow_oversell === true;
+
+        // Businesses that have explicitly enabled oversell intentionally allow stock
+        // to go negative (matches the client's own gate in NewSalePage/NewSaleScreen) —
+        // only businesses with oversell disabled should have this rejected.
+        if (!allowOversell) {
+          const currentStock = await this.computeCurrentStock(businessId, productId, variantId);
+          if (currentStock + qtyDelta < 0) {
+            throw new InsufficientStockError(
+              `Insufficient stock: current=${currentStock}, requested=${qtyDelta}. Event rejected to prevent negative inventory.`,
+            );
+          }
         }
       }
       return;

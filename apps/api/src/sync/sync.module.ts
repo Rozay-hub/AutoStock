@@ -4,6 +4,7 @@ import { SyncController } from './sync.controller';
 import { SyncService } from './sync.service';
 import { DeviceCleanupService } from './device-cleanup.service';
 import {
+  BusinessEntity,
   EventLogEntity,
   DeviceRegistryEntity,
   RefreshTokenEntity,
@@ -16,6 +17,7 @@ import { AuthModule } from '../auth/auth.module';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      BusinessEntity,
       EventLogEntity,
       SyncIngestAuditEntity,
       SyncTombstoneEntity,
