@@ -40,7 +40,6 @@
     "autoprefixer": "^10.4.17",
     "concurrently": "^8.2.2",
     "electron": "^40.1.0",
-    "electron-builder": "^24.13.0",
     "electron-vite": "^5.0.0",
     "playwright": "^1.58.2",
     "postcss": "^8.4.35",
@@ -48,33 +47,5 @@
     "typescript": "^5.3.3",
     "vite": "^5.0.12",
     "wait-on": "^7.2.0"
-  },
-  "build": {
-    "appId": "com.autostock.app",
-    "productName": "AutoStock",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "dist-electron/**/*",
-      "public/**/*",
-      "node_modules/**/*",
-      "package.json",
-      "!release{,/**/*}",
-      "!out{,/**/*}",
-      "!desktop-dev.log",
-      "!packaged-run.log"
-    ],
-    "win": {
-      "target": [
-        "nsis"
-      ],
-      "icon": "public/icon.ico"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    }
   }
 }

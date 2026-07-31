@@ -91,18 +91,21 @@ npm run dev:api
 
 ## Build & Packaging
 
-### Desktop Production Installer (NSIS)
+### Desktop Production Installer (Squirrel.Windows, via Electron Forge)
 
 From `apps/desktop`:
 
 ```bash
-npm run build
-npx electron-builder --win nsis "--config.electronVersion=40.1.0" "--config.win.signAndEditExecutable=false" "--config.forceCodeSigning=false"
+npm run make
 ```
+
+This runs `electron-forge make`, which compiles the app and packages it via `@electron-forge/maker-squirrel`
+(config in `apps/desktop/forge.config.js`).
 
 Output:
 
-- `apps/desktop/release/AutoStock Setup 1.0.0.exe`
+- `apps/desktop/out/make/squirrel.windows/x64/AutoStock-Setup.exe` (plus the generated `.nupkg`/`RELEASES` files
+  Squirrel needs for auto-update)
 
 ### Mobile APK (EAS)
 
