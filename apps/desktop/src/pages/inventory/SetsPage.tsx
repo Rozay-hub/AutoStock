@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Card, Input, Modal, Select } from '@/components/ui'
 import { query, transaction } from '@/lib/db'
+import { formatNaira } from '@/lib/currency'
 import { useAuthStore, useIsOwner } from '@/store/authStore'
 import type { EngineType, Product, ProductSet, SetItem } from '@/types'
 import { v4 as uuid } from 'uuid'
-import { emitSetCreated } from '@/lib/sync-events'
+import { emitSetCreated, emitSetUpdated } from '@/lib/sync-events'
 
 type SelectedItem = {
   qty: number
@@ -19,6 +20,9 @@ export function SetsPage() {
   const [products, setProducts] = useState<Product[]>([])
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
+  const [editingSet, setEditingSet] = useState<ProductSet | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editPrice, setEditPrice] = useState('0')
 
   const [engineId, setEngineId] = useState('')
   const [setName, setSetName] = useState('')
@@ -209,6 +213,47 @@ export function SetsPage() {
     }
   }
 
+  const openEditModal = (set: ProductSet) => {
+    setEditingSet(set)
+    setEditName(set.name)
+    setEditPrice(String(set.price))
+  }
+
+  const handleUpdateSet = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!business || !editingSet || !editName.trim()) return
+
+    const nextPrice = parseFloat(editPrice) || 0
+
+    try {
+      await transaction([
+        {
+          sql: `UPDATE sets SET name = ?, price = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          params: [editName.trim(), nextPrice, editingSet.id],
+        },
+      ])
+
+      await emitSetUpdated({
+        setId: editingSet.id,
+        businessId: business.id,
+        engineTypeId: editingSet.engine_type_id,
+        name: editName.trim(),
+        price: nextPrice,
+        isActive: editingSet.is_active,
+        items: (editingSet.items || []).map((item) => ({
+          productId: item.product_id,
+          qtyRequired: item.qty_required,
+        })),
+      })
+
+      setEditingSet(null)
+      await loadData()
+    } catch (error) {
+      console.error('Failed to update set:', error)
+      alert('Failed to update set.')
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -240,10 +285,22 @@ export function SetsPage() {
                   <div>
                     <p className="font-semibold text-gray-900">{set.name}</p>
                     <p className="text-sm text-gray-500">{set.engine_name || 'General Set'}</p>
+                    <p className="text-sm font-medium text-gray-700 mt-0.5">{formatNaira(set.price)}</p>
                   </div>
-                  <span className={`text-xs px-2 py-1 rounded-full ${set.is_active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
-                    {set.is_active ? 'Active' : 'Inactive'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`text-xs px-2 py-1 rounded-full ${set.is_active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+                      {set.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                    {isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(set)}
+                        className="text-xs font-medium text-primary-600 hover:text-primary-700"
+                      >
+                        Edit
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm text-gray-600">
                   {(set.items || []).map((item) => (
@@ -330,6 +387,35 @@ export function SetsPage() {
               Cancel
             </Button>
             <Button type="submit">Create Set</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={!!editingSet} onClose={() => setEditingSet(null)} title="Edit Set" size="md">
+        <form onSubmit={handleUpdateSet} className="space-y-4">
+          <Input
+            label="Set Name"
+            value={editName}
+            onChange={(e) => setEditName(e.target.value)}
+            placeholder="Set name"
+            required
+          />
+
+          <Input
+            label="Set Price"
+            type="number"
+            min="0"
+            step="0.01"
+            value={editPrice}
+            onChange={(e) => setEditPrice(e.target.value)}
+            placeholder="0.00"
+          />
+
+          <div className="flex justify-end gap-3 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setEditingSet(null)}>
+              Cancel
+            </Button>
+            <Button type="submit">Save Changes</Button>
           </div>
         </form>
       </Modal>

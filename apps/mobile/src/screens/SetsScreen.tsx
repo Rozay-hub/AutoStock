@@ -7,7 +7,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID } from '../lib/db';
 import { formatNaira } from '../lib/currency';
-import { emitSetCreated } from '../lib/sync-events';
+import { emitSetCreated, emitSetUpdated } from '../lib/sync-events';
 
 interface SetRow {
   id: string;
@@ -44,6 +44,9 @@ export function SetsScreen() {
   const [showCreate, setShowCreate] = useState(false);
   const [showDetail, setShowDetail] = useState<SetRow | null>(null);
   const [detailItems, setDetailItems] = useState<SetItemDetail[]>([]);
+  const [isEditingDetail, setIsEditingDetail] = useState(false);
+  const [editDetailName, setEditDetailName] = useState('');
+  const [editDetailPrice, setEditDetailPrice] = useState('');
 
   // Create modal state
   const [newName, setNewName] = useState('');
@@ -185,6 +188,46 @@ export function SetsScreen() {
     );
     setDetailItems(items);
     setShowDetail(item);
+    setIsEditingDetail(false);
+  };
+
+  const startEditDetail = () => {
+    if (!showDetail) return;
+    setEditDetailName(showDetail.name);
+    setEditDetailPrice(String(showDetail.price));
+    setIsEditingDetail(true);
+  };
+
+  const handleSaveSetEdit = () => {
+    if (!showDetail || !businessId) return;
+    const trimmed = editDetailName.trim();
+    if (!trimmed) {
+      Alert.alert('Missing Info', 'Set name cannot be empty.');
+      return;
+    }
+    const nextPrice = parseFloat(editDetailPrice) || 0;
+
+    run(
+      'UPDATE sets SET name = ?, price = ?, updated_at = ? WHERE id = ?',
+      [trimmed, nextPrice, new Date().toISOString(), showDetail.id]
+    );
+
+    emitSetUpdated({
+      setId: showDetail.id,
+      businessId,
+      engineTypeId: showDetail.engine_type_id,
+      name: trimmed,
+      price: nextPrice,
+      isActive: !!showDetail.is_active,
+      items: detailItems.map((item) => ({
+        productId: item.product_id,
+        qtyRequired: item.qty_required,
+      })),
+    });
+
+    setIsEditingDetail(false);
+    setShowDetail(null);
+    loadSets();
   };
 
   const isOwner = user?.role === 'owner';
@@ -390,11 +433,33 @@ export function SetsScreen() {
           <View style={[styles.modalContent, isTablet && styles.modalTablet]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{showDetail?.name}</Text>
+              {isOwner && !isEditingDetail && (
+                <TouchableOpacity onPress={startEditDetail} style={{ marginRight: 12 }}>
+                  <Text style={styles.editLink}>Edit</Text>
+                </TouchableOpacity>
+              )}
               <TouchableOpacity onPress={() => setShowDetail(null)}>
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
             </View>
 
+            {isEditingDetail ? (
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Set Name *</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  value={editDetailName}
+                  onChangeText={setEditDetailName}
+                />
+                <Text style={[styles.inputLabel, { marginTop: 12 }]}>Set Price (₦) *</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  value={editDetailPrice}
+                  onChangeText={setEditDetailPrice}
+                  keyboardType="numeric"
+                />
+              </View>
+            ) : (
             <View style={styles.detailInfo}>
               <View style={styles.detailInfoRow}>
                 <View style={styles.detailInfoItem}>
@@ -417,6 +482,7 @@ export function SetsScreen() {
                 </View>
               </View>
             </View>
+            )}
 
             <Text style={styles.detailSectionTitle}>
               📋 Items ({detailItems.length})
@@ -443,9 +509,20 @@ export function SetsScreen() {
             </ScrollView>
 
             <View style={[styles.modalActions, { marginTop: 16 }]}>
-              <TouchableOpacity style={styles.confirmBtn} onPress={() => setShowDetail(null)} activeOpacity={0.8}>
-                <Text style={styles.confirmBtnText}>Close</Text>
-              </TouchableOpacity>
+              {isEditingDetail ? (
+                <>
+                  <TouchableOpacity style={styles.cancelBtn} onPress={() => setIsEditingDetail(false)}>
+                    <Text style={styles.cancelBtnText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.confirmBtn} onPress={handleSaveSetEdit} activeOpacity={0.8}>
+                    <Text style={styles.confirmBtnText}>Save Changes</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <TouchableOpacity style={styles.confirmBtn} onPress={() => setShowDetail(null)} activeOpacity={0.8}>
+                  <Text style={styles.confirmBtnText}>Close</Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
         </View>
@@ -505,6 +582,7 @@ const styles = StyleSheet.create({
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220', flex: 1 },
   modalClose: { fontSize: 20, color: '#9ca3af', padding: 4 },
+  editLink: { fontSize: 14, fontWeight: '700', color: '#0b6ef9' },
   modalScroll: { flexGrow: 0 },
   inputGroup: { marginBottom: 14 },
   inputLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
