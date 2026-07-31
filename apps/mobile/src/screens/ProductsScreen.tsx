@@ -4,6 +4,7 @@ import {
   RefreshControl, useWindowDimensions,
 } from 'react-native';
 import { CatalogLookupModal, type CatalogSelection } from '../components/CatalogLookupModal';
+import { VariantMatrix, type VariantMatrixRow } from '../components/VariantMatrix';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
@@ -23,6 +24,7 @@ interface VariantRow {
   quantity: number;
   numeric_value: number | null;
   price_override: number | null;
+  updated_at?: string | null;
 }
 
 const DEFAULT_VARIANT_LABELS: Array<{ label: string; numeric: number | null }> = [
@@ -33,13 +35,6 @@ const DEFAULT_VARIANT_LABELS: Array<{ label: string; numeric: number | null }> =
   { label: '1.00', numeric: 1.0 },
 ];
 
-const VARIANT_ORDER = ['STD', '0.25', '0.50', '0.75', '1.00'];
-const sortVariantLabels = (a: string, b: string) => {
-  const ai = VARIANT_ORDER.indexOf(a);
-  const bi = VARIANT_ORDER.indexOf(b);
-  return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi) || a.localeCompare(b);
-};
-
 export function ProductsScreen() {
   const { businessId, user } = useAuth();
   const isOwner = user?.role === 'owner';
@@ -47,16 +42,12 @@ export function ProductsScreen() {
   const [search, setSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showStock, setShowStock] = useState<Product | null>(null);
-  const [stockQty, setStockQty] = useState('');
-  const [stockCost, setStockCost] = useState('');
-  const [stockVariantLabel, setStockVariantLabel] = useState('STD');
   const [editPrice, setEditPrice] = useState('');
   const [editCostPrice, setEditCostPrice] = useState('');
-  const [variantPrices, setVariantPrices] = useState<VariantRow[]>([]);
+  const [variantRows, setVariantRows] = useState<VariantMatrixRow[]>([]);
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('');
   const [newCost, setNewCost] = useState('');
-  const [newQty, setNewQty] = useState('');
   const [newEngineTypeId, setNewEngineTypeId] = useState('');
   const [newProductType, setNewProductType] = useState<'main' | 'conrod' | 'other'>('other');
   const [showCatalog, setShowCatalog] = useState(false);
@@ -132,10 +123,170 @@ export function ProductsScreen() {
     const price = parseFloat(newPrice) || 0;
     const cost = parseFloat(newCost) || 0;
     const now = new Date().toISOString();
+    const totalInitialQty = variantRows.reduce((sum, row) => sum + (parseInt(row.stockDeltaDraft, 10) || 0), 0);
 
-    const initialQty = parseInt(newQty) || 0;
     run(`INSERT INTO products (id, business_id, engine_type_id, name, type, price, cost_price, quantity, is_active, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`, [id, businessId, engineTypeIdVal, newName.trim(), productTypeVal, price, cost, initialQty, now]);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`, [id, businessId, engineTypeIdVal, newName.trim(), productTypeVal, price, cost, totalInitialQty, now]);
+
+    const createdVariants: Array<{ variantId: string; label: string; numericValue: number | null; quantity: number; priceOverride: number | null }> = [];
+    for (const row of variantRows) {
+      const variantId = generateUUID();
+      const qty = parseInt(row.stockDeltaDraft, 10) || 0;
+      const priceOverride = row.priceOverrideDraft.trim() === '' ? null : (parseFloat(row.priceOverrideDraft) || 0);
+      run(
+        `INSERT INTO product_variants
+          (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        [variantId, businessId, id, row.label, row.numericValue ?? null, priceOverride, qty, now, now]
+      );
+      createdVariants.push({ variantId, label: row.label, numericValue: row.numericValue ?? null, quantity: qty, priceOverride });
+    }
+
+    if (totalInitialQty > 0) {
+      const batchId = generateUUID();
+      run(
+        `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [batchId, businessId, id, totalInitialQty, totalInitialQty, cost, now]
+      );
+    }
+
+    emitProductCreated({
+      productId: id, businessId, engineTypeId: engineTypeIdVal, name: newName.trim(),
+      type: productTypeVal, price, costPrice: cost, quantity: totalInitialQty, isActive: true, createdAt: now,
+    });
+    for (const variant of createdVariants) {
+      emitProductVariantCreated({
+        variantId: variant.variantId,
+        businessId,
+        productId: id,
+        label: variant.label,
+        numericValue: variant.numericValue,
+        quantity: variant.quantity,
+        priceOverride: variant.priceOverride,
+        isActive: true,
+        createdAt: now,
+      });
+    }
+
+    if (totalInitialQty > 0) {
+      const movementId = generateUUID();
+      run(
+        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, created_at)
+         VALUES (?, ?, 'added', ?, 0, ?, ?, ?, 'Opening stock', ?)`,
+        [movementId, id, totalInitialQty, totalInitialQty, user.id, user.full_name, now]
+      );
+      emitInventoryMovement({
+        businessId,
+        movementId, productId: id, qtyDelta: totalInitialQty,
+        unitCost: cost,
+        reason: 'stock_in', note: 'Opening stock', performedByUserId: user.id, createdAt: now,
+      });
+    }
+
+    setNewName(''); setNewPrice(''); setNewCost('');
+    setNewEngineTypeId(''); setNewProductType('other');
+    setVariantRows([]);
+    setShowAdd(false);
+    loadProducts();
+  };
+
+  const handleSaveProduct = () => {
+    if (!showStock || !businessId || !user) return;
+    const newSellingPrice = parseFloat(editPrice) || showStock.price;
+    const newCostPrice = parseFloat(editCostPrice) || showStock.cost_price;
+    const now = new Date().toISOString();
+
+    // Always update prices
+    const priceChanged = newSellingPrice !== showStock.price || newCostPrice !== showStock.cost_price;
+    if (priceChanged) {
+      run('UPDATE products SET price = ?, cost_price = ?, updated_at = ? WHERE id = ?',
+        [newSellingPrice, newCostPrice, now, showStock.id]);
+      emitProductUpdated({
+        productId: showStock.id, businessId,
+        name: showStock.name, price: newSellingPrice, costPrice: newCostPrice,
+        isActive: true, updatedAt: now,
+        clientLastSeenUpdatedAt: showStock.updated_at || null,
+      });
+    }
+
+    let totalStockAdded = 0;
+    for (const variant of variantRows) {
+      const override = variant.priceOverrideDraft.trim() === '' ? null : (parseFloat(variant.priceOverrideDraft) || 0);
+      run('UPDATE product_variants SET price_override = ?, updated_at = ? WHERE variant_id = ?', [
+        override,
+        now,
+        variant.variantId,
+      ]);
+      emitProductVariantUpdated({
+        variantId: variant.variantId as string,
+        businessId,
+        productId: showStock.id,
+        label: variant.label,
+        numericValue: variant.numericValue,
+        priceOverride: override,
+        isActive: true,
+        updatedAt: now,
+        clientLastSeenUpdatedAt: variant.updatedAt || null,
+      });
+
+      const delta = parseInt(variant.stockDeltaDraft, 10) || 0;
+      if (delta !== 0) {
+        const movementId = generateUUID();
+        const newQuantity = variant.currentQuantity + delta;
+        run('UPDATE product_variants SET quantity = ?, updated_at = ? WHERE variant_id = ?', [newQuantity, now, variant.variantId]);
+        run(
+          `UPDATE products
+           SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+               updated_at = ?
+           WHERE id = ?`,
+          [showStock.id, now, showStock.id]
+        );
+        run(
+          `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            generateUUID(), showStock.id, delta >= 0 ? 'added' : 'removed', Math.abs(delta),
+            variant.currentQuantity, newQuantity, user.id, user.full_name, 'Variant matrix stock adjustment', variant.variantId, now,
+          ]
+        );
+        emitInventoryMovement({
+          businessId,
+          movementId, productId: showStock.id, variantId: variant.variantId, qtyDelta: delta,
+          variantLabel: variant.label,
+          reason: 'adjustment', note: 'Variant matrix stock adjustment', performedByUserId: user.id, createdAt: now,
+        });
+        totalStockAdded += delta;
+      }
+    }
+
+    setEditPrice(''); setEditCostPrice('');
+    setShowStock(null);
+    loadProducts();
+
+    const msgs: string[] = [];
+    if (priceChanged) msgs.push('Prices updated');
+    if (totalStockAdded !== 0) msgs.push(`Stock adjusted by ${totalStockAdded}`);
+    if (msgs.length > 0) Alert.alert('Product Updated', msgs.join('. ') + '.');
+  };
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await syncNow({ reason: 'manual', forcePull: true }).catch(() => {});
+    loadProducts();
+    setRefreshing(false);
+  };
+
+  const getStockColor = (qty: number) => {
+    if (qty < 0) return '#ef4444';
+    if (qty === 0) return '#6b7280';
+    if (qty <= 5) return '#f59e0b';
+    return '#22c55e';
+  };
+
+  const loadVariantRowsForAdd = () => {
+    if (!businessId) return;
+    const now = new Date().toISOString();
     for (const entry of DEFAULT_VARIANT_LABELS) {
       run(
         `INSERT OR IGNORE INTO business_variant_labels
@@ -161,189 +312,19 @@ export function ProductsScreen() {
     const activeLabels = labels.length
       ? labels
       : DEFAULT_VARIANT_LABELS.map((entry) => ({ label: entry.label, numeric_value: entry.numeric }));
-    const createdVariants: Array<{ variantId: string; label: string; numericValue: number | null; quantity: number }> = [];
-    for (const row of activeLabels) {
-      const variantId = generateUUID();
-      const qty = row.label === 'STD' ? initialQty : 0;
-      run(
-        `INSERT INTO product_variants
-          (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?, ?)`,
-        [variantId, businessId, id, row.label, row.numeric_value ?? null, qty, now, now]
-      );
-      createdVariants.push({ variantId, label: row.label, numericValue: row.numeric_value ?? null, quantity: qty });
-    }
-
-    if (initialQty > 0) {
-      const batchId = generateUUID();
-      run(
-        `INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [batchId, businessId, id, initialQty, initialQty, cost, now]
-      );
-    }
-
-    emitProductCreated({
-      productId: id, businessId, engineTypeId: engineTypeIdVal, name: newName.trim(),
-      type: productTypeVal, price, costPrice: cost, quantity: initialQty, isActive: true, createdAt: now,
-    });
-    for (const variant of createdVariants) {
-      emitProductVariantCreated({
-        variantId: variant.variantId,
-        businessId,
-        productId: id,
-        label: variant.label,
-        numericValue: variant.numericValue,
-        quantity: variant.quantity,
+    setVariantRows(
+      activeLabels.map((row) => ({
+        variantId: null,
+        label: row.label,
+        numericValue: row.numeric_value,
+        currentQuantity: 0,
+        currentPriceOverride: null,
         isActive: true,
-        createdAt: now,
-      });
-    }
-
-    if (initialQty > 0) {
-      const movementId = generateUUID();
-      run(
-        `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, created_at)
-         VALUES (?, ?, 'added', ?, 0, ?, ?, ?, 'Opening stock', ?)`,
-        [movementId, id, initialQty, initialQty, user.id, user.full_name, now]
-      );
-      emitInventoryMovement({
-        businessId,
-        movementId, productId: id, qtyDelta: initialQty,
-        unitCost: cost,
-        reason: 'stock_in', note: 'Opening stock', performedByUserId: user.id, createdAt: now,
-      });
-    }
-
-    setNewName(''); setNewPrice(''); setNewCost(''); setNewQty('');
-    setNewEngineTypeId(''); setNewProductType('other');
-    setShowAdd(false);
-    loadProducts();
+        priceOverrideDraft: '',
+        stockDeltaDraft: '',
+      }))
+    );
   };
-
-  const handleSaveProduct = () => {
-    if (!showStock || !businessId || !user) return;
-    const qty = parseInt(stockQty) || 0;
-    const cost = parseFloat(stockCost) || showStock.cost_price;
-    const newSellingPrice = parseFloat(editPrice) || showStock.price;
-    const newCostPrice = parseFloat(editCostPrice) || showStock.cost_price;
-    const now = new Date().toISOString();
-
-    // Always update prices
-    const priceChanged = newSellingPrice !== showStock.price || newCostPrice !== showStock.cost_price;
-    if (priceChanged) {
-      run('UPDATE products SET price = ?, cost_price = ?, updated_at = ? WHERE id = ?',
-        [newSellingPrice, newCostPrice, now, showStock.id]);
-      emitProductUpdated({
-        productId: showStock.id, businessId,
-        name: showStock.name, price: newSellingPrice, costPrice: newCostPrice,
-        isActive: true, updatedAt: now,
-        clientLastSeenUpdatedAt: showStock.updated_at || null,
-      });
-    }
-
-    for (const variant of variantPrices) {
-      run('UPDATE product_variants SET price_override = ?, updated_at = ? WHERE variant_id = ?', [
-        variant.price_override ?? null,
-        now,
-        variant.variant_id,
-      ]);
-      emitProductVariantUpdated({
-        variantId: variant.variant_id,
-        businessId,
-        productId: showStock.id,
-        label: variant.label,
-        numericValue: variant.numeric_value,
-        priceOverride: variant.price_override ?? null,
-        isActive: true,
-        updatedAt: now,
-      });
-    }
-
-    // Add stock if quantity entered
-    if (qty > 0) {
-      const prevQty = showStock.quantity;
-      const logId = generateUUID();
-      const batchId = generateUUID();
-      let variant = query<{ variant_id: string; quantity: number; numeric_value: number | null }>(
-        'SELECT variant_id, quantity, numeric_value FROM product_variants WHERE product_id = ? AND label = ? LIMIT 1',
-        [showStock.id, stockVariantLabel]
-      )[0];
-      if (!variant) {
-        const newVariantId = generateUUID();
-        const numericValue = stockVariantLabel === 'STD' ? null : Number(stockVariantLabel);
-        run(
-          `INSERT INTO product_variants
-             (variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, NULL, 0, 1, ?, ?)`,
-          [newVariantId, businessId, showStock.id, stockVariantLabel, Number.isFinite(numericValue) ? numericValue : null, now, now]
-        );
-        emitProductVariantCreated({
-          variantId: newVariantId,
-          businessId,
-          productId: showStock.id,
-          label: stockVariantLabel,
-          numericValue: Number.isFinite(numericValue) ? numericValue : null,
-          quantity: 0,
-          isActive: true,
-          createdAt: now,
-        });
-        variant = { variant_id: newVariantId, quantity: 0, numeric_value: Number.isFinite(numericValue) ? numericValue : null };
-      }
-
-      run('UPDATE product_variants SET quantity = quantity + ?, updated_at = ? WHERE variant_id = ?', [qty, now, variant.variant_id]);
-      run(
-        `UPDATE products
-         SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
-             cost_price = ?,
-             updated_at = ?
-         WHERE id = ?`,
-        [showStock.id, cost, now, showStock.id]
-      );
-      const newQty = query<{ quantity: number }>('SELECT quantity FROM products WHERE id = ?', [showStock.id])[0]?.quantity ?? prevQty;
-      run(`INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
-           VALUES (?, ?, 'added', ?, ?, ?, ?, ?, 'Stock added', ?, ?)`,
-        [logId, showStock.id, qty, prevQty, newQty, user.id, user.full_name, variant.variant_id, now]);
-      run(`INSERT INTO inventory_batches (id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`, [batchId, businessId, showStock.id, qty, qty, cost, now]);
-
-      emitInventoryMovement({
-        businessId,
-        movementId: logId, productId: showStock.id, variantId: variant.variant_id, qtyDelta: qty,
-        variantLabel: stockVariantLabel,
-        unitCost: cost,
-        reason: 'stock_in', note: 'Stock added', performedByUserId: user.id, createdAt: now,
-        clientLastSeenUpdatedAt: showStock.updated_at || null,
-      });
-    }
-
-    setStockQty(''); setStockCost(''); setStockVariantLabel('STD'); setEditPrice(''); setEditCostPrice('');
-    setShowStock(null);
-    loadProducts();
-
-    const msgs: string[] = [];
-    if (priceChanged) msgs.push('Prices updated');
-      if (qty > 0) msgs.push(`${qty} units added (${stockVariantLabel})`);
-    if (msgs.length > 0) Alert.alert('Product Updated', msgs.join('. ') + '.');
-  };
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await syncNow({ reason: 'manual', forcePull: true }).catch(() => {});
-    loadProducts();
-    setRefreshing(false);
-  };
-
-  const getStockColor = (qty: number) => {
-    if (qty < 0) return '#ef4444';
-    if (qty === 0) return '#6b7280';
-    if (qty <= 5) return '#f59e0b';
-    return '#22c55e';
-  };
-
-  const stockVariantOptions = Array.from(
-    new Set([...DEFAULT_VARIANT_LABELS.map((v) => v.label), ...variantPrices.map((v) => v.label)])
-  ).sort(sortVariantLabels);
 
   return (
     <View style={styles.container}>
@@ -377,7 +358,7 @@ export function ProductsScreen() {
             </TouchableOpacity>
           )}
           {isOwner && (
-            <TouchableOpacity style={styles.addBtn} onPress={() => setShowAdd(true)} activeOpacity={0.7}>
+            <TouchableOpacity style={styles.addBtn} onPress={() => { loadVariantRowsForAdd(); setShowAdd(true); }} activeOpacity={0.7}>
               <Text style={styles.addBtnText}>+ New Product</Text>
             </TouchableOpacity>
           )}
@@ -400,11 +381,10 @@ export function ProductsScreen() {
             onPress={() => {
               if (!isOwner) return;
               setShowStock(item);
-              setStockVariantLabel('STD');
               setEditPrice(String(item.price));
               setEditCostPrice(String(item.cost_price));
               const variants = query<VariantRow>(
-                `SELECT variant_id, label, quantity, numeric_value, price_override
+                `SELECT variant_id, label, quantity, numeric_value, price_override, updated_at
                  FROM product_variants
                  WHERE product_id = ? AND is_active = 1
                  ORDER BY CASE label
@@ -417,7 +397,19 @@ export function ProductsScreen() {
                  END, label`,
                 [item.id]
               );
-              setVariantPrices(variants);
+              setVariantRows(
+                variants.map((row) => ({
+                  variantId: row.variant_id,
+                  label: row.label,
+                  numericValue: row.numeric_value,
+                  currentQuantity: row.quantity,
+                  currentPriceOverride: row.price_override,
+                  isActive: true,
+                  updatedAt: row.updated_at,
+                  priceOverrideDraft: row.price_override != null ? String(row.price_override) : '',
+                  stockDeltaDraft: '',
+                }))
+              );
             }}
             onLongPress={() => {
               if (!isOwner) return;
@@ -592,10 +584,15 @@ export function ProductsScreen() {
                 <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={newCost} onChangeText={setNewCost} keyboardType="numeric" />
               </View>
             </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Initial Stock Quantity</Text>
-              <TextInput style={styles.modalInput} placeholder="0" placeholderTextColor="#9ca3af" value={newQty} onChangeText={setNewQty} keyboardType="numeric" />
-            </View>
+            {variantRows.length > 0 && (
+              <VariantMatrix
+                rows={variantRows}
+                mode="create"
+                onChangeRow={(index, patch) =>
+                  setVariantRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+                }
+              />
+            )}
 
             <View style={styles.modalActions}>
               <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowAdd(false)}>
@@ -652,70 +649,15 @@ export function ProductsScreen() {
                 <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={editCostPrice} onChangeText={setEditCostPrice} keyboardType="numeric" />
               </View>
             </View>
-            {variantPrices.length > 0 && (
-              <View style={styles.variantCard}>
-                <Text style={styles.variantTitle}>Per-Variant Price Override</Text>
-                <Text style={styles.variantHint}>Leave blank to use base selling price.</Text>
-                {variantPrices.map((variant) => (
-                  <View key={variant.variant_id} style={styles.variantRow}>
-                    <Text style={styles.variantLabel}>{variant.label}</Text>
-                    <TextInput
-                      style={styles.variantInput}
-                      placeholder={`Base ${formatNaira(showStock?.price || 0)}`}
-                      placeholderTextColor="#9ca3af"
-                      keyboardType="numeric"
-                      value={variant.price_override === null ? '' : String(variant.price_override)}
-                      onChangeText={(text) => {
-                        const clean = text.trim();
-                        setVariantPrices((prev) =>
-                          prev.map((row) =>
-                            row.variant_id === variant.variant_id
-                              ? { ...row, price_override: clean === '' ? null : (parseFloat(clean) || 0) }
-                              : row
-                          )
-                        );
-                      }}
-                    />
-                    <Text style={styles.variantStock}>stock {variant.quantity}</Text>
-                  </View>
-                ))}
-              </View>
+            {variantRows.length > 0 && (
+              <VariantMatrix
+                rows={variantRows}
+                mode="edit"
+                onChangeRow={(index, patch) =>
+                  setVariantRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+                }
+              />
             )}
-
-            <View style={{ height: 1, backgroundColor: '#e5e7eb', marginVertical: 8 }} />
-            <Text style={{ fontSize: 14, fontWeight: '700', color: '#0c1220', marginBottom: 10 }}>Add Stock (optional)</Text>
-
-            <View style={isTablet ? styles.modalRow : undefined}>
-              <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
-                <Text style={styles.inputLabel}>Quantity to Add</Text>
-                <TextInput style={styles.modalInput} placeholder="e.g. 10" placeholderTextColor="#9ca3af" value={stockQty} onChangeText={setStockQty} keyboardType="numeric" />
-              </View>
-              <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
-                <Text style={styles.inputLabel}>Unit Cost (₦)</Text>
-                <TextInput style={styles.modalInput} placeholder={String(showStock?.cost_price ?? '0')} placeholderTextColor="#9ca3af" value={stockCost} onChangeText={setStockCost} keyboardType="numeric" />
-              </View>
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Variant Size</Text>
-              <View style={styles.variantPickerWrap}>
-                {stockVariantOptions.map((label) => {
-                  const qty = variantPrices.find((v) => v.label === label)?.quantity ?? 0;
-                  const active = stockVariantLabel === label;
-                  return (
-                    <TouchableOpacity
-                      key={label}
-                      style={[styles.variantPill, active && styles.variantPillActive]}
-                      onPress={() => setStockVariantLabel(label)}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={[styles.variantPillText, active && styles.variantPillTextActive]}>
-                        {label} ({qty})
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
 
             <View style={styles.modalActions}>
               <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowStock(null)}>
@@ -798,26 +740,6 @@ const styles = StyleSheet.create({
   stockInfo: {
     backgroundColor: '#f0f4fa', borderRadius: 14, padding: 16, marginBottom: 16,
   },
-  variantCard: {
-    borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb',
-  },
-  variantTitle: { fontSize: 13, fontWeight: '700', color: '#0c1220' },
-  variantHint: { fontSize: 11, color: '#6b7280', marginTop: 2, marginBottom: 8 },
-  variantRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 },
-  variantLabel: { width: 46, fontSize: 13, fontWeight: '700', color: '#374151' },
-  variantInput: {
-    flex: 1, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff',
-    borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, color: '#0c1220',
-  },
-  variantStock: { fontSize: 11, color: '#6b7280', width: 56, textAlign: 'right' },
-  variantPickerWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  variantPill: {
-    borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff',
-    borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6,
-  },
-  variantPillActive: { borderColor: '#0b6ef9', backgroundColor: '#eaf2ff' },
-  variantPillText: { fontSize: 12, color: '#374151', fontWeight: '600' },
-  variantPillTextActive: { color: '#0b6ef9' },
   stockInfoName: { fontSize: 16, fontWeight: '700', color: '#0c1220', marginBottom: 12 },
   stockInfoRow: { flexDirection: 'row', gap: 12 },
   stockInfoItem: { flex: 1, alignItems: 'center' },
