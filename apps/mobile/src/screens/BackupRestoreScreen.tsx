@@ -8,7 +8,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import { useAuth } from '../context/AuthContext';
-import { getDatabase, getActiveBusinessId } from '../lib/db';
+import { getDatabase, getActiveBusinessId, closeActiveDatabase, reopenActiveDatabase } from '../lib/db';
 
 interface BackupInfo {
   size: string;
@@ -141,8 +141,9 @@ export function BackupRestoreScreen() {
                 throw new Error('Selected file does not exist');
               }
 
-              // Close current database connection before replacing
-              // Note: expo-sqlite doesn't have explicit close, so we'll proceed carefully
+              const expectedBusinessId = getActiveBusinessId();
+              const safetyPath = `${FileSystem.cacheDirectory}pre-restore-safety.db`;
+
               Alert.alert(
                 'Restore Confirmation',
                 `You selected: ${pickedFile.name}\n\nReplace current database with this backup?`,
@@ -153,32 +154,56 @@ export function BackupRestoreScreen() {
                     style: 'destructive',
                     onPress: async () => {
                       try {
-                        // Copy backup over current database
+                        // Keep a copy of the current (live) database so we can roll back
+                        // automatically if the picked file turns out not to be a valid backup.
+                        await FileSystem.copyAsync({ from: dbPath, to: safetyPath });
+
+                        // Close the live handle before touching the file on disk — overwriting
+                        // an open (possibly WAL-mode) SQLite file in place is undefined behavior.
+                        closeActiveDatabase();
+
                         await FileSystem.copyAsync({
                           from: pickedFile.uri,
                           to: dbPath,
                         });
 
+                        const restored = reopenActiveDatabase();
+
+                        if (!restored.businessId) {
+                          throw new Error('Selected file is not a valid AutoStock backup (no business data found).');
+                        }
+                        if (expectedBusinessId && restored.businessId !== expectedBusinessId) {
+                          throw new Error(
+                            `This backup belongs to a different business ("${restored.businessName}"). Restore cancelled to avoid mixing data between businesses.`
+                          );
+                        }
+
                         Alert.alert(
                           'Restore Complete',
-                          'Database restored successfully. Please restart the app to apply changes.',
-                          [
-                            {
-                              text: 'OK',
-                              onPress: () => {
-                                // In a real app, you might want to trigger an app restart here
-                                // For now, user needs to manually restart
-                              },
-                            },
-                          ]
+                          'Database restored successfully. Please restart the app to apply changes.'
                         );
                       } catch (restoreError: any) {
                         console.error('[Backup] Restore failed:', restoreError);
+                        // Roll back to the pre-restore copy so a bad/wrong-business file
+                        // can't leave the app pointed at invalid or mismatched data.
+                        try {
+                          closeActiveDatabase();
+                          const safetyInfo = await FileSystem.getInfoAsync(safetyPath);
+                          if (safetyInfo.exists) {
+                            await FileSystem.copyAsync({ from: safetyPath, to: dbPath });
+                          }
+                          reopenActiveDatabase();
+                        } catch (rollbackError) {
+                          console.error('[Backup] Rollback after failed restore also failed:', rollbackError);
+                        }
                         Alert.alert(
                           'Restore Failed',
-                          restoreError?.message || 'Failed to restore backup. Your original data is intact.'
+                          (restoreError?.message || 'Failed to restore backup.') + ' Your original data is intact.'
                         );
                       } finally {
+                        try {
+                          await FileSystem.deleteAsync(safetyPath, { idempotent: true });
+                        } catch {}
                         setLoading(false);
                       }
                     },

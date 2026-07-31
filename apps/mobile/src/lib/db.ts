@@ -166,6 +166,23 @@ export function switchDatabase(businessId: string, businessName?: string): void 
   ensureSchema();
 }
 
+// Closes the live handle on the active business's db file so it's safe to overwrite
+// that file on disk (e.g. restoring a backup) without corrupting an open WAL-mode connection.
+export function closeActiveDatabase(): void {
+  initDatabases();
+  try { db.closeSync(); } catch {}
+}
+
+// Reopens the active business's db file after it's been replaced on disk (e.g. post-restore),
+// running the normal migrations and returning whatever business row the new file contains so
+// the caller can verify it's actually an AutoStock backup for the expected business.
+export function reopenActiveDatabase(): { businessId: string | null; businessName: string | null } {
+  db = SQLite.openDatabaseSync(dbName);
+  ensureSchema();
+  const rows = db.getAllSync<{ id: string; name: string }>('SELECT id, name FROM businesses LIMIT 1');
+  return { businessId: rows[0]?.id ?? null, businessName: rows[0]?.name ?? null };
+}
+
 const DEFAULT_VARIANT_LABELS: Array<{ label: string; numeric: number | null }> = [
   { label: 'STD', numeric: null },
   { label: '0.25', numeric: 0.25 },
@@ -1020,6 +1037,17 @@ function ensureMigrationTracking(): void {
     if (!columnExists('inventory_logs', 'variant_id')) {
       db.runSync('ALTER TABLE inventory_logs ADD COLUMN variant_id TEXT DEFAULT \'\'');
     }
+  });
+
+  // Migration 3: Idempotency guard for reversing a terminally-rejected
+  // INVENTORY_MOVEMENT_CREATED event exactly once (see reverseRejectedInventoryMovement).
+  applyMigration(3, 'add_sync_outbox_reversals', () => {
+    db.execSync(`
+      CREATE TABLE IF NOT EXISTS sync_outbox_reversals (
+        event_id TEXT PRIMARY KEY,
+        reversed_at TEXT NOT NULL
+      )
+    `);
   });
 
   // Future migrations go here with incrementing version numbers
