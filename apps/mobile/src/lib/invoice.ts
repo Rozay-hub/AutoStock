@@ -1,5 +1,6 @@
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
+import * as FileSystem from 'expo-file-system/legacy';
 import { query, getOne } from './db';
 import { formatNaira } from './currency';
 
@@ -336,6 +337,31 @@ export function generateReceiptHtml(saleId: string): string {
 </html>`;
 }
 
+// expo-print names its output with a random UUID (e.g. "3F2504E0-....pdf") — sharing that
+// as-is means the recipient sees a meaningless filename in WhatsApp/email. Copy it to a
+// clean, invoice-number-based name before handing it to the share sheet.
+function getReceiptFileName(saleId: string): string {
+  const invoice = getOne<InvoiceRow>(
+    'SELECT invoice_number FROM invoices WHERE sale_id = ?',
+    [saleId],
+  );
+  const label = invoice ? String(invoice.invoice_number).padStart(6, '0') : saleId.slice(0, 8);
+  return `Invoice-${label}.pdf`;
+}
+
+async function toShareableFile(uri: string, fileName: string): Promise<string> {
+  if (!FileSystem.cacheDirectory) return uri;
+  const destination = `${FileSystem.cacheDirectory}${fileName}`;
+  try {
+    await FileSystem.copyAsync({ from: uri, to: destination });
+    return destination;
+  } catch {
+    // If the rename fails for any reason, still share the original file rather than
+    // failing the whole action.
+    return uri;
+  }
+}
+
 export async function shareReceipt(saleId: string): Promise<void> {
   console.log('[INVOICE] shareReceipt called for saleId:', saleId);
   return enqueueReceiptTask(async () => {
@@ -344,12 +370,13 @@ export async function shareReceipt(saleId: string): Promise<void> {
     console.log('[INVOICE] HTML generated, length:', html.length);
     const { uri } = await Print.printToFileAsync({ html });
     console.log('[INVOICE] PDF generated at uri:', uri);
+    const shareUri = await toShareableFile(uri, getReceiptFileName(saleId));
     const sharingAvailable = await Sharing.isAvailableAsync();
     console.log('[INVOICE] Sharing available:', sharingAvailable);
     if (!sharingAvailable) {
       throw new Error('Sharing is not available on this device.');
     }
-    await Sharing.shareAsync(uri);
+    await Sharing.shareAsync(shareUri);
     console.log('[INVOICE] Share dialog completed');
   });
 }
@@ -376,11 +403,12 @@ export async function printReceipt(saleId: string): Promise<void> {
       // Some Android emulators/devices don't have a print service configured.
       // Fallback to generated file sharing so receipt action still works.
       const { uri } = await Print.printToFileAsync({ html });
+      const shareUri = await toShareableFile(uri, getReceiptFileName(saleId));
       const sharingAvailable = await Sharing.isAvailableAsync();
       if (!sharingAvailable) {
         throw error;
       }
-      await Sharing.shareAsync(uri);
+      await Sharing.shareAsync(shareUri);
     }
   });
 }

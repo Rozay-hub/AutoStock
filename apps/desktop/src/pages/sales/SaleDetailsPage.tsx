@@ -142,7 +142,7 @@ export function SaleDetailsPage() {
       }
       const filePath = await exportInvoicePdfFromElement(
         element,
-        `invoice-${sale?.id?.slice(0, 8) || 'sale'}.pdf`
+        `Invoice-${invoice?.invoice_number ?? sale?.id?.slice(0, 8) ?? 'sale'}.pdf`
       )
       if (filePath) {
         alert('Invoice PDF saved successfully.')
