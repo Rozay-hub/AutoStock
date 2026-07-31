@@ -1,4 +1,6 @@
 import { Platform } from 'react-native';
+import * as Crypto from 'expo-crypto';
+import { sha256Hex } from '@autostock/core';
 import { query, getOne, run, generateUUID, ensureDefaultVariantLabelsForBusiness, switchDatabase } from './db';
 import { getApiUrl } from './api';
 import { setTokens, clearTokens, getDeviceId, startAutoSync, stopAutoSync } from './sync-engine';
@@ -237,20 +239,41 @@ export async function logout(): Promise<void> {
   // cached_auth is only overwritten on a new successful online login.
 }
 
-// Simple password hashing (no bcryptjs on RN — we use a simple hash for offline cache)
+// Salted, iterated SHA-256 for the offline-login cache. There's no native bcrypt binding
+// on RN without a custom dev client, so we stretch the pure-JS sha256Hex (already shared via
+// @autostock/core for sync checksums) with a per-install random salt instead of a single round.
+const HASH_ITERATIONS = 10000;
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function stretchedHash(password: string, saltHex: string, iterations: number): string {
+  let value = sha256Hex(`${saltHex}:${password}`);
+  for (let i = 1; i < iterations; i += 1) {
+    value = sha256Hex(`${value}:${saltHex}`);
+  }
+  return value;
+}
+
 async function hashPassword(password: string): Promise<string> {
-  // Use a simple reversible marker + base64 for offline cache
-  // (The real auth is server-side; this is just for offline login convenience)
-  const encoded = btoa(password + ':autostock-salt-v1');
-  return `simple:${encoded}`;
+  const saltHex = bytesToHex(await Crypto.getRandomBytesAsync(16));
+  const hash = stretchedHash(password, saltHex, HASH_ITERATIONS);
+  return `pbkdf2js:${HASH_ITERATIONS}:${saltHex}:${hash}`;
 }
 
 function verifyPassword(password: string, hash: string): boolean {
+  if (hash.startsWith('pbkdf2js:')) {
+    const [, iterationsStr, saltHex, expected] = hash.split(':');
+    const iterations = parseInt(iterationsStr, 10);
+    return stretchedHash(password, saltHex, iterations) === expected;
+  }
   if (hash.startsWith('simple:')) {
+    // Legacy format from before this fix — reversible base64, kept only so existing
+    // cached sessions can still verify offline. Upgraded to pbkdf2js on next online login.
     const encoded = btoa(password + ':autostock-salt-v1');
     return hash === `simple:${encoded}`;
   }
-  // Fallback: if hash was set by desktop (bcrypt), we can't verify it on mobile
-  // Just allow if there's a cached auth entry (user already logged in online before)
+  // Fallback: if hash was set by desktop (bcrypt), we can't verify it on mobile.
   return false;
 }
