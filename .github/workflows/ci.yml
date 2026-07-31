@@ -29,3 +29,30 @@ jobs:
 
       - name: Build Desktop
         run: npm run build -w apps/desktop
+
+  build-desktop-installer:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared packages
+        run: npm run build:packages
+
+      - name: Make Squirrel.Windows installer
+        run: npm run make -w apps/desktop
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: autostock-desktop-installer
+          path: apps/desktop/out/make/**
+          if-no-files-found: error
