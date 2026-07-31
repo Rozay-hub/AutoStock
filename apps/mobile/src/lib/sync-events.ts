@@ -567,6 +567,7 @@ export function emitProductVariantUpdated(params: {
   quantity?: number | null;
   isActive?: boolean;
   updatedAt?: string;
+  clientLastSeenUpdatedAt?: string | null;
 }): void {
   emitSyncEvent('PRODUCT_VARIANT_UPDATED', {
     variant_id: params.variantId,
@@ -578,5 +579,6 @@ export function emitProductVariantUpdated(params: {
     quantity: params.quantity ?? null,
     is_active: params.isActive ?? true,
     updated_at: params.updatedAt || new Date().toISOString(),
+    client_last_seen_updated_at: params.clientLastSeenUpdatedAt || null,
   });
 }

@@ -331,7 +331,12 @@ function appendActivityLog(source: 'push' | 'pull', eventId: string | null, even
 
 function classifyRejection(code: string | undefined): { retryable: boolean; errorCode: string } {
   const normalized = (code || '').toUpperCase();
-  if (normalized === 'FORBIDDEN' || normalized === 'INVALID_EVENT' || normalized === 'SCOPE_MISMATCH') {
+  if (
+    normalized === 'FORBIDDEN' ||
+    normalized === 'INVALID_EVENT' ||
+    normalized === 'SCOPE_MISMATCH' ||
+    normalized === 'INSUFFICIENT_STOCK'
+  ) {
     return { retryable: false, errorCode: normalized || 'VALIDATION' };
   }
   return { retryable: true, errorCode: normalized || 'REJECTED' };
@@ -493,6 +498,15 @@ function handlePushResults(events: any[], results: SyncEventResult[]): number {
     const retryCount = Number(event.retry_count || 0) + 1;
     const retryAt = rejected.retryable ? new Date(Date.now() + computeBackoff(retryCount)).toISOString() : null;
     const message = result.message || 'Event rejected by server.';
+
+    if (!rejected.retryable && event.event_type === 'INVENTORY_MOVEMENT_CREATED') {
+      try {
+        reverseRejectedInventoryMovement(event, message);
+      } catch (err) {
+        console.error('[AutoStock Mobile] Failed to reverse rejected inventory movement', event.event_id, err);
+      }
+    }
+
     run(
       `UPDATE sync_outbox
        SET status = 'failed',
@@ -525,6 +539,119 @@ function handlePushResults(events: any[], results: SyncEventResult[]): number {
 
   run("DELETE FROM sync_outbox WHERE status = 'sent'");
   return ackLastSeq;
+}
+
+// Reverses the local optimistic quantity change for an INVENTORY_MOVEMENT_CREATED event
+// that the server terminally rejected (e.g. insufficient stock for a business with
+// oversell disabled). We reverse the specific delta that was applied rather than trying
+// to "resync" a snapshot — variant quantity is always locally-derived from movement
+// deltas (see applyProductVariantUpdated), so an inverse-delta correction is safe
+// regardless of what else has happened to the variant in the meantime.
+function reverseRejectedInventoryMovement(event: any, serverMessage: string): void {
+  const alreadyReversed = getOne<{ event_id: string }>(
+    'SELECT event_id FROM sync_outbox_reversals WHERE event_id = ?',
+    [event.event_id]
+  );
+  if (alreadyReversed) return;
+
+  let payload: any;
+  try {
+    payload = JSON.parse(event.payload_json || '{}');
+  } catch {
+    return;
+  }
+
+  const productId = String(payload?.product_id || '').trim();
+  const variantId = payload?.variant_id ? String(payload.variant_id).trim() : null;
+  const movementId = String(payload?.movement_id || '').trim();
+  const qtyDelta = Number(payload?.qty_delta);
+  const businessId = String(payload?.business_id || event.business_id || '').trim();
+  const performedByUserId = String(payload?.performed_by_user_id || '').trim();
+  if (!productId || !variantId || !movementId || !Number.isFinite(qtyDelta) || !businessId || !performedByUserId) return;
+
+  const variantRow = getOne<{ quantity: number }>(
+    'SELECT quantity FROM product_variants WHERE variant_id = ?',
+    [variantId]
+  );
+  const previousQuantity = variantRow?.quantity ?? 0;
+  const inverseDelta = -qtyDelta;
+  const newQuantity = previousQuantity + inverseDelta;
+  const now = nowIso();
+  const newMovementId = generateUUID();
+  const note = `Reversal of rejected movement ${movementId}: ${serverMessage}`;
+
+  run('UPDATE product_variants SET quantity = ?, updated_at = ? WHERE variant_id = ?', [newQuantity, now, variantId]);
+  run(
+    `UPDATE products
+     SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+         updated_at = ?
+     WHERE id = ?`,
+    [productId, now, productId]
+  );
+  run(
+    `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'System (sync correction)', ?, ?, ?)`,
+    [
+      generateUUID(), productId, inverseDelta >= 0 ? 'added' : 'removed', Math.abs(inverseDelta),
+      previousQuantity, newQuantity, performedByUserId, note, variantId, now,
+    ]
+  );
+
+  const deviceId = getDeviceId();
+  createOutboxEvent(
+    newMovementId,
+    businessId,
+    deviceId,
+    getNextSeq(),
+    'INVENTORY_MOVEMENT_CREATED',
+    JSON.stringify({
+      business_id: businessId,
+      movement_id: newMovementId,
+      product_id: productId,
+      variant_id: variantId,
+      variant_label: payload?.variant_label ?? null,
+      qty_delta: inverseDelta,
+      unit_cost: null,
+      reason: 'adjustment',
+      note,
+      performed_by_user_id: performedByUserId,
+      created_at: now,
+      client_last_seen_updated_at: null,
+    }),
+    now
+  );
+
+  const correctionId = generateUUID();
+  createOutboxEvent(
+    correctionId,
+    businessId,
+    deviceId,
+    getNextSeq(),
+    'CORRECTION_RECORDED',
+    JSON.stringify({
+      correction_id: correctionId,
+      business_id: businessId,
+      entity_type: 'product',
+      entity_id: productId,
+      correction_type: 'rejected_movement_reversal',
+      note,
+      data_json: { originalMovementId: movementId, qtyDelta: inverseDelta, serverMessage },
+      created_by_user_id: performedByUserId,
+      created_by_name: null,
+      created_at: now,
+    }),
+    now
+  );
+
+  run('INSERT OR REPLACE INTO sync_outbox_reversals (event_id, reversed_at) VALUES (?, ?)', [event.event_id, now]);
+
+  appendActivityLog(
+    'push',
+    event.event_id,
+    event.event_type,
+    payload,
+    `Stock change reversed (server rejected): ${serverMessage}`
+  );
 }
 
 function isSnapshotSyncEnabled(): boolean {

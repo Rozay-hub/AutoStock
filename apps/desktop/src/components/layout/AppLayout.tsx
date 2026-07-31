@@ -431,6 +431,9 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
     if (row.entity_type === 'customer') {
       return `name local ${String(localPayload.name ?? '-')} vs server ${String(serverPayload.name ?? '-')}`
     }
+    if (row.entity_type === 'variant') {
+      return `variant price local ${String(localPayload.price_override ?? 'base')} vs server ${String(serverPayload.price_override ?? 'base')}`
+    }
     return 'Conflicting fields detected.'
   }
 

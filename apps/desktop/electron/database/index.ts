@@ -309,6 +309,7 @@ function runMigrations(): void {
   applyMigrationIfNeeded('024_snapshot_convergent_sync_v6', applyMigration024)
   applyMigrationIfNeeded('025_snapshot_stock_on_hand_projection', applyMigration025)
   applyMigrationIfNeeded('026_onboarding_settings', applyMigration026)
+  applyMigrationIfNeeded('027_sync_outbox_reversals', applyMigration027)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -1785,6 +1786,19 @@ function applyMigration026(): void {
       key TEXT PRIMARY KEY,
       value TEXT,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `)
+}
+
+function applyMigration027(): void {
+  if (!db) return
+
+  // Idempotency guard for reversing a terminally-rejected INVENTORY_MOVEMENT_CREATED
+  // event exactly once (see reverseRejectedInventoryMovement in sync-engine.ts).
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sync_outbox_reversals (
+      event_id TEXT PRIMARY KEY,
+      reversed_at TEXT NOT NULL
     )
   `)
 }

@@ -1,5 +1,5 @@
 const { getDatabase, saveDatabase } = require('./database/index')
-const { BrowserWindow } = require('electron')
+const { BrowserWindow, safeStorage } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const {
@@ -227,13 +227,42 @@ function notifySessionInvalidated(reason: string): void {
   notifyRenderer('sync:session-invalidated', { reason })
 }
 
+// Tokens are encrypted at rest via Electron's safeStorage (OS keychain/DPAPI-backed),
+// since a plain SQLite file on disk would otherwise hold a live session in the clear.
+function encryptToken(token: string | null | undefined): string | null {
+  if (!token) return null
+  if (safeStorage.isEncryptionAvailable()) {
+    return `enc:${safeStorage.encryptString(token).toString('base64')}`
+  }
+  // No OS-level encryption backend available (e.g. some headless Linux setups) —
+  // fall back to storing as-is rather than silently breaking offline login.
+  return `plain:${token}`
+}
+
+function decryptToken(stored: string | null | undefined): string | null {
+  if (!stored) return null
+  if (stored.startsWith('enc:')) {
+    if (!safeStorage.isEncryptionAvailable()) return null
+    try {
+      return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'))
+    } catch {
+      return null
+    }
+  }
+  if (stored.startsWith('plain:')) {
+    return stored.slice(6)
+  }
+  // Legacy rows written before this fix stored the raw token with no prefix.
+  return stored
+}
+
 function hydrateTokensFromCache(): boolean {
   const db = getDatabase()
   const tokenResult = db.exec('SELECT refresh_token_encrypted, access_token_encrypted FROM cached_auth WHERE id = 1')
   if (tokenResult.length === 0 || tokenResult[0].values.length === 0) return false
 
-  const cachedRefresh = tokenResult[0].values[0][0] as string | null
-  const cachedAccess = tokenResult[0].values[0][1] as string | null
+  const cachedRefresh = decryptToken(tokenResult[0].values[0][0] as string | null)
+  const cachedAccess = decryptToken(tokenResult[0].values[0][1] as string | null)
 
   if (cachedAccess && !accessToken) {
     accessToken = cachedAccess
@@ -470,7 +499,12 @@ function releaseSyncLock(lockToken: string | null): void {
 
 function classifyRejection(code: string | undefined): { retryable: boolean; errorCode: string } {
   const normalized = (code || '').toUpperCase()
-  if (normalized === 'FORBIDDEN' || normalized === 'INVALID_EVENT' || normalized === 'SCOPE_MISMATCH') {
+  if (
+    normalized === 'FORBIDDEN' ||
+    normalized === 'INVALID_EVENT' ||
+    normalized === 'SCOPE_MISMATCH' ||
+    normalized === 'INSUFFICIENT_STOCK'
+  ) {
     return { retryable: false, errorCode: normalized || 'VALIDATION' }
   }
   return { retryable: true, errorCode: normalized || 'REJECTED' }
@@ -1101,7 +1135,7 @@ async function tryRefreshToken(): Promise<boolean> {
            token_expires_at = ?,
            last_online_login = ?
        WHERE id = 1`,
-      [accessToken, data.refresh_token || null, data.token_expires_at, new Date().toISOString()]
+      [encryptToken(accessToken), encryptToken(data.refresh_token) || null, data.token_expires_at, new Date().toISOString()]
     )
     saveDatabase()
 
@@ -1270,6 +1304,15 @@ function handlePushResults(events: any[], results: SyncEventResult[]): number {
     const retryCount = Number(event.retry_count || 0) + 1
     const retryAt = rejected.retryable ? new Date(Date.now() + computeBackoff(retryCount)).toISOString() : null
     const message = result.message || 'Event rejected by server.'
+
+    if (!rejected.retryable && event.event_type === 'INVENTORY_MOVEMENT_CREATED') {
+      try {
+        reverseRejectedInventoryMovement(event, message)
+      } catch (err) {
+        console.error('[AutoStock Desktop] Failed to reverse rejected inventory movement', event.event_id, err)
+      }
+    }
+
     db.run(
       `UPDATE sync_outbox
        SET status = 'failed',
@@ -1303,6 +1346,123 @@ function handlePushResults(events: any[], results: SyncEventResult[]): number {
 
   db.run("DELETE FROM sync_outbox WHERE status = 'sent'")
   return ackLastSeq
+}
+
+// Reverses the local optimistic quantity change for an INVENTORY_MOVEMENT_CREATED event
+// that the server terminally rejected (e.g. insufficient stock for a business with
+// oversell disabled). We reverse the specific delta that was applied rather than trying
+// to "resync" a snapshot — variant quantity is always locally-derived from movement
+// deltas (see applyProductVariantUpdated), so an inverse-delta correction is safe
+// regardless of what else has happened to the variant in the meantime.
+function reverseRejectedInventoryMovement(event: any, serverMessage: string): void {
+  const db = getDatabase()
+
+  const alreadyReversed = db.exec('SELECT 1 FROM sync_outbox_reversals WHERE event_id = ?', [event.event_id])
+  if (alreadyReversed.length > 0 && alreadyReversed[0].values.length > 0) return
+
+  let payload: any
+  try {
+    payload = JSON.parse(event.payload_json || '{}')
+  } catch {
+    return
+  }
+
+  const productId = String(payload?.product_id || '').trim()
+  const variantId = payload?.variant_id ? String(payload.variant_id).trim() : null
+  const movementId = String(payload?.movement_id || '').trim()
+  const qtyDelta = Number(payload?.qty_delta)
+  const businessId = String(payload?.business_id || event.business_id || '').trim()
+  const performedByUserId = String(payload?.performed_by_user_id || '').trim()
+  if (!productId || !variantId || !movementId || !Number.isFinite(qtyDelta) || !businessId || !performedByUserId) return
+
+  const variantRow = db.exec('SELECT quantity FROM product_variants WHERE variant_id = ?', [variantId])
+  const previousQuantity = variantRow.length > 0 && variantRow[0].values.length > 0
+    ? Number(variantRow[0].values[0][0] || 0)
+    : 0
+  const inverseDelta = -qtyDelta
+  const newQuantity = previousQuantity + inverseDelta
+  const now = nowIso()
+  const crypto = require('crypto')
+  const newMovementId = crypto.randomUUID()
+  const note = `Reversal of rejected movement ${movementId}: ${serverMessage}`
+
+  db.run(
+    'UPDATE product_variants SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE variant_id = ?',
+    [newQuantity, variantId]
+  )
+  db.run(
+    `UPDATE products
+     SET quantity = COALESCE((SELECT SUM(quantity) FROM product_variants WHERE product_id = ? AND is_active = 1), quantity),
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    [productId, productId]
+  )
+  db.run(
+    `INSERT INTO inventory_logs (id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'System (sync correction)', ?, ?)`,
+    [
+      crypto.randomUUID(), productId, inverseDelta >= 0 ? 'added' : 'removed', Math.abs(inverseDelta),
+      previousQuantity, newQuantity, performedByUserId, note, variantId,
+    ]
+  )
+
+  const deviceId = getDeviceId()
+  const seq = getNextSeq()
+  createOutboxEvent(
+    newMovementId,
+    businessId,
+    deviceId,
+    seq,
+    'INVENTORY_MOVEMENT_CREATED',
+    JSON.stringify({
+      business_id: businessId,
+      movement_id: newMovementId,
+      product_id: productId,
+      variant_id: variantId,
+      variant_label: payload?.variant_label ?? null,
+      qty_delta: inverseDelta,
+      unit_cost: null,
+      reason: 'adjustment',
+      note,
+      performed_by_user_id: performedByUserId,
+      created_at: now,
+      client_last_seen_updated_at: null,
+    }),
+    now
+  )
+
+  const correctionId = crypto.randomUUID()
+  createOutboxEvent(
+    correctionId,
+    businessId,
+    deviceId,
+    getNextSeq(),
+    'CORRECTION_RECORDED',
+    JSON.stringify({
+      correction_id: correctionId,
+      business_id: businessId,
+      entity_type: 'product',
+      entity_id: productId,
+      correction_type: 'rejected_movement_reversal',
+      note,
+      data_json: { originalMovementId: movementId, qtyDelta: inverseDelta, serverMessage },
+      created_by_user_id: performedByUserId,
+      created_by_name: null,
+      created_at: now,
+    }),
+    now
+  )
+
+  db.run('INSERT OR REPLACE INTO sync_outbox_reversals (event_id, reversed_at) VALUES (?, ?)', [event.event_id, now])
+  saveDatabase()
+
+  appendActivityLog({
+    source: 'push',
+    eventId: event.event_id,
+    eventType: event.event_type,
+    payload,
+    summary: `Stock change reversed (server rejected): ${serverMessage}`,
+  })
 }
 
 const SNAPSHOT_DOMAIN_ORDER = ['settings', 'catalog', 'sales', 'payments', 'customers', 'inventory']
@@ -5851,8 +6011,8 @@ export async function loginOnline(
       JSON.stringify(data.user_profile),
       passwordHash,
       new Date().toISOString(),
-      data.refresh_token,
-      data.access_token,
+      encryptToken(data.refresh_token),
+      encryptToken(data.access_token),
       data.token_expires_at,
     ]
   )
@@ -5912,8 +6072,8 @@ export async function registerOwnerOnline(
       JSON.stringify(data.user_profile),
       passwordHash,
       new Date().toISOString(),
-      data.refresh_token,
-      data.access_token,
+      encryptToken(data.refresh_token),
+      encryptToken(data.access_token),
       data.token_expires_at,
     ]
   )
@@ -5967,8 +6127,8 @@ export async function registerEmployeeOnline(
       JSON.stringify(data.user_profile),
       passwordHash,
       new Date().toISOString(),
-      data.refresh_token,
-      data.access_token,
+      encryptToken(data.refresh_token),
+      encryptToken(data.access_token),
       data.token_expires_at,
     ]
   )
@@ -6208,8 +6368,8 @@ export function loginOffline(emailOrPhone: string, password: string): any {
   // Restore tokens from cache
   const tokenResult = db.exec('SELECT refresh_token_encrypted, access_token_encrypted FROM cached_auth WHERE id = 1')
   if (tokenResult.length > 0 && tokenResult[0].values.length > 0) {
-    refreshToken = tokenResult[0].values[0][0] as string
-    accessToken = tokenResult[0].values[0][1] as string
+    refreshToken = decryptToken(tokenResult[0].values[0][0] as string | null)
+    accessToken = decryptToken(tokenResult[0].values[0][1] as string | null)
   }
 
   // Keep desktop behavior aligned with mobile: if cached tokens exist after offline login,
@@ -6233,8 +6393,8 @@ export function getCachedAuth(): any {
   return {
     user_profile: JSON.parse(result[0].values[0][0] as string),
     last_online_login: result[0].values[0][1] as string,
-    refresh_token: result[0].values[0][2] as string | null,
-    access_token: result[0].values[0][3] as string | null,
+    refresh_token: decryptToken(result[0].values[0][2] as string | null),
+    access_token: decryptToken(result[0].values[0][3] as string | null),
   }
 }
 

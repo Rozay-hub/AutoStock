@@ -178,6 +178,7 @@ export function SyncCenterScreen() {
     if (row.entity_type === 'product') return `Price local ${String(localPayload.price ?? '-')} vs server ${String(serverPayload.price ?? '-')}`;
     if (row.entity_type === 'inventory') return `Qty delta local ${String(localPayload.qty_delta ?? '-')} vs server ${String(serverPayload.qty_delta ?? '-')}`;
     if (row.entity_type === 'customer') return `Name local ${String(localPayload.name ?? '-')} vs server ${String(serverPayload.name ?? '-')}`;
+    if (row.entity_type === 'variant') return `Variant price local ${String(localPayload.price_override ?? 'base')} vs server ${String(serverPayload.price_override ?? 'base')}`;
     return 'Conflicting fields detected.';
   };
 
