@@ -48,16 +48,18 @@ function buildInvoiceHtml(content: string, title: string) {
     </html>`
 }
 
-export async function printInvoiceFromElement(element: HTMLElement, title: string) {
+/** Prints through the system dialog. 'no-printer' means nothing is installed, so offer a PDF instead. */
+export async function printInvoiceFromElement(element: HTMLElement, title: string): Promise<'printed' | 'canceled' | 'no-printer'> {
   if (!window.electronAPI?.printInvoice) {
     window.print()
-    return
+    return 'printed'
   }
   const html = buildInvoiceHtml(element.outerHTML, title)
   const result = await window.electronAPI.printInvoice(html)
-  if (!result.success) {
-    throw new Error(result.error || 'Failed to print invoice')
-  }
+  if (result.success) return 'printed'
+  if (result.canceled) return 'canceled'
+  if (result.code === 'NO_PRINTER') return 'no-printer'
+  throw new Error(result.error || 'Failed to print invoice')
 }
 
 export async function exportInvoicePdfFromElement(element: HTMLElement, defaultPath?: string) {

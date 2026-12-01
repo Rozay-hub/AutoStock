@@ -537,36 +537,47 @@ ipcMain.handle('print:invoice', async (_event: any, { html }: { html: string }) 
       printWindow?.webContents.once('did-finish-load', () => resolve())
     })
 
-    await new Promise<boolean>((resolve, reject) => {
+    const cleanUp = () => {
+      printWindow?.close()
+      if (tempFile) {
+        try { fs.unlinkSync(tempFile) } catch {}
+      }
+    }
+
+    // No printer installed: say so plainly so the screen can offer a PDF instead.
+    const printers = await printWindow.webContents.getPrintersAsync()
+    if (!printers || printers.length === 0) {
+      cleanUp()
+      return { success: false, code: 'NO_PRINTER', error: 'No printer is set up on this computer.' }
+    }
+
+    const outcome = await new Promise<'printed' | 'canceled'>((resolve, reject) => {
       printWindow!.webContents.print(
         {
           silent: false,
           printBackground: true,
         },
         (success: boolean, failureReason: string) => {
-          if (!success) {
-            reject(new Error(failureReason || 'Invoice print failed'))
-            return
-          }
-          resolve(true)
+          if (success) return resolve('printed')
+          // Closing the print dialog is a choice, not an error.
+          if (/cancel/i.test(failureReason || '')) return resolve('canceled')
+          if (/no printers/i.test(failureReason || '')) return reject(Object.assign(new Error(failureReason), { code: 'NO_PRINTER' }))
+          reject(new Error(failureReason || 'Invoice print failed'))
         }
       )
     })
 
-    printWindow.close()
-    if (tempFile) {
-      try { fs.unlinkSync(tempFile) } catch {}
-    }
-    return { success: true }
+    cleanUp()
+    return outcome === 'canceled' ? { success: false, canceled: true } : { success: true }
   } catch (error: any) {
     console.error('Invoice print error:', error)
-    if (printWindow) {
+    if (printWindow && !printWindow.isDestroyed()) {
       printWindow.close()
     }
     if (tempFile) {
       try { fs.unlinkSync(tempFile) } catch {}
     }
-    return { success: false, error: error.message }
+    return { success: false, code: error?.code, error: error.message }
   }
 })
 

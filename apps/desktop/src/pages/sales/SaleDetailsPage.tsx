@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Empty, Menu, Modal, PageLoading } from '@/components/ui'
+import { Button, Empty, Menu, Modal, PageLoading, useConfirm } from '@/components/ui'
 import { InvoiceDocument } from '@/components/invoice/InvoiceDocument'
 import { formatNaira } from '@/lib/currency'
 import { exportInvoicePdfFromElement, printInvoiceFromElement } from '@/lib/printing'
@@ -19,6 +19,7 @@ function getVariantLabelFromItemName(itemName: string | null | undefined): strin
 }
 
 export function SaleDetailsPage() {
+  const [confirmDialog, confirm] = useConfirm()
   const { saleId } = useParams()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -120,14 +121,19 @@ export function SaleDetailsPage() {
     setPrinting(true)
     try {
       const element = document.querySelector('.print-container') as HTMLElement | null
-      if (element) {
-        await printInvoiceFromElement(element, `Invoice #${invoice?.invoice_number || ''}`)
-      } else {
-        throw new Error('Invoice not ready')
+      if (!element) throw new Error('The receipt has not finished loading. Try again in a moment.')
+      const outcome = await printInvoiceFromElement(element, `Invoice #${invoice?.invoice_number || ''}`)
+      if (outcome === 'no-printer') {
+        const { ok } = await confirm({
+          title: 'No printer set up',
+          body: 'This computer has no printer installed. Save the receipt as a PDF instead? You can print it later or send it on WhatsApp.',
+          confirmLabel: 'Save as PDF',
+        })
+        if (ok) await handleExport()
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to print invoice:', error)
-      alert('Failed to print invoice.')
+      alert(`Could not print the receipt. ${error?.message || ''}`.trim())
     } finally {
       setPrinting(false)
     }
@@ -145,11 +151,11 @@ export function SaleDetailsPage() {
         `Invoice-${invoice?.invoice_number ?? sale?.id?.slice(0, 8) ?? 'sale'}.pdf`
       )
       if (filePath) {
-        alert('Invoice PDF saved successfully.')
+        alert(`Saved: ${filePath}`)
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to export invoice:', error)
-      alert('Failed to export invoice.')
+      alert(`Could not save the PDF. ${error?.message || ''}`.trim())
     } finally {
       setExporting(false)
     }
@@ -700,6 +706,7 @@ export function SaleDetailsPage() {
 
   return (
     <div className="print-page mx-auto max-w-[1100px]">
+      {confirmDialog}
       <div className="no-print mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <button onClick={() => navigate('/sales/history')} className="mb-1.5 text-[13px] text-paper-500 hover:text-ink-600">

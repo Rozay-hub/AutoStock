@@ -141,7 +141,7 @@ declare global {
       }
       print: (options?: { silent?: boolean }) => Promise<{ success: boolean; error?: string }>
       exportPdf: (options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
-      printInvoice: (html: string) => Promise<{ success: boolean; error?: string }>
+      printInvoice: (html: string) => Promise<{ success: boolean; canceled?: boolean; code?: string; error?: string }>
       exportInvoicePdf: (html: string, options?: { defaultPath?: string }) => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>
       backup: {
         export: (defaultPath?: string) => Promise<{ success: boolean; data?: { filePath: string }; canceled?: boolean; error?: string }>
