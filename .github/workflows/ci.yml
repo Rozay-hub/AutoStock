@@ -47,6 +47,9 @@ jobs:
       - name: Build shared packages
         run: npm run build:packages
 
+      - name: Build desktop (Electron main + renderer)
+        run: npm run build -w apps/desktop
+
       - name: Make Squirrel.Windows installer
         run: npm run make -w apps/desktop
 

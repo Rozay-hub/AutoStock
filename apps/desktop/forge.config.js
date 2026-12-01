@@ -5,54 +5,57 @@ module.exports = {
   packagerConfig: {
     name: 'AutoStock',
     asar: false,
-    icon: './public/icon',
+    // npm workspaces hoist everything to the root node_modules, which the
+    // packager's prune step can't follow (it fails on @autostock/core).
+    // Skip pruning and copy the runtime dependency tree ourselves below.
+    prune: false,
+    ignore: [
+      /^\/node_modules($|\/)/,
+      /^\/src($|\/)/,
+      /^\/electron($|\/)/,
+      /^\/preview($|\/)/,
+      /^\/out($|\/)/,
+      /^\/test-electron\.js$/,
+      /^\/tsconfig.*\.json$/,
+      /^\/(vite|tailwind|postcss)\.config\.(ts|js)$/,
+    ],
     afterCopy: [(buildPath, electronVersion, platform, arch, callback) => {
-      // In an npm workspace monorepo, dependencies are hoisted to the root
-      // node_modules. We need to copy them into the packaged app.
-      const rootNodeModules = path.resolve(__dirname, '..', '..', 'node_modules');
-      const appNodeModules = path.join(buildPath, 'node_modules');
-
-      // Read the app's package.json to get all production dependencies
-      const pkgPath = path.join(buildPath, 'package.json');
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-      const deps = Object.keys(pkg.dependencies || {});
-
-      // Ensure node_modules directory exists
-      if (!fs.existsSync(appNodeModules)) {
+      try {
+        const rootNodeModules = path.resolve(__dirname, '..', '..', 'node_modules');
+        const appNodeModules = path.join(buildPath, 'node_modules');
         fs.mkdirSync(appNodeModules, { recursive: true });
-      }
 
-      for (const dep of deps) {
-        const dest = path.join(appNodeModules, dep);
-        if (fs.existsSync(dest)) continue; // Already present
+        const pkg = JSON.parse(fs.readFileSync(path.join(buildPath, 'package.json'), 'utf-8'));
+        const copied = new Set();
 
-        // Check root hoisted location
-        const src = path.join(rootNodeModules, dep);
-        if (fs.existsSync(src)) {
-          // Resolve symlinks (workspace packages are symlinked)
-          const realSrc = fs.realpathSync(src);
-          fs.cpSync(realSrc, dest, { recursive: true });
-          console.log(`Copied ${dep} into packaged app`);
-
-          // Also copy the dependency's own dependencies (transitive deps)
-          const depPkgPath = path.join(realSrc, 'package.json');
-          if (fs.existsSync(depPkgPath)) {
-            const depPkg = JSON.parse(fs.readFileSync(depPkgPath, 'utf-8'));
-            const transitiveDeps = Object.keys(depPkg.dependencies || {});
-            for (const tdep of transitiveDeps) {
-              const tdest = path.join(appNodeModules, tdep);
-              if (fs.existsSync(tdest)) continue;
-              const tsrc = path.join(rootNodeModules, tdep);
-              if (fs.existsSync(tsrc)) {
-                fs.cpSync(fs.realpathSync(tsrc), tdest, { recursive: true });
-                console.log(`  Copied transitive dep ${tdep}`);
-              }
-            }
+        // Copy a package and, recursively, everything it depends on.
+        // A dependency nested inside a package's own node_modules travels with it;
+        // anything else is taken from the hoisted root node_modules.
+        const copyTree = (name, fromDir) => {
+          const nested = fromDir ? path.join(fromDir, 'node_modules', name) : null;
+          if (nested && fs.existsSync(nested)) return; // shipped inside its parent
+          if (copied.has(name)) return;
+          const src = path.join(rootNodeModules, name);
+          if (!fs.existsSync(src)) {
+            throw new Error(`Runtime dependency "${name}" not found in ${rootNodeModules}`);
           }
-        }
-      }
+          const realSrc = fs.realpathSync(src);
+          const dest = path.join(appNodeModules, name);
+          copied.add(name);
+          fs.cpSync(realSrc, dest, { recursive: true, dereference: true });
+          const depPkg = JSON.parse(fs.readFileSync(path.join(realSrc, 'package.json'), 'utf-8'));
+          for (const child of Object.keys({ ...(depPkg.dependencies || {}), ...(depPkg.optionalDependencies || {}) })) {
+            if (child in (depPkg.optionalDependencies || {}) && !fs.existsSync(path.join(rootNodeModules, child))) continue;
+            copyTree(child, realSrc);
+          }
+        };
 
-      callback();
+        for (const dep of Object.keys(pkg.dependencies || {})) copyTree(dep, null);
+        console.log(`Copied ${copied.size} runtime packages into the app`);
+        callback();
+      } catch (err) {
+        callback(err);
+      }
     }],
   },
   rebuildConfig: {},
