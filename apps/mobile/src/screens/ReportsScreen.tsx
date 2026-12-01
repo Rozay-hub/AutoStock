@@ -41,12 +41,12 @@ const PRESETS: Array<{ value: DatePreset; label: string }> = [
   { value: 'yesterday', label: 'Yesterday' },
   { value: 'last7', label: 'Last 7' },
   { value: 'last30', label: 'Last 30' },
-  { value: 'thisMonth', label: 'This Month' },
-  { value: 'lastMonth', label: 'Last Month' },
+  { value: 'thisMonth', label: 'This month' },
+  { value: 'lastMonth', label: 'Last month' },
   { value: 'custom', label: 'Custom' },
 ];
 
-const CATEGORY_FILTERS = ['', 'main', 'conrod', 'other', 'set'];
+const CATEGORY_FILTERS = ['', 'main', 'conrod', 'piston_ring', 'cylinder_liner', 'other', 'set'];
 const DEFAULT_TABLE_ROWS = 10;
 const TABLE_ROWS_STEP = 10;
 
@@ -187,7 +187,7 @@ export function ReportsScreen() {
   if (mode === 'center') {
     return (
       <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
-        <Text style={styles.title}>Reports Center</Text>
+        <Text style={styles.title}>Reports center</Text>
         <Text style={styles.subtitle}>Open a report to fetch live data and keep an offline snapshot.</Text>
 
         {REPORT_CARDS.map((card) => {
@@ -285,7 +285,7 @@ export function ReportsScreen() {
               onPress={() => setFilters((current) => ({ ...current, categoryId: category }))}
             >
               <Text style={[styles.chipText, filters.categoryId === category && styles.chipTextActive]}>
-                {category || 'All categories'}
+                {category ? category.replace('_', ' ') : 'All categories'}
               </Text>
             </TouchableOpacity>
           ))}
@@ -574,7 +574,7 @@ const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
-    borderRadius: 14,
+    borderRadius: 6,
     backgroundColor: colorTokens.panelSurface,
     padding: 14,
     gap: 10,
@@ -585,21 +585,21 @@ const styles = StyleSheet.create({
   kpiBox: {
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
-    borderRadius: 12,
+    borderRadius: 6,
     padding: 10,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#F2F1EE',
   },
   kpiLabel: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
   kpiValue: { fontSize: typographyTokens.heading, color: colorTokens.textPrimary, fontWeight: '700', marginTop: 2 },
   kpiMeta: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 2 },
   banner: {
     borderWidth: 1,
-    borderColor: '#fcd34d',
-    backgroundColor: '#fffbeb',
-    borderRadius: 12,
+    borderColor: '#EFB451',
+    backgroundColor: '#FDF5E6',
+    borderRadius: 6,
     padding: 10,
   },
-  bannerText: { fontSize: typographyTokens.meta, color: '#92400e', fontWeight: '600' },
+  bannerText: { fontSize: typographyTokens.meta, color: '#8F5207', fontWeight: '600' },
   chipRow: { marginTop: 2 },
   chip: {
     borderWidth: 1,
@@ -610,13 +610,13 @@ const styles = StyleSheet.create({
     marginRight: 8,
     backgroundColor: '#ffffff',
   },
-  chipActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eaf2ff' },
+  chipActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#F2F1EE' },
   chipText: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, fontWeight: '600' },
   chipTextActive: { color: colorTokens.brandPrimary },
   input: {
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
-    borderRadius: 10,
+    borderRadius: 5,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: typographyTokens.body,
@@ -624,12 +624,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
   },
   buttonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
-  primaryBtn: { backgroundColor: colorTokens.brandPrimary, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  primaryBtn: { backgroundColor: colorTokens.brandPrimary, borderRadius: 5, paddingHorizontal: 14, paddingVertical: 10 },
   primaryBtnText: { color: '#ffffff', fontWeight: '700', fontSize: typographyTokens.meta },
   secondaryBtn: {
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
-    borderRadius: 10,
+    borderRadius: 5,
     paddingHorizontal: 14,
     paddingVertical: 10,
     backgroundColor: '#ffffff',
@@ -641,7 +641,7 @@ const styles = StyleSheet.create({
     width: '47%',
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
-    borderRadius: 12,
+    borderRadius: 6,
     padding: 10,
     backgroundColor: colorTokens.panelSurface,
   },
@@ -649,7 +649,7 @@ const styles = StyleSheet.create({
   rowLabel: { fontSize: typographyTokens.meta, color: colorTokens.textPrimary, fontWeight: '600' },
   barWrap: { gap: 4 },
   rowValue: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, fontWeight: '700' },
-  track: { width: '100%', height: 8, backgroundColor: '#e2e8f0', borderRadius: 999, overflow: 'hidden' },
+  track: { width: '100%', height: 8, backgroundColor: '#E1DFDA', borderRadius: 999, overflow: 'hidden' },
   bar: { height: 8, backgroundColor: colorTokens.brandPrimary, borderRadius: 999 },
   tableFooter: { borderTopWidth: 1, borderTopColor: colorTokens.borderDefault, paddingTop: 10, gap: 8 },
   footerText: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },

@@ -53,7 +53,7 @@ export interface EngineType {
   created_at: string
 }
 
-export type ProductType = 'main' | 'conrod' | 'other'
+export type ProductType = 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner'
 
 export interface Product {
   id: string

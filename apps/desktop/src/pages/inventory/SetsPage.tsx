@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Card, Input, Modal, Select } from '@/components/ui'
+import { Button, Empty, Input, Modal, PageHeader, Select, PageLoading } from '@/components/ui'
 import { query, transaction } from '@/lib/db'
 import { formatNaira } from '@/lib/currency'
 import { useAuthStore, useIsOwner } from '@/store/authStore'
@@ -256,88 +256,104 @@ export function SetsPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-      </div>
+      <PageLoading />
     )
   }
 
+  const qtyByProduct = new Map(products.map((p) => [p.id, Number(p.quantity || 0)]))
+  const canMake = (set: ProductSet) => {
+    const items = set.items || []
+    if (items.length === 0) return 0
+    return Math.min(...items.map((item) => Math.floor((qtyByProduct.get(item.product_id) ?? 0) / Math.max(1, item.qty_required || 1))))
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Product Sets</h1>
-          <p className="text-gray-500">Manage bearing sets and bundles</p>
-        </div>
-        {isOwner && (
-          <Button onClick={openCreateModal}>Create Set</Button>
+    <div className="mx-auto max-w-[1180px]">
+      <PageHeader
+        title="Sets"
+        meta="Parts sold together as one item, like an overhaul kit. Selling a set takes each part out of stock."
+        actions={isOwner && <Button onClick={openCreateModal}>New set</Button>}
+      />
+
+      <div className="rounded-lg border border-border bg-surface-panel px-4">
+        {sets.length === 0 ? (
+          <Empty action={isOwner ? <Button onClick={openCreateModal}>Make your first set</Button> : undefined}>
+            No sets yet.
+          </Empty>
+        ) : (
+          <table className="ledger">
+            <thead>
+              <tr>
+                <th className="!pl-0">Set</th>
+                <th>Contains</th>
+                <th className="!text-right">Can make</th>
+                <th className="!text-right">Price</th>
+                {isOwner && <th className="!pr-0" />}
+              </tr>
+            </thead>
+            <tbody>
+              {sets.map((set) => {
+                const makeable = canMake(set)
+                return (
+                  <tr key={set.id} className={set.is_active ? '' : 'opacity-55'}>
+                    <td className="!pl-0 align-top">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-ink-600">{set.name}</span>
+                        {!set.is_active && <span className="tag">Disabled</span>}
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-paper-500">{set.engine_name || 'Any engine'}</p>
+                    </td>
+                    <td className="align-top text-[13px] text-paper-600">
+                      {(set.items || []).map((item) => (
+                        <div key={item.id}>
+                          {item.qty_required > 1 && <span className="num mr-1 text-ink-600">{item.qty_required}×</span>}
+                          {item.product_name}
+                        </div>
+                      ))}
+                    </td>
+                    <td className={`fig align-top font-semibold ${makeable <= 0 ? 'text-red-500' : makeable <= 2 ? 'text-amber-600' : 'text-ink-600'}`}>{makeable}</td>
+                    <td className="fig align-top font-medium text-ink-600">{formatNaira(set.price)}</td>
+                    {isOwner && (
+                      <td className="!pr-0 text-right align-top">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(set)}
+                          className="rounded px-2 py-1 text-[13px] text-paper-600 hover:bg-paper-100 hover:text-ink-600"
+                        >
+                          Edit
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         )}
       </div>
 
-      <Card>
-        {sets.length === 0 ? (
-          <p className="text-gray-500 text-center py-8">No sets created yet.</p>
-        ) : (
-          <div className="space-y-4">
-            {sets.map((set) => (
-              <div key={set.id} className="border border-gray-200 rounded-lg p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="font-semibold text-gray-900">{set.name}</p>
-                    <p className="text-sm text-gray-500">{set.engine_name || 'General Set'}</p>
-                    <p className="text-sm font-medium text-gray-700 mt-0.5">{formatNaira(set.price)}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`text-xs px-2 py-1 rounded-full ${set.is_active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
-                      {set.is_active ? 'Active' : 'Inactive'}
-                    </span>
-                    {isOwner && (
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(set)}
-                        className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                      >
-                        Edit
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm text-gray-600">
-                  {(set.items || []).map((item) => (
-                    <div key={item.id} className="flex items-center justify-between">
-                      <span>{item.product_name}</span>
-                      <span className="text-gray-500">x{item.qty_required}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
-
-      <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="Create Set" size="lg">
+      <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="New set" size="lg">
         <form onSubmit={handleCreateSet} className="space-y-4">
           <Select
-            label="Engine Type"
+            label="Engine"
             value={engineId}
             onChange={(e) => handleEngineChange(e.target.value)}
             options={[
-              { value: '', label: 'Select engine type' },
+              { value: '', label: 'Choose engine' },
               ...engineTypes.map((engine) => ({ value: engine.id, label: engine.name })),
             ]}
           />
 
           <Input
-            label="Set Name"
+            label="Set name"
             value={setName}
             onChange={(e) => setSetName(e.target.value)}
-            placeholder="Set name"
+            placeholder="e.g. 1KZ-TE overhaul kit"
             required
           />
 
           <Input
-            label="Set Price"
+            label="Set price"
             type="number"
             min="0"
             step="0.01"
@@ -347,7 +363,7 @@ export function SetsPage() {
           />
 
           <div className="border border-gray-200 rounded-lg p-4 space-y-3">
-            <p className="text-sm font-medium text-gray-700">Set Components</p>
+            <p className="text-sm font-medium text-gray-700">Set components</p>
             {engineId === '' ? (
               <p className="text-sm text-gray-500">Select an engine type to view components.</p>
             ) : (
@@ -386,23 +402,23 @@ export function SetsPage() {
             <Button type="button" variant="secondary" onClick={() => setShowModal(false)}>
               Cancel
             </Button>
-            <Button type="submit">Create Set</Button>
+            <Button type="submit">Create set</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal isOpen={!!editingSet} onClose={() => setEditingSet(null)} title="Edit Set" size="md">
+      <Modal isOpen={!!editingSet} onClose={() => setEditingSet(null)} title="Edit set" size="md">
         <form onSubmit={handleUpdateSet} className="space-y-4">
           <Input
-            label="Set Name"
+            label="Set name"
             value={editName}
             onChange={(e) => setEditName(e.target.value)}
-            placeholder="Set name"
+            placeholder="e.g. 1KZ-TE overhaul kit"
             required
           />
 
           <Input
-            label="Set Price"
+            label="Set price"
             type="number"
             min="0"
             step="0.01"
@@ -415,7 +431,7 @@ export function SetsPage() {
             <Button type="button" variant="secondary" onClick={() => setEditingSet(null)}>
               Cancel
             </Button>
-            <Button type="submit">Save Changes</Button>
+            <Button type="submit">Save changes</Button>
           </div>
         </form>
       </Modal>

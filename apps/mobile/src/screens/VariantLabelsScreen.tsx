@@ -76,18 +76,18 @@ export function VariantLabelsScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ padding: 16 }}>
-      <Text style={styles.title}>Variant Labels</Text>
+      <Text style={styles.title}>Sizes</Text>
       <Text style={styles.subtitle}>Manage bearing sizes used in sales and inventory.</Text>
 
       <View style={styles.card}>
-        <Text style={styles.label}>Add Label</Text>
+        <Text style={styles.label}>Add label</Text>
         <View style={styles.row}>
           <TextInput
             style={styles.input}
             value={newLabel}
             onChangeText={setNewLabel}
             placeholder="STD, 0.25, 0.50..."
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor="#A3A09A"
           />
           <TouchableOpacity style={styles.addBtn} onPress={addLabel}>
             <Text style={styles.addBtnText}>Add</Text>
@@ -117,19 +117,19 @@ export function VariantLabelsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#eef3fb' },
-  title: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  subtitle: { fontSize: 13, color: '#64748b', marginTop: 4, marginBottom: 12 },
-  card: { backgroundColor: '#fff', borderRadius: 14, padding: 12, marginBottom: 12 },
-  label: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 8 },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
+  title: { fontSize: 24, fontWeight: '800', color: '#151513' },
+  subtitle: { fontSize: 13, color: '#75726C', marginTop: 4, marginBottom: 12 },
+  card: { backgroundColor: '#fff', borderRadius: 6, padding: 12, marginBottom: 12 },
+  label: { fontSize: 12, fontWeight: '700', color: '#57544F', marginBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  input: { flex: 1, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, color: '#0f172a' },
-  addBtn: { backgroundColor: '#0b6ef9', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  input: { flex: 1, borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 8, color: '#151513' },
+  addBtn: { backgroundColor: '#151513', borderRadius: 5, paddingHorizontal: 14, paddingVertical: 10 },
   addBtnText: { color: '#fff', fontWeight: '700' },
-  item: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#eef2f7' },
-  itemTitle: { fontSize: 16, fontWeight: '700', color: '#0f172a' },
-  itemMeta: { fontSize: 12, color: '#64748b' },
-  deactivateBtn: { borderRadius: 10, backgroundColor: '#fee2e2', paddingHorizontal: 10, paddingVertical: 6 },
-  deactivateText: { color: '#b91c1c', fontWeight: '700', fontSize: 12 },
-  disabledBtn: { backgroundColor: '#e2e8f0' },
+  item: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F2F1EE' },
+  itemTitle: { fontSize: 16, fontWeight: '700', color: '#151513' },
+  itemMeta: { fontSize: 12, color: '#75726C' },
+  deactivateBtn: { borderRadius: 5, backgroundColor: '#FBEFEC', paddingHorizontal: 10, paddingVertical: 6 },
+  deactivateText: { color: '#97301D', fontWeight: '700', fontSize: 12 },
+  disabledBtn: { backgroundColor: '#E1DFDA' },
 });

@@ -172,7 +172,7 @@ export function BusinessSettingsScreen() {
             value={business.name}
             onChangeText={(t) => setBusiness((prev) => ({ ...prev, name: t }))}
             placeholder="Enter business name"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor="#A3A09A"
           />
         </View>
         <View style={styles.fieldDivider} />
@@ -183,7 +183,7 @@ export function BusinessSettingsScreen() {
             value={business.address_street}
             onChangeText={(t) => setBusiness((prev) => ({ ...prev, address_street: t }))}
             placeholder="Enter address"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor="#A3A09A"
           />
         </View>
         <View style={styles.fieldDivider} />
@@ -194,7 +194,7 @@ export function BusinessSettingsScreen() {
             value={business.phone}
             onChangeText={(t) => setBusiness((prev) => ({ ...prev, phone: t }))}
             placeholder="Enter phone number"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor="#A3A09A"
             keyboardType="phone-pad"
           />
         </View>
@@ -206,7 +206,7 @@ export function BusinessSettingsScreen() {
             value={business.email}
             onChangeText={(t) => setBusiness((prev) => ({ ...prev, email: t }))}
             placeholder="Enter email address"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor="#A3A09A"
             keyboardType="email-address"
             autoCapitalize="none"
           />
@@ -223,7 +223,7 @@ export function BusinessSettingsScreen() {
             value={payment.bank_name}
             onChangeText={(t) => setPayment((prev) => ({ ...prev, bank_name: t }))}
             placeholder="e.g. First Bank, GTBank"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor="#A3A09A"
           />
         </View>
         <View style={styles.fieldDivider} />
@@ -234,7 +234,7 @@ export function BusinessSettingsScreen() {
             value={payment.account_number}
             onChangeText={(t) => setPayment((prev) => ({ ...prev, account_number: t }))}
             placeholder="Enter account number"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor="#A3A09A"
             keyboardType="numeric"
           />
         </View>
@@ -246,7 +246,7 @@ export function BusinessSettingsScreen() {
             value={payment.account_name}
             onChangeText={(t) => setPayment((prev) => ({ ...prev, account_name: t }))}
             placeholder="Enter account name"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor="#A3A09A"
           />
         </View>
       </View>
@@ -256,8 +256,8 @@ export function BusinessSettingsScreen() {
       <View style={styles.card}>
         <View style={[styles.fieldGroup, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
           <View style={{ flex: 1, marginRight: 12 }}>
-            <Text style={[styles.fieldLabel, { marginBottom: 2 }]}>Allow Oversell</Text>
-            <Text style={{ fontSize: 12, color: '#9ca3af' }}>Permit sales when stock is zero or negative</Text>
+            <Text style={[styles.fieldLabel, { marginBottom: 2 }]}>Allow oversell</Text>
+            <Text style={{ fontSize: 12, color: '#A3A09A' }}>Permit sales when stock is zero or negative</Text>
           </View>
           <Switch
             value={allowOversell}
@@ -267,8 +267,8 @@ export function BusinessSettingsScreen() {
               emitSettingsUpdated({ businessId, allowOversell: val });
               setAllowOversell(val);
             }}
-            trackColor={{ false: '#d1d5db', true: '#93c5fd' }}
-            thumbColor={allowOversell ? '#0b6ef9' : '#f4f3f4'}
+            trackColor={{ false: '#CBC8C1', true: '#CBC8C1' }}
+            thumbColor={allowOversell ? '#151513' : '#f4f3f4'}
           />
         </View>
       </View>
@@ -289,27 +289,27 @@ export function BusinessSettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1, backgroundColor: '#f0f4fa' },
+  scroll: { flex: 1, backgroundColor: '#F2F1EE' },
   container: { padding: 16, paddingBottom: 32 },
   containerTablet: { maxWidth: 500, alignSelf: 'center' as const, width: '100%', paddingHorizontal: 24 },
   sectionTitle: {
-    fontSize: 11, fontWeight: '700', color: '#6b7280', letterSpacing: 1.2,
+    fontSize: 11, fontWeight: '700', color: '#75726C', letterSpacing: 1.2,
     marginBottom: 8, marginLeft: 4, marginTop: 20,
   },
   card: {
-    backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden',
+    backgroundColor: '#fff', borderRadius: 6, overflow: 'hidden',
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
   },
   fieldGroup: { paddingHorizontal: 16, paddingVertical: 14 },
-  fieldDivider: { height: 1, backgroundColor: '#f3f4f6', marginHorizontal: 16 },
-  fieldLabel: { fontSize: 12, fontWeight: '600', color: '#6b7280', marginBottom: 8 },
+  fieldDivider: { height: 1, backgroundColor: '#F2F1EE', marginHorizontal: 16 },
+  fieldLabel: { fontSize: 12, fontWeight: '600', color: '#75726C', marginBottom: 8 },
   input: {
-    fontSize: 15, fontWeight: '500', color: '#0c1220', padding: 0,
+    fontSize: 15, fontWeight: '500', color: '#151513', padding: 0,
   },
   saveBtn: {
-    backgroundColor: '#0b6ef9', borderRadius: 14, paddingVertical: 16, alignItems: 'center',
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 16, alignItems: 'center',
     marginTop: 28,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
   },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
 });

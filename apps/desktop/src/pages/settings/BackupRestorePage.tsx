@@ -49,30 +49,30 @@ export function BackupRestorePage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Backup & Restore</h1>
-        <p className="text-gray-500">Export and restore full local database snapshots, including sync state.</p>
+        <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Backup</h1>
+        <p className="mt-1 text-[13px] text-paper-500">Save a copy of everything on this computer, or restore from one.</p>
       </div>
 
       <Card>
         <div className="space-y-4">
           <div>
-            <h2 className="text-lg font-semibold text-gray-900">Export Backup</h2>
+            <h2 className="text-lg font-semibold text-gray-900">Export backup</h2>
             <p className="text-sm text-gray-600">
               Saves a full database snapshot to a file. Includes inventory, sales, ledger, and sync cursor/outbox state.
             </p>
             <div className="mt-3">
-              <Button onClick={() => void exportBackup()} loading={exporting}>Export Backup File</Button>
+              <Button onClick={() => void exportBackup()} loading={exporting}>Export backup file</Button>
             </div>
           </div>
 
           <div className="border-t border-gray-100 pt-4">
-            <h2 className="text-lg font-semibold text-danger-600">Restore Backup</h2>
+            <h2 className="text-lg font-semibold text-danger-600">Restore backup</h2>
             <p className="text-sm text-gray-600">
               Restores from a previous backup file and restarts the app. Current local data will be replaced.
             </p>
             <div className="mt-3">
               <Button variant="danger" onClick={() => void restoreBackup()} loading={restoring}>
-                Restore From Backup
+                Restore from backup
               </Button>
             </div>
           </div>

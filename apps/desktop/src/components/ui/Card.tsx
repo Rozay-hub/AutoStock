@@ -8,20 +8,15 @@ interface CardProps {
 
 const paddingStyles = {
   none: '',
-  sm: 'p-4',
-  md: 'p-6',
-  lg: 'p-8',
+  sm: 'p-3',
+  md: 'p-5',
+  lg: 'p-7',
 }
 
+/** A ruled panel. No shadow: the border does the work. */
 export function Card({ children, className = '', padding = 'md' }: CardProps) {
   return (
-    <div
-      className={`
-        bg-white rounded-xl shadow-sm border border-border
-        ${paddingStyles[padding]}
-        ${className}
-      `}
-    >
+    <div className={`rounded-lg border border-border bg-surface-panel ${paddingStyles[padding]} ${className}`}>
       {children}
     </div>
   )
@@ -35,14 +30,12 @@ interface CardHeaderProps {
 
 export function CardHeader({ title, subtitle, action }: CardHeaderProps) {
   return (
-    <div className="flex items-center justify-between mb-4">
-      <div>
-        <h3 className="text-lg font-semibold text-text-primary">{title}</h3>
-        {subtitle && (
-          <p className="text-sm text-slate-500 mt-0.5">{subtitle}</p>
-        )}
+    <div className="mb-3 flex items-baseline justify-between gap-4">
+      <div className="min-w-0">
+        <h3 className="text-section text-ink-600">{title}</h3>
+        {subtitle && <p className="mt-0.5 text-meta">{subtitle}</p>}
       </div>
-      {action && <div>{action}</div>}
+      {action && <div className="shrink-0">{action}</div>}
     </div>
   )
 }
@@ -59,41 +52,40 @@ interface StatCardProps {
   }
 }
 
-export function StatCard({ title, value, subtitle, icon, trend }: StatCardProps) {
+export function StatCard({ title, value, subtitle, trend }: StatCardProps) {
   return (
-    <Card>
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-sm font-medium text-gray-500">{title}</p>
-          <p className="text-2xl font-bold text-gray-900 mt-1">{value}</p>
-          {subtitle && (
-            <p className="text-sm text-gray-500 mt-1">{subtitle}</p>
-          )}
-          {trend && (
-            <p
-              className={`text-sm mt-2 flex items-center gap-1 ${
-                trend.positive ? 'text-success-600' : 'text-danger-500'
-              }`}
-            >
-              {trend.positive ? (
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 10l7-7m0 0l7 7m-7-7v18" />
-                </svg>
-              ) : (
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-                </svg>
-              )}
-              {trend.value}% {trend.label}
-            </p>
-          )}
-        </div>
-        {icon && (
-          <div className="p-3 bg-primary-50 rounded-lg text-primary-600">
-            {icon}
-          </div>
-        )}
+    <div className="min-w-0">
+      <p className="label">{title}</p>
+      <p className="num mt-1 text-xl font-semibold text-ink-600">{value}</p>
+      {subtitle && <p className="mt-0.5 text-meta">{subtitle}</p>}
+      {trend && (
+        <p className={`num mt-1 text-xs ${trend.positive ? 'text-green-600' : 'text-red-500'}`}>
+          {trend.positive ? '▲' : '▼'} {trend.value}% {trend.label}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Section heading with a hairline rule, used inside pages instead of boxing everything in cards. */
+export function SectionHeading({
+  title,
+  meta,
+  action,
+  className = '',
+}: {
+  title: string
+  meta?: React.ReactNode
+  action?: React.ReactNode
+  className?: string
+}) {
+  return (
+    <div className={`flex items-end justify-between gap-4 border-b border-border-strong pb-2 ${className}`}>
+      <div className="flex min-w-0 items-baseline gap-3">
+        <h2 className="text-section text-ink-600">{title}</h2>
+        {meta && <span className="truncate text-meta">{meta}</span>}
       </div>
-    </Card>
+      {action && <div className="shrink-0 text-[13px]">{action}</div>}
+    </div>
   )
 }

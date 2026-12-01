@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Card, Modal } from '@/components/ui'
+import { Button, Empty, Menu, Modal, PageLoading } from '@/components/ui'
 import { InvoiceDocument } from '@/components/invoice/InvoiceDocument'
 import { formatNaira } from '@/lib/currency'
 import { exportInvoicePdfFromElement, printInvoiceFromElement } from '@/lib/printing'
@@ -684,79 +684,62 @@ export function SaleDetailsPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-      </div>
+      <PageLoading />
     )
   }
 
   if (!sale || !business || !invoice) {
     return (
       <div className="space-y-4">
-        <Card>
-          <p className="text-gray-500 text-center py-8">Sale details not found.</p>
-        </Card>
-        <Button variant="secondary" onClick={() => navigate('/sales/history')}>Back to Sales</Button>
+        <Empty action={<Button variant="secondary" onClick={() => navigate('/sales/history')}>Back to sales</Button>}>
+          This sale isn't on this computer. It may have been removed, or not synced yet.
+        </Empty>
       </div>
     )
   }
 
   return (
-    <div className="space-y-6 print-page">
-      <div className="no-print flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Sale Details</h1>
-          <p className="text-gray-500">
-            Total {formatNaira(sale.total)} • {parseAppDate(sale.created_at).toLocaleString('en-NG')}
+    <div className="print-page mx-auto max-w-[1100px]">
+      <div className="no-print mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <button onClick={() => navigate('/sales/history')} className="mb-1.5 text-[13px] text-paper-500 hover:text-ink-600">
+            ← Sales
+          </button>
+          <div className="flex items-center gap-3">
+            <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">
+              {sale.customer_name || 'Walk-in sale'}
+            </h1>
+            {isSaleVoided ? (
+              <span className="tag tag-bad">Voided</span>
+            ) : saleReturns.filter((row) => row.return_type === 'refund').length > 0 ? (
+              <span className="tag tag-signal">Items returned</span>
+            ) : null}
+          </div>
+          <p className="mt-1 text-[13px] text-paper-500">
+            <span className="num text-ink-600">{formatNaira(sale.total)}</span>
+            {' · '}
+            {parseAppDate(sale.created_at).toLocaleString('en-NG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
+            {sale.payment_method ? <> · paid by {String(sale.payment_method).toLowerCase() === 'pos' ? 'POS' : String(sale.payment_method).toLowerCase()}</> : null}
+            {user?.role === 'owner' && <> · sold by {sale.created_by_name || 'unknown'}</>}
+            {invoice?.invoice_number ? <> · receipt <span className="num">#{invoice.invoice_number}</span></> : null}
           </p>
-          {user?.role === 'owner' && (
-            <p className="text-gray-500">Sold by: {sale.created_by_name || 'Unknown user'}</p>
-          )}
-          {isSaleVoided ? (
-            <p className="text-danger-700 text-sm mt-1">
-              Status: VOID
-            </p>
-          ) : saleReturns.length > 0 ? (
-            <p className="text-amber-700 text-sm mt-1">
-              Returns recorded: {saleReturns.filter((row) => row.return_type === 'refund').length}
-            </p>
-          ) : null}
         </div>
-        <div className="flex flex-wrap gap-3">
-          <Button variant="secondary" onClick={() => navigate('/sales/history')}>Back</Button>
-          <Button onClick={handlePrint} loading={printing}>Print Invoice</Button>
-          <Button variant="secondary" onClick={handleExport} loading={exporting}>Export PDF</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={handleExport} loading={exporting}>Save PDF</Button>
           {user?.role === 'owner' && (
-            <>
-              <Button
-                variant="secondary"
-                onClick={handleOpenReturnModal}
-                loading={actionLoading === 'return'}
-                disabled={isSaleVoided || actionLoading !== null}
-              >
-                Return Items
-              </Button>
-              <Button
-                variant="danger"
-                onClick={handleOpenVoidModal}
-                loading={actionLoading === 'void'}
-                disabled={isSaleVoided || actionLoading !== null}
-              >
-                Void Sale
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => void handleRecordCorrection()}
-                loading={actionLoading === 'correction'}
-                disabled={actionLoading !== null}
-              >
-                Add Correction Note
-              </Button>
-            </>
+            <Menu
+              items={[
+                { label: 'Return items', onClick: handleOpenReturnModal, disabled: isSaleVoided || actionLoading !== null },
+                { label: 'Add correction note', onClick: () => void handleRecordCorrection(), disabled: actionLoading !== null },
+                { label: 'Void sale', onClick: handleOpenVoidModal, tone: 'bad', disabled: isSaleVoided || actionLoading !== null },
+              ]}
+            />
           )}
+          <Button onClick={handlePrint} loading={printing}>Print receipt</Button>
         </div>
       </div>
 
+      <div className="mx-auto max-w-[860px]">
       <InvoiceDocument
         business={business}
         sale={sale}
@@ -769,16 +752,17 @@ export function SaleDetailsPage() {
         paymentDetails={paymentDetails}
         returnedItems={returnedItems}
       />
+      </div>
 
       <Modal
         isOpen={showReturnModal}
         onClose={() => setShowReturnModal(false)}
-        title="Return Items"
+        title="Return items"
         size="lg"
       >
         <div className="space-y-4">
           <p className="text-sm text-gray-600">
-            Select the quantity to return for each item. Quantity cannot exceed what was sold and not yet returned.
+            Enter how many of each item came back. They go back into stock and the amount comes off this sale.
           </p>
           <div className="max-h-80 overflow-y-auto border border-gray-200 rounded-lg">
             <table className="w-full">
@@ -788,7 +772,7 @@ export function SaleDetailsPage() {
                   <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Sold</th>
                   <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Returned</th>
                   <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Remaining</th>
-                  <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Return Qty</th>
+                  <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Return qty</th>
                 </tr>
               </thead>
               <tbody>
@@ -827,12 +811,12 @@ export function SaleDetailsPage() {
             </table>
           </div>
           <div>
-            <label className="text-sm font-medium text-gray-700">Return Note (optional)</label>
+            <label className="text-sm font-medium text-gray-700">Note (optional)</label>
             <input
               type="text"
               value={returnNote}
               onChange={(e) => setReturnNote(e.target.value)}
-              placeholder="Optional return note"
+              placeholder="e.g. wrong size, customer exchanged for 0.50"
               className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
             />
           </div>
@@ -841,7 +825,7 @@ export function SaleDetailsPage() {
               Cancel
             </Button>
             <Button onClick={() => void handleConfirmReturn()} loading={actionLoading === 'return'} disabled={actionLoading !== null}>
-              Confirm Return
+              Confirm return
             </Button>
           </div>
         </div>
@@ -850,7 +834,7 @@ export function SaleDetailsPage() {
       <Modal
         isOpen={showVoidModal}
         onClose={() => setShowVoidModal(false)}
-        title="Void Sale"
+        title="Void this sale?"
         size="md"
         footer={
           <>
@@ -858,14 +842,14 @@ export function SaleDetailsPage() {
               Cancel
             </Button>
             <Button variant="danger" onClick={() => void handleConfirmVoidSale()} loading={actionLoading === 'void'} disabled={actionLoading !== null}>
-              Confirm Void
+              Confirm void
             </Button>
           </>
         }
       >
         <div className="space-y-3">
           <p className="text-sm text-gray-600">
-            This will reverse all remaining quantities and mark this sale as VOID.
+            Every item still on this sale goes back into stock, and the sale stops counting towards takings. The record stays, marked as voided.
           </p>
           <div>
             <label className="text-sm font-medium text-gray-700">Reason (required)</label>
@@ -873,7 +857,7 @@ export function SaleDetailsPage() {
               type="text"
               value={voidReason}
               onChange={(e) => setVoidReason(e.target.value)}
-              placeholder="Enter void reason"
+              placeholder="e.g. entered twice by mistake"
               className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-danger-500"
             />
           </div>

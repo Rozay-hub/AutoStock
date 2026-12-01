@@ -11,6 +11,7 @@ import { query, run } from '../lib/db';
 import { apiPost } from '../lib/api';
 import { getAccessToken } from '../lib/sync-engine';
 import { emitEmployeeDeactivated, emitEmployeeReactivated } from '../lib/sync-events';
+import { PasswordInput } from '../components/PasswordInput';
 
 interface Employee {
   id: string;
@@ -184,7 +185,7 @@ export function EmployeesScreen() {
                       {item.role === 'owner' ? '👑 Owner' : '👤 Employee'}
                     </Text>
                   </View>
-                  <View style={[styles.statusDot, { backgroundColor: item.is_active ? '#22c55e' : '#ef4444' }]} />
+                  <View style={[styles.statusDot, { backgroundColor: item.is_active ? '#2F6529' : '#B23A24' }]} />
                   <Text style={styles.statusText}>{item.is_active ? 'Active' : 'Inactive'}</Text>
                 </View>
               </View>
@@ -193,13 +194,13 @@ export function EmployeesScreen() {
             <View style={styles.cardDetails}>
               {item.email ? (
                 <View style={styles.detailRow}>
-                  <Ionicons name="mail-outline" size={14} color="#6b7280" />
+                  <Ionicons name="mail-outline" size={14} color="#75726C" />
                   <Text style={styles.detailValue} numberOfLines={1}>{item.email}</Text>
                 </View>
               ) : null}
               {item.phone ? (
                 <View style={styles.detailRow}>
-                  <Ionicons name="call-outline" size={14} color="#6b7280" />
+                  <Ionicons name="call-outline" size={14} color="#75726C" />
                   <Text style={styles.detailValue}>{item.phone}</Text>
                 </View>
               ) : null}
@@ -224,8 +225,8 @@ export function EmployeesScreen() {
                     onPress={() => openResetPassword(item)}
                     activeOpacity={0.7}
                   >
-                    <Ionicons name="key-outline" size={13} color="#7c3aed" />
-                    <Text style={[styles.actionBtnText, styles.resetText]}>Reset Password</Text>
+                    <Ionicons name="key-outline" size={13} color="#151513" />
+                    <Text style={[styles.actionBtnText, styles.resetText]}>Reset password</Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -245,7 +246,7 @@ export function EmployeesScreen() {
       <Modal visible={showInviteModal} transparent animationType="fade" onRequestClose={() => setShowInviteModal(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>🎉 Invite Code Generated</Text>
+            <Text style={styles.modalTitle}>Invite code</Text>
             <Text style={styles.modalSub}>Share this code with your employee to join your business</Text>
             <View style={styles.codeBox}>
               <Text style={styles.codeText}>{inviteCode}</Text>
@@ -272,14 +273,14 @@ export function EmployeesScreen() {
           <View style={[styles.modalContent, { paddingBottom: 28 }]}>
             <View style={styles.resetHeader}>
               <View style={styles.resetIconShell}>
-                <Ionicons name="key-outline" size={22} color="#7c3aed" />
+                <Ionicons name="key-outline" size={22} color="#151513" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>Reset Password</Text>
+                <Text style={styles.modalTitle}>Reset password</Text>
                 <Text style={styles.resetSubtitle}>{resetTarget?.full_name}</Text>
               </View>
               <TouchableOpacity onPress={() => setResetTarget(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Ionicons name="close" size={22} color="#9ca3af" />
+                <Ionicons name="close" size={22} color="#A3A09A" />
               </TouchableOpacity>
             </View>
 
@@ -288,39 +289,25 @@ export function EmployeesScreen() {
             </Text>
 
             <View style={styles.pwGroup}>
-              <Text style={styles.pwLabel}>New Password</Text>
-              <View style={styles.pwRow}>
-                <TextInput
+              <Text style={styles.pwLabel}>New password</Text>
+              <PasswordInput
                   style={styles.pwInput}
                   value={newPassword}
                   onChangeText={setNewPassword}
                   placeholder="Min. 6 characters"
-                  placeholderTextColor="#9ca3af"
-                  secureTextEntry={!showNewPw}
-                  autoCapitalize="none"
+                  placeholderTextColor="#A3A09A"
                 />
-                <TouchableOpacity onPress={() => setShowNewPw(v => !v)} style={styles.eyeBtn}>
-                  <Ionicons name={showNewPw ? 'eye-off-outline' : 'eye-outline'} size={18} color="#6b7280" />
-                </TouchableOpacity>
-              </View>
             </View>
 
             <View style={styles.pwGroup}>
-              <Text style={styles.pwLabel}>Confirm Password</Text>
-              <View style={styles.pwRow}>
-                <TextInput
+              <Text style={styles.pwLabel}>Confirm password</Text>
+              <PasswordInput
                   style={styles.pwInput}
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
                   placeholder="Re-enter password"
-                  placeholderTextColor="#9ca3af"
-                  secureTextEntry={!showConfirmPw}
-                  autoCapitalize="none"
+                  placeholderTextColor="#A3A09A"
                 />
-                <TouchableOpacity onPress={() => setShowConfirmPw(v => !v)} style={styles.eyeBtn}>
-                  <Ionicons name={showConfirmPw ? 'eye-off-outline' : 'eye-outline'} size={18} color="#6b7280" />
-                </TouchableOpacity>
-              </View>
             </View>
 
             <View style={styles.modalActions}>
@@ -334,7 +321,7 @@ export function EmployeesScreen() {
               >
                 {resetting
                   ? <ActivityIndicator color="#fff" size="small" />
-                  : <Text style={styles.confirmResetText}>Reset Password</Text>
+                  : <Text style={styles.confirmResetText}>Reset password</Text>
                 }
               </TouchableOpacity>
             </View>
@@ -346,118 +333,118 @@ export function EmployeesScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f0f4fa' },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
   headerArea: { padding: 16, paddingBottom: 8 },
   inviteBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    backgroundColor: '#0b6ef9', borderRadius: 14, paddingVertical: 14,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 14,
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
   },
   inviteBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 
   // Employee card
   card: {
-    backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden',
+    backgroundColor: '#fff', borderRadius: 6, overflow: 'hidden',
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
   },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, paddingBottom: 12 },
   avatarBg: {
-    width: 44, height: 44, borderRadius: 14, backgroundColor: '#eef4ff',
+    width: 44, height: 44, borderRadius: 6, backgroundColor: '#F2F1EE',
     justifyContent: 'center', alignItems: 'center',
   },
-  avatarText: { fontSize: 18, fontWeight: '800', color: '#0b6ef9' },
-  empName: { fontSize: 16, fontWeight: '700', color: '#0c1220' },
+  avatarText: { fontSize: 18, fontWeight: '800', color: '#151513' },
+  empName: { fontSize: 16, fontWeight: '700', color: '#151513' },
   badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  roleBadge: { backgroundColor: '#f0f4fa', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 },
-  roleBadgeOwner: { backgroundColor: '#fef3c7' },
-  roleText: { fontSize: 11, fontWeight: '600', color: '#6b7280' },
-  roleTextOwner: { color: '#92400e' },
+  roleBadge: { backgroundColor: '#F2F1EE', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 3 },
+  roleBadgeOwner: { backgroundColor: '#FDF5E6' },
+  roleText: { fontSize: 11, fontWeight: '600', color: '#75726C' },
+  roleTextOwner: { color: '#8F5207' },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
-  statusText: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
+  statusText: { fontSize: 11, color: '#75726C', fontWeight: '500' },
   cardDetails: {
     paddingHorizontal: 16, paddingBottom: 14, paddingTop: 8,
-    borderTopWidth: 1, borderTopColor: '#f3f4f6',
+    borderTopWidth: 1, borderTopColor: '#F2F1EE',
   },
   detailRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
-  detailValue: { fontSize: 13, color: '#374151', flex: 1 },
-  noContact: { fontSize: 12, color: '#9ca3af', fontStyle: 'italic', marginBottom: 6 },
+  detailValue: { fontSize: 13, color: '#3D3B37', flex: 1 },
+  noContact: { fontSize: 12, color: '#A3A09A', fontStyle: 'italic', marginBottom: 6 },
 
   // Action buttons
   actionsRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
   actionBtn: {
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    gap: 5, borderRadius: 10, paddingVertical: 8,
+    gap: 5, borderRadius: 5, paddingVertical: 8,
   },
-  deactivateBtn: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca' },
-  activateBtn: { backgroundColor: '#ecfdf5', borderWidth: 1, borderColor: '#bbf7d0' },
-  resetBtn: { backgroundColor: '#faf5ff', borderWidth: 1, borderColor: '#e9d5ff' },
+  deactivateBtn: { backgroundColor: '#FBEFEC', borderWidth: 1, borderColor: '#EBB2A5' },
+  activateBtn: { backgroundColor: '#EDF4EC', borderWidth: 1, borderColor: '#AFCFA9' },
+  resetBtn: { backgroundColor: '#F2F1EE', borderWidth: 1, borderColor: '#e9d5ff' },
   actionBtnText: { fontSize: 12, fontWeight: '700' },
-  deactivateText: { color: '#b91c1c' },
+  deactivateText: { color: '#97301D' },
   activateText: { color: '#166534' },
-  resetText: { color: '#7c3aed' },
+  resetText: { color: '#151513' },
 
   // Empty state
   emptyContainer: { alignItems: 'center', padding: 48 },
   emptyIcon: { fontSize: 48, marginBottom: 12 },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220' },
-  emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4, textAlign: 'center' },
+  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#151513' },
+  emptySub: { fontSize: 13, color: '#75726C', marginTop: 4, textAlign: 'center' },
 
   // Shared modal
   modalOverlay: {
-    flex: 1, backgroundColor: 'rgba(0,0,0,0.5)',
+    flex: 1, backgroundColor: 'rgba(21,21,19,0.4)',
     justifyContent: 'center', alignItems: 'center', padding: 24,
   },
   modalContent: {
-    backgroundColor: '#fff', borderRadius: 24, padding: 28,
+    backgroundColor: '#fff', borderRadius: 10, padding: 28,
     width: '100%', maxWidth: 480, alignSelf: 'center',
     shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.15, shadowRadius: 24, elevation: 8,
   },
-  modalTitle: { fontSize: 18, fontWeight: '800', color: '#0c1220' },
-  modalSub: { fontSize: 13, color: '#6b7280', textAlign: 'center', lineHeight: 18, marginBottom: 20 },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: '#151513' },
+  modalSub: { fontSize: 13, color: '#75726C', textAlign: 'center', lineHeight: 18, marginBottom: 20 },
 
   // Invite modal
   codeBox: {
-    backgroundColor: '#f0f4fa', borderRadius: 16, paddingVertical: 18, paddingHorizontal: 32,
-    borderWidth: 2, borderColor: '#0b6ef9', borderStyle: 'dashed', alignItems: 'center', marginBottom: 4,
+    backgroundColor: '#F2F1EE', borderRadius: 6, paddingVertical: 18, paddingHorizontal: 32,
+    borderWidth: 2, borderColor: '#151513', borderStyle: 'dashed', alignItems: 'center', marginBottom: 4,
   },
-  codeText: { fontSize: 32, fontWeight: '800', color: '#0b6ef9', letterSpacing: 4 },
-  expiryText: { fontSize: 12, color: '#9ca3af', marginTop: 8, textAlign: 'center' },
+  codeText: { fontSize: 32, fontWeight: '800', color: '#151513', letterSpacing: 4 },
+  expiryText: { fontSize: 12, color: '#A3A09A', marginTop: 8, textAlign: 'center' },
   copyBtn: {
-    backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 14, paddingHorizontal: 32,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 14, paddingHorizontal: 32,
     marginTop: 20, width: '100%', alignItems: 'center',
   },
   copyBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   closeBtn: { marginTop: 12, paddingVertical: 10, width: '100%', alignItems: 'center' },
-  closeBtnText: { color: '#6b7280', fontWeight: '600', fontSize: 14 },
+  closeBtnText: { color: '#75726C', fontWeight: '600', fontSize: 14 },
 
   // Reset password modal
   resetHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
   resetIconShell: {
-    width: 44, height: 44, borderRadius: 14, backgroundColor: '#faf5ff',
+    width: 44, height: 44, borderRadius: 6, backgroundColor: '#F2F1EE',
     alignItems: 'center', justifyContent: 'center',
   },
-  resetSubtitle: { fontSize: 13, color: '#6b7280', marginTop: 2 },
+  resetSubtitle: { fontSize: 13, color: '#75726C', marginTop: 2 },
   resetInfo: {
-    fontSize: 13, color: '#6b7280', lineHeight: 19,
-    backgroundColor: '#f9fafb', borderRadius: 10, padding: 12, marginBottom: 16,
+    fontSize: 13, color: '#75726C', lineHeight: 19,
+    backgroundColor: '#F2F1EE', borderRadius: 5, padding: 12, marginBottom: 16,
   },
   pwGroup: { marginBottom: 12 },
-  pwLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
+  pwLabel: { fontSize: 13, fontWeight: '600', color: '#3D3B37', marginBottom: 6 },
   pwRow: {
     flexDirection: 'row', alignItems: 'center',
-    borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
-    backgroundColor: '#f9fafb', paddingHorizontal: 14,
+    borderWidth: 1.5, borderColor: '#E1DFDA', borderRadius: 6,
+    backgroundColor: '#F2F1EE', paddingHorizontal: 14,
   },
-  pwInput: { flex: 1, paddingVertical: 12, fontSize: 15, color: '#0c1220' },
+  pwInput: { flex: 1, paddingVertical: 12, fontSize: 15, color: '#151513' },
   eyeBtn: { padding: 6 },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
   cancelActionBtn: {
-    flex: 1, borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
+    flex: 1, borderWidth: 1.5, borderColor: '#E1DFDA', borderRadius: 6,
     paddingVertical: 13, alignItems: 'center',
   },
-  cancelActionText: { fontSize: 14, fontWeight: '600', color: '#6b7280' },
+  cancelActionText: { fontSize: 14, fontWeight: '600', color: '#75726C' },
   confirmResetBtn: {
-    flex: 1, backgroundColor: '#7c3aed', borderRadius: 12,
+    flex: 1, backgroundColor: '#151513', borderRadius: 6,
     paddingVertical: 13, alignItems: 'center',
   },
   confirmResetText: { fontSize: 14, fontWeight: '700', color: '#fff' },

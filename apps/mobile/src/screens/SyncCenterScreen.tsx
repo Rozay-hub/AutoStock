@@ -184,7 +184,7 @@ export function SyncCenterScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.title}>Sync Center</Text>
+      <Text style={styles.title}>Sync</Text>
       <Text style={styles.subtitle}>Monitor sync health, retry failures, and repair conflicts.</Text>
 
       <View style={styles.card}>
@@ -199,7 +199,7 @@ export function SyncCenterScreen() {
         <Text style={styles.metaRow}>
           Enabled domains: {status.enabledSnapshotDomains.length > 0 ? status.enabledSnapshotDomains.join(', ') : 'none'}
         </Text>
-        <Text style={[styles.metaRow, { marginTop: 6, fontWeight: '700' }]}>Snapshot Domains</Text>
+        <Text style={[styles.metaRow, { marginTop: 6, fontWeight: '700' }]}>Snapshot domains</Text>
         {domainVersions.length > 0 ? (
           domainVersions.map((row) => (
             <Text key={`${row.domain}:${row.version}`} style={styles.metaRow}>
@@ -228,14 +228,14 @@ export function SyncCenterScreen() {
       </View>
       <View style={styles.actionRow}>
         <TouchableOpacity style={styles.secondaryBtn} onPress={handleRunDiagnostics}>
-          <Text style={styles.secondaryBtnText}>Run Diagnostics</Text>
+          <Text style={styles.secondaryBtnText}>Run diagnostics</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.secondaryBtn, !diagnosticPreview && { opacity: 0.5 }]}
           onPress={handleShareDiagnostics}
           disabled={!diagnosticPreview}
         >
-          <Text style={styles.secondaryBtnText}>Share Report</Text>
+          <Text style={styles.secondaryBtnText}>Share report</Text>
         </TouchableOpacity>
       </View>
 
@@ -294,10 +294,10 @@ export function SyncCenterScreen() {
           <Text style={styles.rowWarnText}>Conflicting edits found. Choose which version to keep.</Text>
           <View style={styles.resolveRow}>
             <TouchableOpacity style={styles.primarySmallBtn} onPress={() => handleResolve(row.id, 'keep_local')}>
-              <Text style={styles.primarySmallText}>Keep Local</Text>
+              <Text style={styles.primarySmallText}>Keep local</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.secondarySmallBtn} onPress={() => handleResolve(row.id, 'keep_server')}>
-              <Text style={styles.secondarySmallText}>Keep Server</Text>
+              <Text style={styles.secondarySmallText}>Keep server</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.secondarySmallBtn} onPress={() => handleResolve(row.id, 'merge')}>
               <Text style={styles.secondarySmallText}>Merge</Text>
@@ -316,7 +316,7 @@ export function SyncCenterScreen() {
       {tab === 'inventory' && inventoryDiagnostics && (
         <>
           <View style={styles.rowCard}>
-            <Text style={styles.rowTitle}>Inventory Diagnostics</Text>
+            <Text style={styles.rowTitle}>Inventory diagnostics</Text>
             <Text style={styles.rowMeta}>
               Last sync: {inventoryDiagnostics.lastSyncAt ? new Date(inventoryDiagnostics.lastSyncAt).toLocaleString() : 'Never'}
             </Text>
@@ -350,7 +350,7 @@ export function SyncCenterScreen() {
       {tab === 'inventory' && (!inventoryDiagnostics || inventoryDiagnostics.perSku.length === 0) && <Text style={styles.empty}>No inventory diagnostics available.</Text>}
       {diagnosticPreview && (
         <View style={styles.rowCard}>
-          <Text style={styles.rowTitle}>Latest Diagnostic Report</Text>
+          <Text style={styles.rowTitle}>Latest diagnostic report</Text>
           <Text style={styles.diagnosticPreview}>{diagnosticPreview}</Text>
         </View>
       )}
@@ -368,17 +368,17 @@ const styles = StyleSheet.create({
     backgroundColor: colorTokens.panelSurface,
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
-    borderRadius: 12,
+    borderRadius: 6,
     padding: 12,
   },
   metaRow: { fontSize: typographyTokens.meta, color: colorTokens.textPrimary, marginBottom: 4 },
   actionRow: { flexDirection: 'row', gap: 8 },
-  primaryBtn: { flex: 1, borderRadius: 10, backgroundColor: colorTokens.brandPrimary, paddingVertical: 10, alignItems: 'center' },
+  primaryBtn: { flex: 1, borderRadius: 5, backgroundColor: colorTokens.brandPrimary, paddingVertical: 10, alignItems: 'center' },
   primaryBtnText: { color: '#fff', fontWeight: '700', fontSize: typographyTokens.body },
-  secondaryBtn: { flex: 1, borderRadius: 10, borderWidth: 1, borderColor: colorTokens.borderDefault, backgroundColor: '#fff', paddingVertical: 10, alignItems: 'center' },
+  secondaryBtn: { flex: 1, borderRadius: 5, borderWidth: 1, borderColor: colorTokens.borderDefault, backgroundColor: '#fff', paddingVertical: 10, alignItems: 'center' },
   secondaryBtnText: { color: colorTokens.textPrimary, fontWeight: '700', fontSize: typographyTokens.body },
-  toggleBtn: { borderWidth: 1, borderColor: colorTokens.borderDefault, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12, backgroundColor: '#fff' },
-  toggleBtnActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eaf2ff' },
+  toggleBtn: { borderWidth: 1, borderColor: colorTokens.borderDefault, borderRadius: 5, paddingVertical: 10, paddingHorizontal: 12, backgroundColor: '#fff' },
+  toggleBtnActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#F2F1EE' },
   toggleText: { color: colorTokens.textPrimary, fontWeight: '700', fontSize: typographyTokens.meta },
   toggleTextActive: { color: colorTokens.brandPrimary },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -389,22 +389,22 @@ const styles = StyleSheet.create({
   rowCard: {
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
-    borderRadius: 10,
+    borderRadius: 5,
     padding: 10,
     backgroundColor: '#fff',
   },
-  rowDanger: { borderColor: '#fecaca', backgroundColor: '#fff7f7' },
-  rowWarn: { borderColor: '#fcd34d', backgroundColor: '#fffbeb' },
+  rowDanger: { borderColor: '#EBB2A5', backgroundColor: '#fff7f7' },
+  rowWarn: { borderColor: '#EFB451', backgroundColor: '#FDF5E6' },
   rowTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary },
   rowMeta: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 4 },
   rowError: { fontSize: typographyTokens.meta, color: colorTokens.danger, marginTop: 4 },
-  rowWarnText: { fontSize: typographyTokens.meta, color: '#92400e', marginTop: 4 },
-  retryBtn: { marginTop: 8, alignSelf: 'flex-start', borderRadius: 8, backgroundColor: '#111827', paddingHorizontal: 10, paddingVertical: 6 },
+  rowWarnText: { fontSize: typographyTokens.meta, color: '#8F5207', marginTop: 4 },
+  retryBtn: { marginTop: 8, alignSelf: 'flex-start', borderRadius: 4, backgroundColor: '#151513', paddingHorizontal: 10, paddingVertical: 6 },
   retryBtnText: { color: '#fff', fontSize: typographyTokens.meta, fontWeight: '700' },
   resolveRow: { marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  primarySmallBtn: { borderRadius: 8, backgroundColor: colorTokens.brandPrimary, paddingHorizontal: 10, paddingVertical: 6 },
+  primarySmallBtn: { borderRadius: 4, backgroundColor: colorTokens.brandPrimary, paddingHorizontal: 10, paddingVertical: 6 },
   primarySmallText: { color: '#fff', fontSize: typographyTokens.meta, fontWeight: '700' },
-  secondarySmallBtn: { borderRadius: 8, borderWidth: 1, borderColor: colorTokens.borderDefault, backgroundColor: '#fff', paddingHorizontal: 10, paddingVertical: 6 },
+  secondarySmallBtn: { borderRadius: 4, borderWidth: 1, borderColor: colorTokens.borderDefault, backgroundColor: '#fff', paddingHorizontal: 10, paddingVertical: 6 },
   secondarySmallText: { color: colorTokens.textPrimary, fontSize: typographyTokens.meta, fontWeight: '700' },
   empty: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 4 },
   diagnosticPreview: { marginTop: 6, fontSize: 11, color: colorTokens.textMuted, fontFamily: 'monospace' },

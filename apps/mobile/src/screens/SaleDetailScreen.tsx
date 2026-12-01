@@ -592,7 +592,7 @@ export function SaleDetailScreen() {
               <Text style={styles.invoiceTitle}>{invoiceLabel}</Text>
               <Text style={styles.invoiceDate}>{formatDate(sale.created_at)} at {formatTime(sale.created_at)}</Text>
             </View>
-            <View style={[styles.paymentBadge, { backgroundColor: sale.payment_method === 'Transfer' ? '#eef4ff' : sale.payment_method === 'POS' ? '#f0fdf4' : '#fffbeb' }]}>
+            <View style={[styles.paymentBadge, { backgroundColor: sale.payment_method === 'Transfer' ? '#F2F1EE' : sale.payment_method === 'POS' ? '#EDF4EC' : '#FDF5E6' }]}>
               <Text style={styles.paymentBadgeText}>{getPaymentIcon(sale.payment_method)} {sale.payment_method || 'Cash'}</Text>
             </View>
           </View>
@@ -634,9 +634,9 @@ export function SaleDetailScreen() {
         <View style={styles.card}>
           <View style={styles.totalRow}><Text style={styles.totalLabel}>Subtotal</Text><Text style={styles.totalValue}>{formatNaira(netSubtotal)}</Text></View>
           {totalRefundAmount > 0 && returnedItems.length > 0 && (
-            <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#e5e7eb' }}>
-              <Text style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.8, color: '#94a3b8', marginBottom: 8, fontWeight: '600' }}>
-                Returned Items
+            <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#E1DFDA' }}>
+              <Text style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.8, color: '#A3A09A', marginBottom: 8, fontWeight: '600' }}>
+                Returned items
               </Text>
               {returnedItems.map((item, idx) => (
                 <View key={idx} style={styles.returnItemRow}>
@@ -645,7 +645,7 @@ export function SaleDetailScreen() {
                 </View>
               ))}
               <View style={styles.totalRow}>
-                <Text style={[styles.totalLabel, { fontWeight: '600', color: '#dc2626' }]}>Total Returns</Text>
+                <Text style={[styles.totalLabel, { fontWeight: '600', color: '#B23A24' }]}>Total returns</Text>
                 <Text style={styles.returnValue}>-{formatNaira(totalRefundAmount)}</Text>
               </View>
             </View>
@@ -681,7 +681,7 @@ export function SaleDetailScreen() {
             style={styles.modalKeyboardWrap}
           >
             <View style={styles.modalCard}>
-              <Text style={styles.modalTitle}>Return Items</Text>
+              <Text style={styles.modalTitle}>Return items</Text>
               <Text style={styles.modalSubtitle}>Enter quantity to return per item (up to remaining).</Text>
               <ScrollView
                 style={styles.returnList}
@@ -736,74 +736,74 @@ export function SaleDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f0f4fa' },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
   scrollContent: { padding: 14, paddingBottom: 32 },
   businessHeader: { alignItems: 'center', marginBottom: 16, paddingVertical: 8 },
-  businessName: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
-  businessAddress: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-  businessPhone: { fontSize: 12, color: '#6b7280', marginTop: 1 },
-  card: { backgroundColor: '#fff', borderRadius: 14, padding: 16, marginBottom: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1 },
+  businessName: { fontSize: 20, fontWeight: '800', color: '#151513' },
+  businessAddress: { fontSize: 12, color: '#75726C', marginTop: 2 },
+  businessPhone: { fontSize: 12, color: '#75726C', marginTop: 1 },
+  card: { backgroundColor: '#fff', borderRadius: 6, padding: 16, marginBottom: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1 },
   invoiceHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
-  invoiceTitle: { fontSize: 18, fontWeight: '800', color: '#0c1220' },
-  invoiceDate: { fontSize: 13, color: '#6b7280', marginTop: 3 },
-  paymentBadge: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
-  paymentBadgeText: { fontSize: 12, fontWeight: '600', color: '#0c1220' },
+  invoiceTitle: { fontSize: 18, fontWeight: '800', color: '#151513' },
+  invoiceDate: { fontSize: 13, color: '#75726C', marginTop: 3 },
+  paymentBadge: { borderRadius: 5, paddingHorizontal: 10, paddingVertical: 5 },
+  paymentBadgeText: { fontSize: 12, fontWeight: '600', color: '#151513' },
   customerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
-  avatarBg: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#eef4ff', justifyContent: 'center', alignItems: 'center' },
-  avatarText: { fontSize: 16, fontWeight: '800', color: '#0b6ef9' },
-  customerLabel: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
-  customerName: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#0c1220', marginBottom: 12 },
-  itemsHeader: { flexDirection: 'row', paddingBottom: 8, marginBottom: 4, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
-  itemHeaderText: { fontSize: 11, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase' },
-  itemRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f9fafb' },
-  itemName: { fontSize: 14, fontWeight: '600', color: '#0c1220' },
-  itemQty: { fontSize: 14, color: '#6b7280', fontWeight: '500' },
-  itemPrice: { fontSize: 13, color: '#6b7280' },
-  itemSubtotal: { fontSize: 14, fontWeight: '700', color: '#0c1220' },
+  avatarBg: { width: 40, height: 40, borderRadius: 6, backgroundColor: '#F2F1EE', justifyContent: 'center', alignItems: 'center' },
+  avatarText: { fontSize: 16, fontWeight: '800', color: '#151513' },
+  customerLabel: { fontSize: 11, color: '#75726C', fontWeight: '500' },
+  customerName: { fontSize: 15, fontWeight: '700', color: '#151513' },
+  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#151513', marginBottom: 12 },
+  itemsHeader: { flexDirection: 'row', paddingBottom: 8, marginBottom: 4, borderBottomWidth: 1, borderBottomColor: '#F2F1EE' },
+  itemHeaderText: { fontSize: 11, fontWeight: '600', color: '#A3A09A', textTransform: 'uppercase' },
+  itemRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F2F1EE' },
+  itemName: { fontSize: 14, fontWeight: '600', color: '#151513' },
+  itemQty: { fontSize: 14, color: '#75726C', fontWeight: '500' },
+  itemPrice: { fontSize: 13, color: '#75726C' },
+  itemSubtotal: { fontSize: 14, fontWeight: '700', color: '#151513' },
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
-  totalLabel: { fontSize: 14, color: '#6b7280', fontWeight: '500' },
-  totalValue: { fontSize: 15, fontWeight: '600', color: '#0c1220' },
-  divider: { height: 1, backgroundColor: '#f3f4f6', marginVertical: 4 },
-  grandTotalLabel: { fontSize: 17, fontWeight: '800', color: '#0c1220' },
-  grandTotalValue: { fontSize: 19, fontWeight: '800', color: '#059669' },
-  returnValue: { fontSize: 15, fontWeight: '700', color: '#dc2626' },
+  totalLabel: { fontSize: 14, color: '#75726C', fontWeight: '500' },
+  totalValue: { fontSize: 15, fontWeight: '600', color: '#151513' },
+  divider: { height: 1, backgroundColor: '#F2F1EE', marginVertical: 4 },
+  grandTotalLabel: { fontSize: 17, fontWeight: '800', color: '#151513' },
+  grandTotalValue: { fontSize: 19, fontWeight: '800', color: '#2F6529' },
+  returnValue: { fontSize: 15, fontWeight: '700', color: '#B23A24' },
   returnItemRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
-  returnItemSummaryName: { fontSize: 12, color: '#64748b', flex: 1 },
-  returnItemValue: { fontSize: 12, fontWeight: '600', color: '#64748b' },
-  soldByLabel: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
-  soldByName: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
+  returnItemSummaryName: { fontSize: 12, color: '#75726C', flex: 1 },
+  returnItemValue: { fontSize: 12, fontWeight: '600', color: '#75726C' },
+  soldByLabel: { fontSize: 11, color: '#75726C', fontWeight: '500' },
+  soldByName: { fontSize: 15, fontWeight: '700', color: '#151513' },
   actionsContainer: { flexDirection: 'row', gap: 12, marginTop: 4 },
-  shareBtn: { flex: 1, backgroundColor: '#0b6ef9', borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
+  shareBtn: { flex: 1, backgroundColor: '#151513', borderRadius: 6, paddingVertical: 14, alignItems: 'center' },
   shareBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  printBtn: { flex: 1, borderWidth: 1.5, borderColor: '#0b6ef9', borderRadius: 14, paddingVertical: 14, alignItems: 'center', backgroundColor: '#fff' },
-  printBtnText: { color: '#0b6ef9', fontWeight: '700', fontSize: 15 },
-  secondaryActionBtn: { flex: 1, borderWidth: 1.5, borderColor: '#2563eb', borderRadius: 14, paddingVertical: 14, alignItems: 'center', backgroundColor: '#fff' },
-  secondaryActionBtnText: { color: '#1d4ed8', fontWeight: '700', fontSize: 15 },
-  dangerActionBtn: { flex: 1, borderRadius: 14, paddingVertical: 14, alignItems: 'center', backgroundColor: '#dc2626' },
+  printBtn: { flex: 1, borderWidth: 1.5, borderColor: '#151513', borderRadius: 6, paddingVertical: 14, alignItems: 'center', backgroundColor: '#fff' },
+  printBtnText: { color: '#151513', fontWeight: '700', fontSize: 15 },
+  secondaryActionBtn: { flex: 1, borderWidth: 1.5, borderColor: '#151513', borderRadius: 6, paddingVertical: 14, alignItems: 'center', backgroundColor: '#fff' },
+  secondaryActionBtnText: { color: '#151513', fontWeight: '700', fontSize: 15 },
+  dangerActionBtn: { flex: 1, borderRadius: 6, paddingVertical: 14, alignItems: 'center', backgroundColor: '#B23A24' },
   dangerActionBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   disabledBtn: { opacity: 0.55 },
-  voidText: { color: '#b91c1c', fontSize: 13, fontWeight: '700', marginTop: -2, marginBottom: 10 },
-  returnInfoText: { color: '#92400e', fontSize: 13, fontWeight: '700', marginTop: -2, marginBottom: 10 },
+  voidText: { color: '#97301D', fontSize: 13, fontWeight: '700', marginTop: -2, marginBottom: 10 },
+  returnInfoText: { color: '#8F5207', fontSize: 13, fontWeight: '700', marginTop: -2, marginBottom: 10 },
   emptyContainer: { alignItems: 'center', padding: 48, flex: 1, justifyContent: 'center' },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220' },
-  emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4 },
+  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#151513' },
+  emptySub: { fontSize: 13, color: '#75726C', marginTop: 4 },
   emptySection: { alignItems: 'center', paddingVertical: 12 },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(21,21,19,0.4)', justifyContent: 'flex-end' },
   modalKeyboardWrap: { flex: 1, width: '100%', justifyContent: 'flex-end' },
   modalCard: { backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 16, paddingBottom: 20, maxHeight: '85%', width: '100%', maxWidth: 640, alignSelf: 'center' },
-  modalTitle: { fontSize: 18, fontWeight: '800', color: '#0c1220' },
-  modalSubtitle: { fontSize: 12, color: '#6b7280', marginTop: 4, marginBottom: 10 },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: '#151513' },
+  modalSubtitle: { fontSize: 12, color: '#75726C', marginTop: 4, marginBottom: 10 },
   returnList: { maxHeight: 320 },
   returnListContent: { paddingBottom: 6 },
-  returnRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: '#f3f4f6', paddingVertical: 10 },
-  returnItemName: { fontSize: 13, fontWeight: '600', color: '#111827' },
-  returnItemMeta: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-  returnQtyInput: { width: 72, borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, textAlign: 'center', fontSize: 14, color: '#111827' },
-  noteInput: { marginTop: 12, borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: '#111827' },
+  returnRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: '#F2F1EE', paddingVertical: 10 },
+  returnItemName: { fontSize: 13, fontWeight: '600', color: '#151513' },
+  returnItemMeta: { fontSize: 12, color: '#75726C', marginTop: 2 },
+  returnQtyInput: { width: 72, borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 8, textAlign: 'center', fontSize: 14, color: '#151513' },
+  noteInput: { marginTop: 12, borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 5, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: '#151513' },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 14 },
-  modalCancelBtn: { flex: 1, borderWidth: 1, borderColor: '#d1d5db', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
-  modalCancelBtnText: { color: '#374151', fontWeight: '700' },
-  modalConfirmBtn: { flex: 1, backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  modalCancelBtn: { flex: 1, borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 6, paddingVertical: 12, alignItems: 'center' },
+  modalCancelBtnText: { color: '#3D3B37', fontWeight: '700' },
+  modalConfirmBtn: { flex: 1, backgroundColor: '#151513', borderRadius: 6, paddingVertical: 12, alignItems: 'center' },
   modalConfirmBtnText: { color: '#fff', fontWeight: '700' },
 });

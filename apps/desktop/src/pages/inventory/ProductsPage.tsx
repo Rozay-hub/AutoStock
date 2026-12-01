@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { Button, Card, Input, Modal, Select } from '@/components/ui'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { Button, Empty, Input, Modal, PageHeader, PageLoading, Segmented, Select } from '@/components/ui'
 import { formatNaira, formatQuantity } from '@/lib/currency'
 import { query, run } from '@/lib/db'
 import { useAuthStore, useIsOwner } from '@/store/authStore'
@@ -41,6 +42,11 @@ export function ProductsPage() {
   const [inventoryAction, setInventoryAction] = useState<'add' | 'remove'>('add')
   const [searchTerm, setSearchTerm] = useState('')
   const [showInactive, setShowInactive] = useState(false)
+  const [searchParams] = useSearchParams()
+  const [engineFilter, setEngineFilter] = useState(searchParams.get('engine') || '')
+  const [typeFilter, setTypeFilter] = useState<'all' | 'main' | 'conrod' | 'piston_ring' | 'cylinder_liner' | 'other'>('all')
+  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>(searchParams.get('filter') === 'out' ? 'out' : searchParams.get('filter') === 'low' ? 'low' : 'all')
+  const [sizesByProduct, setSizesByProduct] = useState<Record<string, Array<{ label: string; qty: number; numeric: number | null }>>>({})
 
   useEffect(() => {
     loadData()
@@ -67,6 +73,23 @@ export function ProductsPage() {
 
       setProducts(productsData)
       setEngineTypes(enginesData)
+      try {
+        const sizeRows = await query<{ product_id: string; label: string; numeric_value: number | null; qty: number }>(
+          `SELECT v.product_id, v.label, v.numeric_value,
+                  COALESCE((SELECT s.qty_on_hand FROM stock_on_hand s WHERE s.variant_id = v.variant_id LIMIT 1), v.quantity, 0) AS qty
+           FROM product_variants v
+           WHERE v.business_id = ? AND COALESCE(v.is_active, 1) = 1
+           ORDER BY COALESCE(v.numeric_value, 0), v.label`,
+          [business.id]
+        )
+        const map: Record<string, Array<{ label: string; qty: number; numeric: number | null }>> = {}
+        for (const row of sizeRows) {
+          ;(map[row.product_id] ||= []).push({ label: row.label, qty: Number(row.qty || 0), numeric: row.numeric_value })
+        }
+        setSizesByProduct(map)
+      } catch {
+        setSizesByProduct({})
+      }
     } catch (error) {
       console.error('Failed to load products:', error)
     } finally {
@@ -74,11 +97,31 @@ export function ProductsPage() {
     }
   }
 
+  const normalise = (text: string) => text.toLowerCase().replace(/[-_/]/g, '')
+  const tokens = normalise(searchTerm).split(/\s+/).filter(Boolean)
+  const sizesOf = (p: Product) => sizesByProduct[p.id] || []
+  const isOut = (p: Product) => {
+    const sizes = sizesOf(p)
+    return sizes.length > 0 ? sizes.some((s) => s.qty <= 0) : p.quantity <= 0
+  }
+  const isLow = (p: Product) => {
+    const sizes = sizesOf(p)
+    return sizes.length > 0 ? sizes.some((s) => s.qty > 0 && s.qty <= 2) : p.quantity > 0 && p.quantity <= 2
+  }
   const filteredProducts = products.filter((p) => {
     if (!showInactive && !p.is_active) return false
-    const term = searchTerm.toLowerCase()
-    return p.name.toLowerCase().includes(term) || p.engine_name?.toLowerCase().includes(term)
+    if (engineFilter && p.engine_name !== engineFilter) return false
+    if (typeFilter !== 'all' && p.type !== typeFilter) return false
+    if (stockFilter === 'out' && !isOut(p)) return false
+    if (stockFilter === 'low' && !isLow(p)) return false
+    if (tokens.length === 0) return true
+    const hay = normalise(`${p.name} ${p.engine_name || ''}`)
+    return tokens.every((t) => hay.includes(t))
   })
+  const activeProducts = useMemo(() => products.filter((p) => p.is_active), [products])
+  const totalPieces = activeProducts.reduce((sum, p) => sum + Number(p.quantity || 0), 0)
+  const soldOutSizes = activeProducts.reduce((sum, p) => sum + sizesOf(p).filter((s) => s.qty <= 0).length, 0)
+  const inactiveCount = products.length - activeProducts.length
 
   const handleToggleActive = async (product: Product) => {
     const newActive = product.is_active ? 0 : 1
@@ -88,7 +131,7 @@ export function ProductsPage() {
       businessId: business!.id,
       engineTypeId: product.engine_type_id || null,
       name: product.name,
-      type: product.type as 'main' | 'conrod' | 'other',
+      type: product.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
       price: product.price,
       costPrice: product.cost_price || 0,
       isActive: newActive === 1,
@@ -108,111 +151,200 @@ export function ProductsPage() {
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-      </div>
-    )
+    return <PageLoading rows={12} />
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Products</h1>
-          <p className="text-gray-500">Manage your auto parts inventory</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 text-sm text-slate-500 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showInactive}
-              onChange={(e) => setShowInactive(e.target.checked)}
-              className="rounded"
-            />
-            Show inactive
-          </label>
-          {isOwner && (
-            <Button onClick={() => setShowAddModal(true)}>Add Product</Button>
-          )}
-        </div>
-      </div>
+    <div className="mx-auto max-w-[1280px]">
+      <PageHeader
+        title={isOwner ? 'Parts' : 'Check stock'}
+        meta={
+          <>
+            <span className="num">{activeProducts.length}</span> parts · <span className="num">{formatQuantity(totalPieces)}</span> pieces on hand
+            {soldOutSizes > 0 && (
+              <>
+                {' · '}
+                <button className="text-amber-700 underline-offset-2 hover:underline" onClick={() => setStockFilter('out')}>
+                  {soldOutSizes} sizes sold out
+                </button>
+              </>
+            )}
+          </>
+        }
+        actions={isOwner && <Button onClick={() => setShowAddModal(true)}>Add part</Button>}
+      />
 
-      <Card>
-        <div className="mb-4">
-          <Input
-            placeholder="Search products..."
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="relative min-w-[260px] flex-1">
+          <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-paper-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <circle cx="11" cy="11" r="6.5" strokeWidth={1.8} />
+            <path strokeLinecap="square" strokeWidth={1.8} d="M16 16l4.5 4.5" />
+          </svg>
+          <input
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            leftIcon={
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-            }
+            placeholder="Search engine or part"
+            className="h-9 w-full rounded-md border border-border-strong bg-surface-panel pl-9 pr-3 text-sm"
           />
         </div>
+        <select
+          value={engineFilter}
+          onChange={(e) => setEngineFilter(e.target.value)}
+          className="h-9 rounded-md border border-border-strong bg-surface-panel px-3 text-sm"
+          aria-label="Engine"
+        >
+          <option value="">All engines</option>
+          {engineTypes.map((e) => (
+            <option key={e.id} value={e.name}>{e.name}</option>
+          ))}
+        </select>
+        <Segmented
+          value={typeFilter}
+          onChange={setTypeFilter}
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'main', label: 'Mains' },
+            { value: 'conrod', label: 'Conrods' },
+            { value: 'piston_ring', label: 'Rings' },
+            { value: 'cylinder_liner', label: 'Liners' },
+          ]}
+        />
+        <Segmented
+          value={stockFilter}
+          onChange={setStockFilter}
+          options={[
+            { value: 'all', label: 'Any stock' },
+            { value: 'low', label: 'Low' },
+            { value: 'out', label: 'Sold out' },
+          ]}
+        />
+      </div>
 
-        {filteredProducts.length === 0 ? (
-          <p className="text-gray-500 text-center py-8">
-            {searchTerm ? 'No products found' : 'No products yet. Add your first product!'}
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-gray-200">
-                  <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Name</th>
-                  <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Engine</th>
-                  <th className="text-left py-3 px-4 text-sm font-medium text-gray-500">Type</th>
-                  <th className="text-right py-3 px-4 text-sm font-medium text-gray-500">Price</th>
-                  <th className="text-right py-3 px-4 text-sm font-medium text-gray-500">Stock</th>
-                  {isOwner && (
-                    <th className="text-right py-3 px-4 text-sm font-medium text-gray-500">Actions</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {filteredProducts.map((product) => (
-                  <tr key={product.id} className={`border-b border-gray-100 hover:bg-gray-50 ${!product.is_active ? 'opacity-50' : ''}`}>
-                    <td className="py-3 px-4">
+      {filteredProducts.length === 0 ? (
+        <div className="rounded-lg border border-border bg-surface-panel">
+          {products.length === 0 ? (
+            <Empty action={isOwner ? <Button onClick={() => setShowAddModal(true)}>Add your first part</Button> : undefined}>
+              No parts yet.
+            </Empty>
+          ) : (
+            <Empty
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setSearchTerm('')
+                    setEngineFilter('')
+                    setTypeFilter('all')
+                    setStockFilter('all')
+                  }}
+                >
+                  Clear filters
+                </Button>
+              }
+            >
+              No part matches these filters.
+            </Empty>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-lg border border-border bg-surface-panel px-4">
+          <table className="ledger">
+            <thead>
+              <tr>
+                <th className="!pl-0">Part</th>
+                <th>Stock by size</th>
+                <th className="!text-right">Total</th>
+                <th className="!text-right">Price</th>
+                {isOwner && <th className="!pr-0" />}
+              </tr>
+            </thead>
+            <tbody>
+              {filteredProducts.map((product) => {
+                const sizes = sizesOf(product)
+                return (
+                  <tr key={product.id} className={`group ${!product.is_active ? 'opacity-55' : ''}`}>
+                    <td className="!pl-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-medium">{product.name}</span>
-                        {!product.is_active && (
-                          <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-medium">Inactive</span>
-                        )}
+                        <span className="font-medium text-ink-600">{product.name}</span>
+                        {!product.is_active && <span className="tag">Disabled</span>}
                       </div>
+                      <p className="mt-0.5 text-[12px] text-paper-500">
+                        {product.engine_name || 'No engine'} · {TYPE_LABELS[product.type] || 'Other'}
+                      </p>
                     </td>
-                    <td className="py-3 px-4">{product.engine_name || '-'}</td>
-                    <td className="py-3 px-4 capitalize">{product.type}</td>
-                    <td className="py-3 px-4 text-right">{formatNaira(product.price)}</td>
-                    <td className="py-3 px-4 text-right">
-                      <span className={product.quantity < 5 ? 'text-danger-500 font-medium' : ''}>
-                        {formatQuantity(product.quantity)}
-                      </span>
-                    </td>
-                    {isOwner && (
-                      <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          {product.is_active ? (
-                            <>
-                              <Button size="sm" variant="ghost" onClick={() => handleEditClick(product)}>Edit</Button>
-                              <Button size="sm" variant="secondary" onClick={() => handleInventoryClick(product, 'add')}>+</Button>
-                              <Button size="sm" variant="secondary" onClick={() => handleInventoryClick(product, 'remove')} disabled={product.quantity === 0}>-</Button>
-                              <Button size="sm" variant="danger" onClick={() => handleToggleActive(product)}>Disable</Button>
-                            </>
-                          ) : (
-                            <Button size="sm" variant="primary" onClick={() => handleToggleActive(product)}>Enable</Button>
-                          )}
+                    <td>
+                      {sizes.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {sizes.map((size) => (
+                            <span
+                              key={size.label}
+                              className={`num inline-flex h-6 items-center gap-1.5 rounded-sm border px-1.5 text-[11.5px] ${
+                                size.qty <= 0
+                                  ? 'border-dashed border-border-strong text-paper-400'
+                                  : size.qty <= 2
+                                    ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                    : 'border-border text-paper-600'
+                              }`}
+                              title={`${size.label}: ${size.qty} in stock`}
+                            >
+                              <span>{size.label}</span>
+                              <span className={`font-semibold ${size.qty <= 0 ? '' : 'text-ink-600'}`}>{size.qty <= 0 ? '–' : size.qty}</span>
+                            </span>
+                          ))}
                         </div>
+                      ) : (
+                        <span className="text-[12px] text-paper-400">No sizes</span>
+                      )}
+                    </td>
+                    <td className={`fig font-semibold ${product.quantity <= 0 ? 'text-red-500' : 'text-ink-600'}`}>{formatQuantity(product.quantity)}</td>
+                    <td className="fig text-ink-600">{formatNaira(product.price)}</td>
+                    {isOwner && (
+                      <td className="!pr-0 text-right">
+                        {product.is_active ? (
+                          <div className="flex items-center justify-end gap-0.5 text-[13px]">
+                            <button className="rounded px-2 py-1 font-medium text-ink-600 hover:bg-paper-100" onClick={() => handleInventoryClick(product, 'add')}>
+                              Receive
+                            </button>
+                            <button
+                              className="rounded px-2 py-1 text-paper-600 hover:bg-paper-100 hover:text-ink-600 disabled:opacity-40"
+                              onClick={() => handleInventoryClick(product, 'remove')}
+                              disabled={product.quantity === 0}
+                            >
+                              Take out
+                            </button>
+                            <button className="rounded px-2 py-1 text-paper-600 hover:bg-paper-100 hover:text-ink-600" onClick={() => handleEditClick(product)}>
+                              Edit
+                            </button>
+                            <button
+                              className="invisible rounded px-2 py-1 text-paper-500 hover:bg-red-50 hover:text-red-600 group-hover:visible"
+                              onClick={() => handleToggleActive(product)}
+                              title="Hide this part from sales. Its history stays."
+                            >
+                              Disable
+                            </button>
+                          </div>
+                        ) : (
+                          <button className="rounded px-2 py-1 text-[13px] font-medium text-ink-600 hover:bg-paper-100" onClick={() => handleToggleActive(product)}>
+                            Enable
+                          </button>
+                        )}
                       </td>
                     )}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {inactiveCount > 0 && (
+        <label className="mt-4 inline-flex cursor-pointer select-none items-center gap-2 text-[13px] text-paper-500">
+          <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+          Show {inactiveCount} disabled {inactiveCount === 1 ? 'part' : 'parts'}
+        </label>
+      )}
 
       {/* Add Product Modal */}
       <AddProductModal
@@ -256,7 +388,22 @@ export function ProductsPage() {
   )
 }
 
+const TYPE_LABELS: Record<string, string> = {
+  main: 'Main bearing',
+  conrod: 'Conrod bearing',
+  piston_ring: 'Piston rings',
+  cylinder_liner: 'Cylinder liner',
+  other: 'Other',
+}
+
 // Add Product Modal Component
+const PRODUCT_TYPE_NAME_SUFFIX: Record<string, string> = {
+  main: 'Main',
+  conrod: 'Conrod',
+  piston_ring: 'Piston Ring Set',
+  cylinder_liner: 'Cylinder Liner',
+}
+
 function AddProductModal({
   isOpen,
   onClose,
@@ -273,7 +420,7 @@ function AddProductModal({
   const [formData, setFormData] = useState({
     engineTypeId: '',
     name: '',
-    type: 'other' as 'main' | 'conrod' | 'other',
+    type: 'other' as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
     price: '',
     costPrice: '',
   })
@@ -288,7 +435,7 @@ function AddProductModal({
     if (autoName && selectedEngine && formData.type !== 'other') {
       setFormData((prev) => ({
         ...prev,
-        name: `${selectedEngine.name} ${formData.type.charAt(0).toUpperCase() + formData.type.slice(1)}`,
+        name: `${selectedEngine.name} ${PRODUCT_TYPE_NAME_SUFFIX[formData.type] || formData.type}`,
       }))
     }
   }, [formData.engineTypeId, formData.type, autoName, selectedEngine])
@@ -417,7 +564,7 @@ function AddProductModal({
       const now = new Date().toISOString()
       await emitProductCreated({
         productId, businessId, engineTypeId: formData.engineTypeId || null,
-        name: formData.name, type: formData.type as 'main' | 'conrod' | 'other',
+        name: formData.name, type: formData.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
         price: basePrice, costPrice: unitCost,
         quantity: totalInitialQty, isActive: true, createdAt: now,
       })
@@ -447,10 +594,10 @@ function AddProductModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Add Product" size="md">
+    <Modal isOpen={isOpen} onClose={onClose} title="New part" size="lg">
       <form onSubmit={handleSubmit} className="space-y-4">
         <Select
-          label="Engine Type (Optional)"
+          label="Engine"
           value={formData.engineTypeId}
           onChange={(e) => setFormData((prev) => ({ ...prev, engineTypeId: e.target.value }))}
           options={[
@@ -461,12 +608,14 @@ function AddProductModal({
 
         {formData.engineTypeId && (
           <Select
-            label="Product Type"
+            label="Part type"
             value={formData.type}
             onChange={(e) => setFormData((prev) => ({ ...prev, type: e.target.value as any }))}
             options={[
               { value: 'main', label: 'Main Bearing' },
               { value: 'conrod', label: 'Conrod Bearing' },
+              { value: 'piston_ring', label: 'Piston Ring Set' },
+              { value: 'cylinder_liner', label: 'Cylinder Liner' },
               { value: 'other', label: 'Other Part' },
             ]}
           />
@@ -476,13 +625,13 @@ function AddProductModal({
           <div className="flex items-end gap-2">
             <div className="flex-1">
               <Input
-                label="Product Name / Part Number"
+                label="Part name or number"
                 value={formData.name}
                 onChange={(e) => {
                   setAutoName(false)
                   setFormData((prev) => ({ ...prev, name: e.target.value }))
                 }}
-                placeholder="Enter product name or part number"
+                placeholder="e.g. Toyota 1KZ-TE main bearing"
                 required
               />
             </div>
@@ -490,14 +639,14 @@ function AddProductModal({
               type="button"
               onClick={() => setShowCatalog(true)}
               className="shrink-0 mb-0.5 rounded-lg border border-primary-300 bg-primary-50 px-3 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-100 transition-colors whitespace-nowrap"
-              title="Look up TAIHO bearing part number"
+              title="Look up a bearing, piston ring, or cylinder liner part number"
             >
-              📖 Catalog
+              Find in catalogue
             </button>
           </div>
           {formData.engineTypeId && formData.type !== 'other' && (
             <p className="text-xs text-gray-500 mt-1">
-              Auto-generated name. Edit or use Catalog to look up part number.
+              Filled in from the engine and type. Change it, or find the part number in the catalogue.
             </p>
           )}
         </div>
@@ -505,13 +654,13 @@ function AddProductModal({
         <CatalogLookupModal
           isOpen={showCatalog}
           onClose={() => setShowCatalog(false)}
+          initialCategory={
+            formData.type === 'piston_ring' ? 'piston_ring'
+              : formData.type === 'cylinder_liner' ? 'cylinder_liner'
+              : 'bearing'
+          }
           onSelect={(selection: CatalogSelection) => {
             setAutoName(false)
-            // Map bearing type → product type field
-            const productType =
-              selection.bearingType === 'main' ? 'main'
-              : selection.bearingType === 'conrod' ? 'conrod'
-              : 'other'
             // Try to find a matching engine type already in the business
             const normalize = (s: string) => s.toLowerCase().replace(/[-\s/]/g, '')
             const matchingEngine = engineTypes.find(
@@ -519,6 +668,10 @@ function AddProductModal({
                 || normalize(e.name).includes(normalize(selection.engineModel))
                 || normalize(selection.engineModel).includes(normalize(e.name))
             )
+            const productType =
+              selection.kind === 'bearing'
+                ? (selection.bearingType === 'main' ? 'main' : selection.bearingType === 'conrod' ? 'conrod' : 'other')
+                : selection.kind
             setFormData((prev) => ({
               ...prev,
               name: selection.productName,
@@ -535,18 +688,18 @@ function AddProductModal({
           min="0"
           value={formData.price}
           onChange={(e) => setFormData((prev) => ({ ...prev, price: e.target.value }))}
-          placeholder="0.00"
+          placeholder="0"
           required
         />
 
         <Input
-          label="Cost Price"
+          label="Cost price"
           type="number"
           step="0.01"
           min="0"
           value={formData.costPrice}
           onChange={(e) => setFormData((prev) => ({ ...prev, costPrice: e.target.value }))}
-          placeholder="0.00"
+          placeholder="0"
         />
 
         {variantRows.length > 0 && (
@@ -558,7 +711,7 @@ function AddProductModal({
             Cancel
           </Button>
           <Button type="submit" loading={loading}>
-            Add Product
+            Add product
           </Button>
         </div>
       </form>
@@ -756,7 +909,7 @@ function InventoryModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={`${action === 'add' ? 'Add' : 'Remove'} Inventory`}
+      title={action === 'add' ? `Receive stock · ${product.name}` : `Take out stock · ${product.name}`}
       size="sm"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -775,24 +928,24 @@ function InventoryModal({
           max={action === 'remove' ? product.quantity : undefined}
           value={quantity}
           onChange={(e) => setQuantity(e.target.value)}
-          placeholder="Enter quantity"
+          placeholder="How many pieces"
           required
         />
 
         {action === 'add' && (
           <Input
-            label="Cost Price (per unit)"
+            label="Cost per piece"
             type="number"
             min="0"
             step="0.01"
             value={costPrice}
             onChange={(e) => setCostPrice(e.target.value)}
-            placeholder="0.00"
+            placeholder="0"
           />
         )}
 
         <Select
-          label="Variant Size"
+          label="Size"
           value={variantLabel}
           onChange={(e) => setVariantLabel(e.target.value)}
           options={variantOptions.map((variant) => ({
@@ -802,10 +955,10 @@ function InventoryModal({
         />
 
         <Input
-          label="Note (Optional)"
+          label="Note (optional)"
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          placeholder="Reason for adjustment"
+          placeholder={action === 'add' ? 'e.g. supplier invoice number' : 'e.g. damaged, returned to supplier'}
         />
 
         <div className="flex justify-end gap-3 pt-4">
@@ -817,7 +970,7 @@ function InventoryModal({
             variant={action === 'remove' ? 'danger' : 'primary'}
             loading={loading}
           >
-            {action === 'add' ? 'Add Stock' : 'Remove Stock'}
+            {action === 'add' ? 'Receive stock' : 'Take out stock'}
           </Button>
         </div>
       </form>
@@ -905,7 +1058,7 @@ function EditProductModal({
       await emitProductUpdated({
         productId: product.id, businessId: product.business_id,
         engineTypeId: product.engine_type_id || null, name: name.trim(),
-        type: product.type as 'main' | 'conrod' | 'other',
+        type: product.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
         price: parseFloat(price) || 0, costPrice: parseFloat(costPrice) || 0,
         isActive: !!product.is_active,
         clientLastSeenUpdatedAt: (product as any).updated_at || null,
@@ -980,10 +1133,10 @@ function EditProductModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Edit Product" size="sm">
+    <Modal isOpen={isOpen} onClose={onClose} title="Edit part" size="lg">
       <form onSubmit={handleSubmit} className="space-y-4">
         <Input
-          label="Product Name"
+          label="Part name"
           value={name}
           onChange={(e) => setName(e.target.value)}
           required
@@ -998,7 +1151,7 @@ function EditProductModal({
           required
         />
         <Input
-          label="Cost Price"
+          label="Cost price"
           type="number"
           min="0"
           step="0.01"

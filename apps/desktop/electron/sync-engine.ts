@@ -10,7 +10,7 @@ const {
   checksumObject,
 } = require('@autostock/core')
 
-const DEFAULT_API_BASE_URL = 'https://autostockapi-production.up.railway.app'
+const DEFAULT_API_BASE_URL = 'https://autostock-api-izz7.onrender.com'
 const BATCH_SIZE = 100
 const REMOTE_PAGE_SIZE = 500
 const MAX_REMOTE_PAGES = 20
@@ -1053,7 +1053,8 @@ function dedupeProductsByNaturalKey(businessId: string): { groupsMerged: number;
 // ============================================
 
 async function checkOnline(): Promise<boolean> {
-  const baseCandidates = Array.from(new Set([getApiBaseUrl(), DEFAULT_API_BASE_URL]))
+  // Only the configured server. Falling back to production would send test or self-hosted traffic to the live shop.
+  const baseCandidates = [getApiBaseUrl()]
   for (const baseUrl of baseCandidates) {
     try {
       const response = await fetchWithTimeout(`${baseUrl}/health`, { method: 'GET' }, 5000)
@@ -1082,7 +1083,8 @@ async function fetchWithBaseFallback(
   init: RequestInit,
   timeoutMs: number = 15000
 ): Promise<Response> {
-  const baseCandidates = Array.from(new Set([getApiBaseUrl(), DEFAULT_API_BASE_URL]))
+  // Only the configured server. Falling back to production would send test or self-hosted traffic to the live shop.
+  const baseCandidates = [getApiBaseUrl()]
   let lastError: any = null
 
   for (const baseUrl of baseCandidates) {

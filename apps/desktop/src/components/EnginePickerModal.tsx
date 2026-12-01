@@ -58,7 +58,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Add Engine Type" size="lg">
+    <Modal isOpen={isOpen} onClose={onClose} title="Add engine type" size="lg">
       {/* Tabs */}
       <div className="flex gap-1 rounded-lg bg-slate-100 p-1 mb-4">
         <button
@@ -67,7 +67,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
             tab === 'catalog' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
           }`}
         >
-          📖 From Catalog
+          From catalogue
         </button>
         <button
           onClick={() => setTab('manual')}
@@ -75,14 +75,14 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
             tab === 'manual' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
           }`}
         >
-          ✏️ Enter Manually
+          Type it in
         </button>
       </div>
 
       {tab === 'manual' ? (
         <form onSubmit={handleManualSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Engine Type Name</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Engine code</label>
             <input
               ref={manualRef}
               type="text"
@@ -109,7 +109,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
               disabled={!manualName.trim()}
               className="px-4 py-2 text-sm font-semibold text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40"
             >
-              Add Engine Type
+              Add engine type
             </button>
           </div>
         </form>

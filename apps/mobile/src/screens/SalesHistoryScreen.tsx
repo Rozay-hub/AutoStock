@@ -100,7 +100,7 @@ export function SalesHistoryScreen({ navigation, route }: any) {
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
-          <Text style={[styles.summaryValue, { color: '#059669' }]}>{formatNaira(todayTotal)}</Text>
+          <Text style={[styles.summaryValue, { color: '#2F6529' }]}>{formatNaira(todayTotal)}</Text>
           <Text style={styles.summaryLabel}>Today's Revenue</Text>
         </View>
       </View>
@@ -111,7 +111,7 @@ export function SalesHistoryScreen({ navigation, route }: any) {
         numColumns={isTablet ? 2 : 1}
         key={isTablet ? 'tablet' : 'phone'}
         columnWrapperStyle={isTablet ? { gap: 12 } : undefined}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#0b6ef9']} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#151513']} />}
         renderItem={({ item }) => (
           <TouchableOpacity
             style={[styles.card, isTablet && { flex: 1 }]}
@@ -164,60 +164,60 @@ export function SalesHistoryScreen({ navigation, route }: any) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f0f4fa' },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
   summary: {
     flexDirection: 'row', backgroundColor: '#fff', padding: 16,
-    borderBottomWidth: 1, borderBottomColor: '#e5e7eb',
+    borderBottomWidth: 1, borderBottomColor: '#E1DFDA',
   },
   summaryItem: { flex: 1, alignItems: 'center' },
-  summaryDivider: { width: 1, backgroundColor: '#e5e7eb' },
-  summaryValue: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
-  summaryLabel: { fontSize: 12, color: '#6b7280', marginTop: 2, fontWeight: '500' },
+  summaryDivider: { width: 1, backgroundColor: '#E1DFDA' },
+  summaryValue: { fontSize: 20, fontWeight: '800', color: '#151513' },
+  summaryLabel: { fontSize: 12, color: '#75726C', marginTop: 2, fontWeight: '500' },
   card: {
-    backgroundColor: '#fff', borderRadius: 14, overflow: 'hidden',
+    backgroundColor: '#fff', borderRadius: 6, overflow: 'hidden',
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
   },
   cardTop: { padding: 14 },
   customerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatarBg: {
-    width: 40, height: 40, borderRadius: 12, backgroundColor: '#eef4ff',
+    width: 40, height: 40, borderRadius: 6, backgroundColor: '#F2F1EE',
     justifyContent: 'center', alignItems: 'center',
   },
-  avatarText: { fontSize: 16, fontWeight: '800', color: '#0b6ef9' },
-  customer: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
-  date: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-  total: { fontSize: 17, fontWeight: '800', color: '#059669' },
+  avatarText: { fontSize: 16, fontWeight: '800', color: '#151513' },
+  customer: { fontSize: 15, fontWeight: '700', color: '#151513' },
+  date: { fontSize: 12, color: '#75726C', marginTop: 2 },
+  total: { fontSize: 17, fontWeight: '800', color: '#2F6529' },
   voidBadge: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#b91c1c',
-    backgroundColor: '#fee2e2',
-    borderRadius: 8,
+    color: '#97301D',
+    backgroundColor: '#FBEFEC',
+    borderRadius: 4,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
   returnBadge: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#92400e',
-    backgroundColor: '#fef3c7',
-    borderRadius: 8,
+    color: '#8F5207',
+    backgroundColor: '#FDF5E6',
+    borderRadius: 4,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
   cardBottom: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
     paddingHorizontal: 14, paddingVertical: 10,
-    backgroundColor: '#f9fafb', borderTopWidth: 1, borderTopColor: '#f3f4f6',
+    backgroundColor: '#F2F1EE', borderTopWidth: 1, borderTopColor: '#F2F1EE',
   },
   metaChip: {
-    backgroundColor: '#fff', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3,
-    borderWidth: 1, borderColor: '#e5e7eb',
+    backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 3,
+    borderWidth: 1, borderColor: '#E1DFDA',
   },
-  metaChipText: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
-  soldBy: { fontSize: 11, color: '#9ca3af', marginLeft: 'auto' },
+  metaChipText: { fontSize: 11, color: '#75726C', fontWeight: '500' },
+  soldBy: { fontSize: 11, color: '#A3A09A', marginLeft: 'auto' },
   emptyContainer: { alignItems: 'center', padding: 48 },
   emptyIcon: { fontSize: 48, marginBottom: 12 },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220' },
-  emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4 },
+  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#151513' },
+  emptySub: { fontSize: 13, color: '#75726C', marginTop: 4 },
 });

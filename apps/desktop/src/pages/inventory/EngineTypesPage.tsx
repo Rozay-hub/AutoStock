@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Button, Card } from '@/components/ui'
+import { Link } from 'react-router-dom'
+import { Button, Empty, PageHeader, PageLoading } from '@/components/ui'
 import { query, run } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
 import type { EngineType } from '@/types'
@@ -12,7 +13,7 @@ export function EngineTypesPage() {
   const [engineTypes, setEngineTypes] = useState<EngineType[]>([])
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
-  const [_saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     loadEngineTypes()
@@ -21,8 +22,13 @@ export function EngineTypesPage() {
   const loadEngineTypes = async () => {
     if (!business) return
     try {
-      const data = await query<EngineType>(
-        'SELECT * FROM engine_types WHERE business_id = ? ORDER BY name',
+      const data = await query<EngineType & { part_count: number; piece_count: number }>(
+        `SELECT e.*,
+                (SELECT COUNT(*) FROM products p WHERE p.engine_type_id = e.id AND p.is_active = 1) AS part_count,
+                (SELECT COALESCE(SUM(p.quantity), 0) FROM products p WHERE p.engine_type_id = e.id AND p.is_active = 1) AS piece_count
+         FROM engine_types e
+         WHERE e.business_id = ?
+         ORDER BY e.is_active DESC, e.name`,
         [business.id]
       )
       setEngineTypes(data)
@@ -192,53 +198,59 @@ export function EngineTypesPage() {
   }
 
   if (loading) {
-    return <div className="flex items-center justify-center h-64">
-      <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-    </div>
+    return <PageLoading />
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Engine Types</h1>
-          <p className="text-gray-500">Manage engine bearing types (e.g., 1AZ, 2GR, 4G63)</p>
-        </div>
-        <Button onClick={() => setShowModal(true)}>Add Engine Type</Button>
-      </div>
+    <div className="mx-auto max-w-[980px]">
+      <PageHeader
+        title="Engines"
+        meta="The engine codes your parts are grouped under, e.g. 1KZ-TE, 4JB1."
+        actions={<Button onClick={() => setShowModal(true)} loading={saving}>Add engine</Button>}
+      />
 
-      <Card>
+      <div className="rounded-lg border border-border bg-surface-panel px-4">
         {engineTypes.length === 0 ? (
-          <p className="text-gray-500 text-center py-8">No engine types yet. Add your first one!</p>
+          <Empty action={<Button onClick={() => setShowModal(true)}>Add your first engine</Button>}>No engines yet.</Empty>
         ) : (
-          <div className="space-y-2">
-            {engineTypes.map((engine) => (
-              <div
-                key={engine.id}
-                className={`flex items-center justify-between p-4 rounded-lg border ${
-                  engine.is_active ? 'bg-white border-gray-200' : 'bg-gray-50 border-gray-200'
-                }`}
-              >
-                <div>
-                  <span className={`font-medium ${!engine.is_active && 'text-gray-400'}`}>
-                    {engine.name}
-                  </span>
-                  {!engine.is_active && (
-                    <span className="ml-2 text-xs text-gray-400">(Inactive)</span>
-                  )}
-                </div>
-                <Button
-                  size="sm"
-                  variant={engine.is_active ? 'secondary' : 'primary'}
-                  onClick={() => toggleActive(engine)}
-                >
-                  {engine.is_active ? 'Deactivate' : 'Activate'}
-                </Button>
-              </div>
-            ))}
-          </div>
+          <table className="ledger">
+            <thead>
+              <tr>
+                <th className="!pl-0">Engine</th>
+                <th className="!text-right">Parts</th>
+                <th className="!text-right">Pieces</th>
+                <th className="!pr-0" />
+              </tr>
+            </thead>
+            <tbody>
+              {(engineTypes as Array<EngineType & { part_count?: number; piece_count?: number }>).map((engine) => (
+                <tr key={engine.id} className={`group ${engine.is_active ? '' : 'opacity-55'}`}>
+                  <td className="!pl-0">
+                    <span className="font-medium text-ink-600">{engine.name}</span>
+                    {!engine.is_active && <span className="tag ml-2">Hidden</span>}
+                  </td>
+                  <td className="fig text-paper-600">{engine.part_count ?? 0}</td>
+                  <td className="fig text-ink-600">{engine.piece_count ?? 0}</td>
+                  <td className="!pr-0 text-right text-[13px]">
+                    {engine.is_active && (
+                      <Link to={`/inventory/products?engine=${encodeURIComponent(engine.name)}`} className="rounded px-2 py-1 text-paper-600 hover:bg-paper-100 hover:text-ink-600">
+                        Parts
+                      </Link>
+                    )}
+                    <button
+                      onClick={() => toggleActive(engine)}
+                      className={`rounded px-2 py-1 ${engine.is_active ? 'invisible text-paper-500 hover:bg-paper-100 hover:text-ink-600 group-hover:visible' : 'font-medium text-ink-600 hover:bg-paper-100'}`}
+                      title={engine.is_active ? 'Hide this engine from lists. Its parts stay.' : undefined}
+                    >
+                      {engine.is_active ? 'Hide' : 'Show again'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
-      </Card>
+      </div>
 
       <EnginePickerModal
         isOpen={showModal}

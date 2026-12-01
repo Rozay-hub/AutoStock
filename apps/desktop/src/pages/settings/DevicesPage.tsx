@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Card } from '@/components/ui'
+import { Button, Card, PageLoading } from '@/components/ui'
 
 type DeviceRow = {
   device_id: string
@@ -68,9 +68,7 @@ export function DevicesPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-      </div>
+      <PageLoading />
     )
   }
 
@@ -78,8 +76,8 @@ export function DevicesPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Device Management</h1>
-          <p className="text-gray-500">View registered devices and revoke compromised ones.</p>
+          <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Devices</h1>
+          <p className="mt-1 text-[13px] text-paper-500">Computers and phones signed in to this business. Remove one if it's lost or stolen.</p>
         </div>
         <Button variant="secondary" onClick={() => void loadDevices(false)} loading={refreshing}>
           Refresh
@@ -91,11 +89,11 @@ export function DevicesPage() {
           <table className="w-full">
             <thead>
               <tr className="border-b border-gray-200">
-                <th className="text-left py-3 px-2 text-sm font-medium text-gray-500">Device</th>
-                <th className="text-left py-3 px-2 text-sm font-medium text-gray-500">Assigned User</th>
-                <th className="text-left py-3 px-2 text-sm font-medium text-gray-500">Last Seen</th>
-                <th className="text-center py-3 px-2 text-sm font-medium text-gray-500">Status</th>
-                <th className="text-right py-3 px-2 text-sm font-medium text-gray-500">Action</th>
+                <th className="text-left py-3 px-2 label">Device</th>
+                <th className="text-left py-3 px-2 label">Assigned user</th>
+                <th className="text-left py-3 px-2 label">Last seen</th>
+                <th className="text-center py-3 px-2 label">Status</th>
+                <th className="text-right py-3 px-2 label">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -106,13 +104,13 @@ export function DevicesPage() {
                     <p className="text-xs text-gray-500 break-all">{device.device_id}</p>
                     {device.device_id === currentDeviceId && (
                       <span className="mt-1 inline-block rounded-full bg-primary-50 text-primary-700 text-xs px-2 py-0.5">
-                        Current Device
+                        Current device
                       </span>
                     )}
                   </td>
                   <td className="py-3 px-2 text-gray-700">{device.user_name || '-'}</td>
                   <td className="py-3 px-2 text-gray-700">
-                    {device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}
+                    {device.last_seen_at ? new Date(device.last_seen_at).toLocaleString('en-NG') : '-'}
                   </td>
                   <td className="py-3 px-2 text-center">
                     <span className={`rounded-full px-2 py-1 text-xs font-semibold ${device.is_revoked ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>

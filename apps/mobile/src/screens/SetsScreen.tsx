@@ -237,8 +237,7 @@ export function SetsScreen() {
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.titleRow}>
-          <Text style={styles.headerIcon}>📦</Text>
-          <Text style={styles.headerTitle}>Bearing Sets</Text>
+          <Text style={styles.headerTitle}>Sets</Text>
         </View>
         {isOwner && (
           <TouchableOpacity style={styles.addBtn} onPress={openCreate} activeOpacity={0.7}>
@@ -265,9 +264,6 @@ export function SetsScreen() {
             activeOpacity={0.7}
           >
             <View style={styles.cardLeft}>
-              <View style={styles.iconBg}>
-                <Text style={styles.icon}>📦</Text>
-              </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
                 <View style={styles.metaRow}>
@@ -295,7 +291,6 @@ export function SetsScreen() {
         contentContainerStyle={{ padding: 12, gap: 10 }}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyIcon}>📦</Text>
             <Text style={styles.emptyTitle}>No sets yet</Text>
             <Text style={styles.emptySub}>
               {isOwner ? 'Tap "+ Create Set" to bundle products together' : 'No sets have been created yet'}
@@ -309,7 +304,7 @@ export function SetsScreen() {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, isTablet && styles.modalTablet]}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Create Set</Text>
+              <Text style={styles.modalTitle}>Create set</Text>
               <TouchableOpacity onPress={() => setShowCreate(false)}>
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
@@ -321,7 +316,7 @@ export function SetsScreen() {
                 <TextInput
                   style={styles.modalInput}
                   placeholder="e.g. Toyota 2AZ-FE Bearing Set"
-                  placeholderTextColor="#9ca3af"
+                  placeholderTextColor="#A3A09A"
                   value={newName}
                   onChangeText={setNewName}
                 />
@@ -335,7 +330,7 @@ export function SetsScreen() {
                   onPress={() => setShowEnginePicker(!showEnginePicker)}
                   activeOpacity={0.7}
                 >
-                  <Text style={[styles.pickerBtnText, !selectedEngine && { color: '#9ca3af' }]}>
+                  <Text style={[styles.pickerBtnText, !selectedEngine && { color: '#A3A09A' }]}>
                     {selectedEngine ? `⚙️ ${selectedEngine.name}` : 'Select engine type...'}
                   </Text>
                   <Text style={styles.pickerArrow}>{showEnginePicker ? '▲' : '▼'}</Text>
@@ -351,7 +346,7 @@ export function SetsScreen() {
                           style={[styles.pickerOption, selectedEngine?.id === et.id && styles.pickerOptionSelected]}
                           onPress={() => handleSelectEngine(et)}
                         >
-                          <Text style={[styles.pickerOptionText, selectedEngine?.id === et.id && { color: '#0b6ef9', fontWeight: '700' }]}>
+                          <Text style={[styles.pickerOptionText, selectedEngine?.id === et.id && { color: '#151513', fontWeight: '700' }]}>
                             {et.name}
                           </Text>
                         </TouchableOpacity>
@@ -393,7 +388,7 @@ export function SetsScreen() {
                         <View style={[styles.checkbox, isSelected && styles.checkboxChecked]}>
                           {isSelected && <Text style={styles.checkmark}>✓</Text>}
                         </View>
-                        <Text style={[styles.additionalName, isSelected && { color: '#0b6ef9' }]} numberOfLines={1}>
+                        <Text style={[styles.additionalName, isSelected && { color: '#151513' }]} numberOfLines={1}>
                           {p.name}
                         </Text>
                       </TouchableOpacity>
@@ -407,7 +402,7 @@ export function SetsScreen() {
                 <TextInput
                   style={styles.modalInput}
                   placeholder="0.00"
-                  placeholderTextColor="#9ca3af"
+                  placeholderTextColor="#A3A09A"
                   value={newPrice}
                   onChangeText={setNewPrice}
                   keyboardType="numeric"
@@ -420,7 +415,7 @@ export function SetsScreen() {
                 <Text style={styles.cancelBtnText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.confirmBtn} onPress={handleCreateSet} activeOpacity={0.8}>
-                <Text style={styles.confirmBtnText}>Create Set</Text>
+                <Text style={styles.confirmBtnText}>Create set</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -464,12 +459,12 @@ export function SetsScreen() {
               <View style={styles.detailInfoRow}>
                 <View style={styles.detailInfoItem}>
                   <Text style={styles.detailInfoValue}>{formatNaira(showDetail?.price ?? 0)}</Text>
-                  <Text style={styles.detailInfoLabel}>Set Price</Text>
+                  <Text style={styles.detailInfoLabel}>Set price</Text>
                 </View>
                 {showDetail?.engine_name && (
                   <View style={styles.detailInfoItem}>
                     <Text style={styles.detailInfoValue}>⚙️ {showDetail.engine_name}</Text>
-                    <Text style={styles.detailInfoLabel}>Engine Type</Text>
+                    <Text style={styles.detailInfoLabel}>Engine type</Text>
                   </View>
                 )}
                 <View style={styles.detailInfoItem}>
@@ -515,7 +510,7 @@ export function SetsScreen() {
                     <Text style={styles.cancelBtnText}>Cancel</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.confirmBtn} onPress={handleSaveSetEdit} activeOpacity={0.8}>
-                    <Text style={styles.confirmBtnText}>Save Changes</Text>
+                    <Text style={styles.confirmBtnText}>Save changes</Text>
                   </TouchableOpacity>
                 </>
               ) : (
@@ -532,129 +527,129 @@ export function SetsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f0f4fa' },
-  header: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
+  header: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#E1DFDA' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
   headerIcon: { fontSize: 22 },
-  headerTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
+  headerTitle: { fontSize: 20, fontWeight: '800', color: '#151513' },
   addBtn: {
-    backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12, alignItems: 'center',
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 12, alignItems: 'center',
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
   },
   addBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  countLabel: { fontSize: 12, color: '#6b7280', paddingHorizontal: 14, paddingTop: 10, fontWeight: '500' },
+  countLabel: { fontSize: 12, color: '#75726C', paddingHorizontal: 14, paddingTop: 10, fontWeight: '500' },
   card: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: '#fff', borderRadius: 14, padding: 14,
+    backgroundColor: '#fff', borderRadius: 6, padding: 14,
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
   },
   cardLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12 },
   iconBg: {
-    width: 44, height: 44, borderRadius: 12, backgroundColor: '#f0f4fa',
+    width: 44, height: 44, borderRadius: 6, backgroundColor: '#F2F1EE',
     justifyContent: 'center', alignItems: 'center',
   },
   icon: { fontSize: 20 },
-  name: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
+  name: { fontSize: 15, fontWeight: '700', color: '#151513' },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' },
   engineBadge: {
-    backgroundColor: '#f0f4fa', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+    backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
   },
-  engineText: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
+  engineText: { fontSize: 11, color: '#75726C', fontWeight: '500' },
   itemCountBadge: {
-    backgroundColor: '#eff6ff', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+    backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
   },
-  itemCountText: { fontSize: 11, color: '#0b6ef9', fontWeight: '500' },
-  price: { fontSize: 14, fontWeight: '700', color: '#0b6ef9', marginTop: 4 },
+  itemCountText: { fontSize: 11, color: '#151513', fontWeight: '500' },
+  price: { fontSize: 14, fontWeight: '700', color: '#151513', marginTop: 4 },
   statusArea: { alignItems: 'center', paddingLeft: 12, minWidth: 70 },
-  statusBadge: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
-  activeBadge: { backgroundColor: '#f0fdf4' },
-  inactiveBadge: { backgroundColor: '#fef2f2' },
+  statusBadge: { borderRadius: 4, paddingHorizontal: 10, paddingVertical: 4 },
+  activeBadge: { backgroundColor: '#EDF4EC' },
+  inactiveBadge: { backgroundColor: '#FBEFEC' },
   statusText: { fontSize: 12, fontWeight: '700' },
-  activeText: { color: '#22c55e' },
-  inactiveText: { color: '#ef4444' },
+  activeText: { color: '#2F6529' },
+  inactiveText: { color: '#B23A24' },
   emptyContainer: { alignItems: 'center', padding: 48 },
   emptyIcon: { fontSize: 48, marginBottom: 12 },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220' },
-  emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4, textAlign: 'center' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
-  modalContent: { backgroundColor: '#fff', borderRadius: 20, padding: 24, maxHeight: '85%' },
+  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#151513' },
+  emptySub: { fontSize: 13, color: '#75726C', marginTop: 4, textAlign: 'center' },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(21,21,19,0.4)', justifyContent: 'center', padding: 20 },
+  modalContent: { backgroundColor: '#fff', borderRadius: 8, padding: 24, maxHeight: '85%' },
   modalTablet: { alignSelf: 'center', width: '92%', maxWidth: 540 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-  modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220', flex: 1 },
-  modalClose: { fontSize: 20, color: '#9ca3af', padding: 4 },
-  editLink: { fontSize: 14, fontWeight: '700', color: '#0b6ef9' },
+  modalTitle: { fontSize: 20, fontWeight: '800', color: '#151513', flex: 1 },
+  modalClose: { fontSize: 20, color: '#A3A09A', padding: 4 },
+  editLink: { fontSize: 14, fontWeight: '700', color: '#151513' },
   modalScroll: { flexGrow: 0 },
   inputGroup: { marginBottom: 14 },
-  inputLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
+  inputLabel: { fontSize: 13, fontWeight: '600', color: '#3D3B37', marginBottom: 6 },
   modalInput: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', backgroundColor: '#f9fafb',
-    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: '#0c1220',
+    borderWidth: 1.5, borderColor: '#E1DFDA', backgroundColor: '#F2F1EE',
+    borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: '#151513',
   },
   pickerBtn: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    borderWidth: 1.5, borderColor: '#e5e7eb', backgroundColor: '#f9fafb',
-    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12,
+    borderWidth: 1.5, borderColor: '#E1DFDA', backgroundColor: '#F2F1EE',
+    borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12,
   },
-  pickerBtnText: { fontSize: 15, color: '#0c1220' },
-  pickerArrow: { fontSize: 12, color: '#9ca3af' },
+  pickerBtnText: { fontSize: 15, color: '#151513' },
+  pickerArrow: { fontSize: 12, color: '#A3A09A' },
   pickerDropdown: {
-    backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
+    backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E1DFDA', borderRadius: 6,
     marginTop: 6, overflow: 'hidden',
   },
-  pickerEmpty: { padding: 14, color: '#9ca3af', fontSize: 13, textAlign: 'center' },
-  pickerOption: { paddingVertical: 12, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
-  pickerOptionSelected: { backgroundColor: '#eff6ff' },
-  pickerOptionText: { fontSize: 14, color: '#0c1220' },
+  pickerEmpty: { padding: 14, color: '#A3A09A', fontSize: 13, textAlign: 'center' },
+  pickerOption: { paddingVertical: 12, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: '#F2F1EE' },
+  pickerOptionSelected: { backgroundColor: '#F2F1EE' },
+  pickerOptionText: { fontSize: 14, color: '#151513' },
   sectionBlock: { marginBottom: 16 },
-  sectionLabel: { fontSize: 13, fontWeight: '700', color: '#374151', marginBottom: 8 },
+  sectionLabel: { fontSize: 13, fontWeight: '700', color: '#3D3B37', marginBottom: 8 },
   lockedItem: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#f0f4fa', borderRadius: 10, padding: 10, marginBottom: 6,
+    backgroundColor: '#F2F1EE', borderRadius: 5, padding: 10, marginBottom: 6,
   },
   lockedIcon: { fontSize: 16 },
-  lockedName: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0c1220' },
+  lockedName: { flex: 1, fontSize: 13, fontWeight: '600', color: '#151513' },
   typeBadge: {
-    backgroundColor: '#eff6ff', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2,
+    backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2,
   },
-  typeBadgeText: { fontSize: 10, fontWeight: '700', color: '#0b6ef9', textTransform: 'uppercase' },
+  typeBadgeText: { fontSize: 10, fontWeight: '700', color: '#151513', textTransform: 'uppercase' },
   additionalItem: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingVertical: 10, paddingHorizontal: 10, borderRadius: 10, marginBottom: 4,
+    paddingVertical: 10, paddingHorizontal: 10, borderRadius: 5, marginBottom: 4,
   },
-  additionalItemSelected: { backgroundColor: '#eff6ff' },
+  additionalItemSelected: { backgroundColor: '#F2F1EE' },
   checkbox: {
-    width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: '#d1d5db',
+    width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: '#CBC8C1',
     justifyContent: 'center', alignItems: 'center',
   },
-  checkboxChecked: { backgroundColor: '#0b6ef9', borderColor: '#0b6ef9' },
+  checkboxChecked: { backgroundColor: '#151513', borderColor: '#151513' },
   checkmark: { color: '#fff', fontSize: 13, fontWeight: '800' },
-  additionalName: { flex: 1, fontSize: 13, fontWeight: '500', color: '#0c1220' },
+  additionalName: { flex: 1, fontSize: 13, fontWeight: '500', color: '#151513' },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 8 },
   cancelBtn: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
+    borderWidth: 1.5, borderColor: '#E1DFDA', borderRadius: 6,
     paddingVertical: 12, paddingHorizontal: 20,
   },
-  cancelBtnText: { color: '#6b7280', fontWeight: '600', fontSize: 14 },
+  cancelBtnText: { color: '#75726C', fontWeight: '600', fontSize: 14 },
   confirmBtn: {
-    backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 24,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 12, paddingHorizontal: 24,
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
   },
   confirmBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
   detailInfo: {
-    backgroundColor: '#f0f4fa', borderRadius: 14, padding: 16, marginBottom: 16,
+    backgroundColor: '#F2F1EE', borderRadius: 6, padding: 16, marginBottom: 16,
   },
   detailInfoRow: { flexDirection: 'row', gap: 12 },
   detailInfoItem: { flex: 1, alignItems: 'center' },
-  detailInfoValue: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
-  detailInfoLabel: { fontSize: 11, color: '#6b7280', marginTop: 2 },
-  detailSectionTitle: { fontSize: 14, fontWeight: '700', color: '#0c1220', marginBottom: 10 },
+  detailInfoValue: { fontSize: 15, fontWeight: '700', color: '#151513' },
+  detailInfoLabel: { fontSize: 11, color: '#75726C', marginTop: 2 },
+  detailSectionTitle: { fontSize: 14, fontWeight: '700', color: '#151513', marginBottom: 10 },
   detailScroll: { maxHeight: 260 },
   detailItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 },
-  detailItemBorder: { borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+  detailItemBorder: { borderBottomWidth: 1, borderBottomColor: '#F2F1EE' },
   detailItemLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 8 },
   detailItemIcon: { fontSize: 14 },
-  detailItemName: { fontSize: 13, fontWeight: '600', color: '#0c1220', flex: 1 },
+  detailItemName: { fontSize: 13, fontWeight: '600', color: '#151513', flex: 1 },
   detailItemRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  detailQty: { fontSize: 13, fontWeight: '700', color: '#6b7280' },
-  noItems: { textAlign: 'center', color: '#9ca3af', fontSize: 13, padding: 20 },
+  detailQty: { fontSize: 13, fontWeight: '700', color: '#75726C' },
+  noItems: { textAlign: 'center', color: '#A3A09A', fontSize: 13, padding: 20 },
 });

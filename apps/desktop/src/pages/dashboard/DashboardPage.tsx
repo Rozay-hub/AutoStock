@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Card } from '@/components/ui'
+import { Empty, PageHeader, PageLoading, SectionHeading } from '@/components/ui'
 import { formatNaira, formatQuantity } from '@/lib/currency'
 import { query } from '@/lib/db'
 import { getDashboardStats } from '@/lib/read-model'
@@ -36,7 +36,6 @@ export function DashboardPage() {
     avgOrderValue: 0,
     topProducts: [] as { name: string; qty: number; revenue: number }[],
   })
-  const [lowStock, setLowStock] = useState<Product[]>([])
   const [inventoryStats, setInventoryStats] = useState({
     totalStock: 0,
     productCount: 0,
@@ -47,10 +46,44 @@ export function DashboardPage() {
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
   const [employeeBreakdown, setEmployeeBreakdown] = useState<{ name: string; salesCount: number; revenue: number }[]>([])
   const [outstandingCreditCustomers, setOutstandingCreditCustomers] = useState(0)
+  const [todayProfit, setTodayProfit] = useState(0)
+  const [owedTotal, setOwedTotal] = useState(0)
+  const [outOfStockSizes, setOutOfStockSizes] = useState(0)
+  const [runningLow, setRunningLow] = useState<Array<{ product_id: string; name: string; label: string; qty: number }>>([])
 
   const loadDashboardData = useCallback(async () => {
     if (!business) return
     try {
+      const sizeStock = `COALESCE((SELECT s.qty_on_hand FROM stock_on_hand s WHERE s.variant_id = v.variant_id LIMIT 1), v.quantity, 0)`
+      const [lowSizes, outCount, owed] = await Promise.all([
+        query<{ product_id: string; name: string; label: string; qty: number }>(
+          `SELECT p.id AS product_id, p.name, v.label, ${sizeStock} AS qty
+           FROM product_variants v
+           JOIN products p ON p.id = v.product_id
+           WHERE v.business_id = ? AND COALESCE(v.is_active, 1) = 1 AND p.is_active = 1
+             AND ${sizeStock} BETWEEN 1 AND 2
+           ORDER BY qty ASC, p.name ASC
+           LIMIT 8`,
+          [business.id]
+        ).catch(() => []),
+        query<{ count: number }>(
+          `SELECT COUNT(*) AS count
+           FROM product_variants v
+           JOIN products p ON p.id = v.product_id
+           WHERE v.business_id = ? AND COALESCE(v.is_active, 1) = 1 AND p.is_active = 1
+             AND ${sizeStock} <= 0`,
+          [business.id]
+        ).catch(() => [{ count: 0 }]),
+        query<{ total: number }>(
+          `SELECT COALESCE(SUM(credit_balance), 0) AS total FROM customers
+           WHERE business_id = ? AND COALESCE(is_active, 1) = 1 AND COALESCE(credit_balance, 0) > 0`,
+          [business.id]
+        ).catch(() => [{ total: 0 }]),
+      ])
+      setRunningLow(lowSizes)
+      setOutOfStockSizes(Number(outCount[0]?.count || 0))
+      setOwedTotal(Number(owed[0]?.total || 0))
+
       const [dashboardStats, lowStockRows, productCountRows, lowStockCountRows] = await Promise.all([
         getDashboardStats(business.id),
         query<Product>(
@@ -78,6 +111,7 @@ export function DashboardPage() {
       const weekSalesCount = Number(dashboardStats.week?.salesCount ?? 0)
       const monthRevenue = Number(dashboardStats.month?.revenue ?? 0)
       const monthSalesCount = Number(dashboardStats.month?.salesCount ?? 0)
+      setTodayProfit(Number(dashboardStats.today?.profit ?? 0))
       setToday({
         revenue: todayRevenue,
         salesCount: todaySalesCount,
@@ -96,7 +130,7 @@ export function DashboardPage() {
         avgOrderValue: monthSalesCount > 0 ? monthRevenue / monthSalesCount : 0,
         topProducts: dashboardStats.topProductsMonth || [],
       })
-      setLowStock(lowStockRows)
+      void lowStockRows
       setInventoryStats({
         totalStock: Number(dashboardStats.inventory?.totalQty ?? 0),
         productCount: productCountRows[0]?.count || 0,
@@ -150,255 +184,197 @@ export function DashboardPage() {
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-      </div>
-    )
+    return <PageLoading />
+  }
+
+  const hide = (value: string) => (showProfit ? value : '₦ ••••••')
+  const dateLine = new Date().toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long' })
+  const attention: Array<{ key: string; text: React.ReactNode; to?: string; tone: 'bad' | 'signal' | 'default' }> = []
+  if (negativeStockCount > 0) {
+    attention.push({ key: 'neg', tone: 'bad', to: '/reconciliation', text: <><b className="num">{negativeStockCount}</b> {negativeStockCount === 1 ? 'size shows' : 'sizes show'} below-zero stock. Count and correct.</> })
+  }
+  if (outOfStockSizes > 0) {
+    attention.push({ key: 'out', tone: 'signal', to: '/inventory/products?filter=out', text: <><b className="num">{outOfStockSizes}</b> {outOfStockSizes === 1 ? 'size is' : 'sizes are'} sold out</> })
+  }
+  if (outstandingCreditCustomers > 0) {
+    attention.push({ key: 'credit', tone: 'default', to: '/customers?filter=outstanding-credit', text: <><b className="num">{hide(formatNaira(owedTotal))}</b> owed by {outstandingCreditCustomers} {outstandingCreditCustomers === 1 ? 'customer' : 'customers'}</> })
+  }
+  if (unsyncedCount > 0) {
+    attention.push({ key: 'sync', tone: 'default', text: <><b className="num">{unsyncedCount}</b> {unsyncedCount === 1 ? 'change hasn\'t' : 'changes haven\'t'} reached the server yet</> })
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-2">
-        <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-        <p className="text-gray-500">Daily, weekly, and monthly performance at a glance.</p>
-      </div>
+    <div className="mx-auto max-w-[1180px]">
+      <PageHeader
+        title="Today"
+        meta={<>{dateLine}{lastSyncAt ? <> · synced {new Date(lastSyncAt).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })}</> : null}</>}
+        actions={
+          <button
+            onClick={toggleProfitVisibility}
+            className="h-8 rounded-md border border-border-strong bg-surface-panel px-3 text-[13px] text-paper-700 hover:border-paper-400 hover:text-ink-600"
+            title="Hide money figures when customers can see the screen"
+          >
+            {showProfit ? 'Hide figures' : 'Show figures'}
+          </button>
+        }
+      />
 
-      {/* Sync & Reconciliation Badges */}
-      {(negativeStockCount > 0 || unsyncedCount > 0) && (
-        <div className="flex flex-wrap gap-3">
-          {negativeStockCount > 0 && (
-            <Link to="/reconciliation" className="flex items-center gap-2 px-4 py-2 bg-danger-50 border border-danger-200 rounded-lg hover:bg-danger-100 transition-colors">
-              <span className="w-2 h-2 rounded-full bg-danger-500" />
-              <span className="text-sm font-medium text-danger-700">
-                Negative stock variants: {negativeStockCount}
-              </span>
+      <div className="grid gap-px overflow-hidden rounded-lg border border-border bg-border lg:grid-cols-[7fr_5fr]">
+        <section className="bg-surface-panel px-6 py-6">
+          <p className="label">Taken today</p>
+          <p className="display num mt-2 text-[52px] font-semibold leading-none tracking-[-0.02em] text-ink-600">
+            {hide(formatNaira(today.revenue))}
+          </p>
+          <p className="mt-3 text-[13.5px] text-paper-600">
+            <span className="num text-ink-600">{today.salesCount}</span> {today.salesCount === 1 ? 'sale' : 'sales'}
+            {today.salesCount > 0 && (
+              <>
+                <span className="mx-2 text-paper-300">/</span>
+                average <span className="num text-ink-600">{hide(formatNaira(today.avgOrderValue))}</span>
+                <span className="mx-2 text-paper-300">/</span>
+                profit <span className="num text-green-600">{hide(formatNaira(todayProfit))}</span>
+              </>
+            )}
+          </p>
+          <div className="mt-6 grid grid-cols-2 gap-6 border-t border-border pt-4">
+            <Link to="/reports/revenue" className="group">
+              <p className="label">This week</p>
+              <p className="num mt-1 text-lg font-semibold text-ink-600 group-hover:underline">{hide(formatNaira(week.revenue))}</p>
+              <p className="text-[12px] text-paper-500">{week.salesCount} sales</p>
             </Link>
-          )}
-          {unsyncedCount > 0 && (
-            <div className="flex items-center gap-2 px-4 py-2 bg-warning-50 border border-yellow-200 rounded-lg">
-              <span className="w-2 h-2 rounded-full bg-warning-500" />
-              <span className="text-sm font-medium text-yellow-700">
-                Unsynced events: {unsyncedCount}
-              </span>
-            </div>
-          )}
-          {lastSyncAt && (
-            <div className="flex items-center gap-2 px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg">
-              <span className="text-sm text-gray-600">
-                Last synced: {new Date(lastSyncAt).toLocaleString()}
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 text-white border-0">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-xs uppercase tracking-widest text-gray-300">Today Revenue</p>
-              <button
-                onClick={toggleProfitVisibility}
-                className="p-1.5 rounded-full bg-white/10 text-white hover:bg-white/20"
-                title={showProfit ? 'Hide profit' : 'Show profit'}
-                aria-label={showProfit ? 'Hide profit' : 'Show profit'}
-              >
-                {showProfit ? (
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={1.8}
-                      d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                    />
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={1.8}
-                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                    />
-                  </svg>
-                ) : (
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={1.8}
-                      d="M3 3l18 18M10.477 10.48A3 3 0 0112 9a3 3 0 013 3 3 3 0 01-.48 1.523M6.228 6.228C4.808 7.51 3.759 9.157 3 12c1.274 4.057 5.064 7 9.542 7 2.092 0 4.02-.563 5.604-1.556M9.88 9.88A3 3 0 0012 15"
-                    />
-                  </svg>
-                )}
-              </button>
-            </div>
-            <p className="text-3xl font-semibold">{showProfit ? formatNaira(today.revenue) : '••••'}</p>
-            <div className="flex items-center justify-between text-sm text-gray-300">
-              <span>{today.salesCount} sales</span>
-              <span>Avg Order {showProfit ? formatNaira(today.avgOrderValue) : '••••'}</span>
-            </div>
-          </div>
-        </Card>
-
-        <Link to="/reports/revenue">
-          <Card className="h-full border border-primary-100 bg-primary-50 hover:border-primary-200 transition-colors">
-            <div className="space-y-2">
-              <p className="text-xs uppercase tracking-widest text-primary-600">Reports</p>
-              <p className="text-2xl font-semibold text-gray-900">View weekly performance</p>
-              <p className="text-sm text-gray-600">Tap to explore revenue, profit, and sales details.</p>
-            </div>
-          </Card>
-        </Link>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-        <Card>
-          <div className="space-y-2">
-            <p className="text-xs uppercase tracking-widest text-gray-500">Week Revenue</p>
-            <p className="text-2xl font-semibold text-gray-900">{showProfit ? formatNaira(week.revenue) : '••••'}</p>
-            <p className="text-xs text-gray-500">{week.salesCount} sales</p>
-          </div>
-        </Card>
-
-        <Card>
-          <div className="space-y-2">
-            <p className="text-xs uppercase tracking-widest text-gray-500">Total Stock</p>
-            <p className="text-2xl font-semibold text-gray-900">{formatQuantity(inventoryStats.totalStock)}</p>
-            <p className="text-xs text-gray-500">Units on hand</p>
-          </div>
-        </Card>
-
-        <Card>
-          <div className="space-y-2">
-            <p className="text-xs uppercase tracking-widest text-gray-500">Products</p>
-            <p className="text-2xl font-semibold text-gray-900">{inventoryStats.productCount}</p>
-            <p className="text-xs text-gray-500">Active products</p>
-          </div>
-        </Card>
-
-        <Card>
-          <div className="space-y-2">
-            <p className="text-xs uppercase tracking-widest text-gray-500">Low Stock</p>
-            <p className="text-2xl font-semibold text-danger-500">{inventoryStats.lowStockCount}</p>
-            <p className="text-xs text-gray-500">
-              Below 50 units{inventoryStats.productCount > 0
-                ? ` (${((inventoryStats.lowStockCount / inventoryStats.productCount) * 100).toFixed(1)}%)`
-                : ''}
-            </p>
-          </div>
-        </Card>
-
-        <Link to="/customers?filter=outstanding-credit">
-          <Card className="hover:border-primary-200 transition-colors">
-            <div className="space-y-2">
-              <p className="text-xs uppercase tracking-widest text-gray-500">Credit</p>
-              <p className="text-2xl font-semibold text-gray-900">{outstandingCreditCustomers}</p>
-              <p className="text-xs text-gray-500">Customers With Outstanding Credit</p>
-            </div>
-          </Card>
-        </Link>
-
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <Card>
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900">Top Revenue Products (Week)</h2>
-              <p className="text-sm text-gray-500">Highest revenue contributors</p>
-            </div>
-            <Link to="/reports/revenue" className="text-sm text-primary-600 font-medium">
-              View report
+            <Link to="/reports/revenue" className="group">
+              <p className="label">This month</p>
+              <p className="num mt-1 text-lg font-semibold text-ink-600 group-hover:underline">{hide(formatNaira(month.revenue))}</p>
+              <p className="text-[12px] text-paper-500">{month.salesCount} sales</p>
             </Link>
           </div>
+        </section>
 
+        <section className="bg-surface-panel px-6 py-6">
+          <p className="label">Needs attention</p>
+          {attention.length === 0 ? (
+            <p className="mt-3 text-[13.5px] text-paper-600">Nothing right now. Stock, credit and sync are all clear.</p>
+          ) : (
+            <ul className="mt-2 divide-y divide-border">
+              {attention.map((item) => {
+                const body = (
+                  <span className="flex items-start gap-2.5 py-2.5 text-[13.5px] text-paper-700">
+                    <span className={`mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full ${item.tone === 'bad' ? 'bg-red-500' : item.tone === 'signal' ? 'bg-amber-500' : 'bg-paper-400'}`} />
+                    <span className="flex-1 [&_b]:font-semibold [&_b]:text-ink-600">{item.text}</span>
+                    {item.to && <span className="text-paper-400 group-hover:text-ink-600">→</span>}
+                  </span>
+                )
+                return (
+                  <li key={item.key}>
+                    {item.to ? <Link to={item.to} className="group block hover:bg-paper-50">{body}</Link> : body}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          <div className="mt-4 flex gap-4 border-t border-border pt-3 text-[13px]">
+            <span className="text-paper-500"><span className="num text-ink-600">{inventoryStats.productCount}</span> parts</span>
+            <span className="text-paper-500"><span className="num text-ink-600">{formatQuantity(inventoryStats.totalStock)}</span> pieces on hand</span>
+          </div>
+        </section>
+      </div>
+
+      <div className="mt-8 grid gap-8 lg:grid-cols-[7fr_5fr]">
+        <section>
+          <SectionHeading title="Best sellers" meta="last 7 days" action={<Link to="/reports/products" className="text-paper-600 hover:text-ink-600 hover:underline">Full report</Link>} />
           {week.topProducts.length === 0 ? (
-            <p className="text-gray-500 text-sm text-center py-6">No sales yet this week.</p>
+            <Empty>No sales in the last 7 days.</Empty>
           ) : (
-            <div className="space-y-3">
-              {week.topProducts.map((item) => (
-                <div key={item.name} className="flex items-center justify-between">
-                  <div>
-                    <p className="font-medium text-gray-900">{item.name}</p>
-                    <p className="text-xs text-gray-500">{item.qty} sold</p>
-                  </div>
-                  <p className="font-medium text-gray-900">{showProfit ? formatNaira(item.revenue) : '••••'}</p>
-                </div>
-              ))}
-            </div>
+            <table className="ledger">
+              <thead>
+                <tr>
+                  <th className="w-8 !pl-0">#</th>
+                  <th>Part</th>
+                  <th className="!text-right">Qty</th>
+                  <th className="!pr-0 !text-right">Sales</th>
+                </tr>
+              </thead>
+              <tbody>
+                {week.topProducts.map((item, i) => (
+                  <tr key={item.name}>
+                    <td className="num !pl-0 text-paper-400">{i + 1}</td>
+                    <td className="font-medium text-ink-600">{item.name}</td>
+                    <td className="fig text-paper-600">{item.qty}</td>
+                    <td className="fig !pr-0 font-medium text-ink-600">{hide(formatNaira(item.revenue))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
-        </Card>
+        </section>
 
-        <Card>
-          <div className="mb-4">
-            <h2 className="text-lg font-semibold text-gray-900">Low Stock</h2>
-            <p className="text-sm text-gray-500">Items below 50 units</p>
-          </div>
-          {lowStock.length === 0 ? (
-            <p className="text-sm text-gray-500 text-center py-6">All stocked up.</p>
+        <section>
+          <SectionHeading title="Running low" meta="1 or 2 left" action={<Link to="/inventory/products" className="text-paper-600 hover:text-ink-600 hover:underline">All parts</Link>} />
+          {runningLow.length === 0 ? (
+            <Empty>No sizes are down to their last two.</Empty>
           ) : (
-            <div className="space-y-3">
-              {lowStock.map((product) => (
-                <div key={product.id} className="flex items-center justify-between text-sm">
-                  <span className="text-gray-700">{product.name}</span>
-                  <span className="font-medium text-danger-500">{formatQuantity(product.quantity)}</span>
-                </div>
-              ))}
-            </div>
+            <table className="ledger">
+              <thead>
+                <tr>
+                  <th className="!pl-0">Part</th>
+                  <th>Size</th>
+                  <th className="!pr-0 !text-right">Left</th>
+                </tr>
+              </thead>
+              <tbody>
+                {runningLow.map((row) => (
+                  <tr key={`${row.product_id}-${row.label}`}>
+                    <td className="!pl-0 text-ink-600">{row.name}</td>
+                    <td><span className="tag num">{row.label}</span></td>
+                    <td className="fig !pr-0 font-semibold text-amber-700">{row.qty}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
-        </Card>
+        </section>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card>
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900">Top Revenue Products (Month)</h2>
-              <p className="text-sm text-gray-500">Highest revenue contributors</p>
-            </div>
-            <Link to="/reports/revenue" className="text-sm text-primary-600 font-medium">
-              View report
-            </Link>
-          </div>
-
+      <div className="mt-8 grid gap-8 pb-4 lg:grid-cols-[7fr_5fr]">
+        <section>
+          <SectionHeading title="Best sellers" meta="this month" />
           {month.topProducts.length === 0 ? (
-            <p className="text-gray-500 text-sm text-center py-6">No sales yet this month.</p>
+            <Empty>No sales this month yet.</Empty>
           ) : (
-            <div className="space-y-3">
-              {month.topProducts.map((item) => (
-                <div key={item.name} className="flex items-center justify-between">
-                  <div>
-                    <p className="font-medium text-gray-900">{item.name}</p>
-                    <p className="text-xs text-gray-500">{item.qty} sold</p>
-                  </div>
-                  <p className="font-medium text-gray-900">{showProfit ? formatNaira(item.revenue) : '••••'}</p>
-                </div>
-              ))}
-            </div>
+            <table className="ledger">
+              <tbody>
+                {month.topProducts.map((item, i) => (
+                  <tr key={item.name}>
+                    <td className="num w-8 !pl-0 text-paper-400">{i + 1}</td>
+                    <td className="text-ink-600">{item.name}</td>
+                    <td className="fig text-paper-600">{item.qty}</td>
+                    <td className="fig !pr-0 font-medium text-ink-600">{hide(formatNaira(item.revenue))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
-        </Card>
+        </section>
 
         {user?.role === 'owner' && (
-          <Card>
-            <div className="mb-4">
-              <h2 className="text-lg font-semibold text-gray-900">Employee Sales (Week)</h2>
-              <p className="text-sm text-gray-500">Sales breakdown by team member</p>
-            </div>
+          <section>
+            <SectionHeading title="Staff" meta="this week" action={<Link to="/settings/employees" className="text-paper-600 hover:text-ink-600 hover:underline">Manage</Link>} />
             {employeeBreakdown.length === 0 ? (
-              <p className="text-gray-500 text-sm text-center py-6">No sales this week.</p>
+              <Empty>No sales recorded this week.</Empty>
             ) : (
-              <div className="space-y-3">
-                {employeeBreakdown.map((emp) => (
-                  <div key={emp.name} className="flex items-center justify-between">
-                    <div>
-                      <p className="font-medium text-gray-900">{emp.name}</p>
-                      <p className="text-xs text-gray-500">{emp.salesCount} sales</p>
-                    </div>
-                    <p className="font-medium text-gray-900">{showProfit ? formatNaira(emp.revenue) : '••••'}</p>
-                  </div>
-                ))}
-              </div>
+              <table className="ledger">
+                <tbody>
+                  {employeeBreakdown.map((emp) => (
+                    <tr key={emp.name}>
+                      <td className="!pl-0 text-ink-600">{emp.name}</td>
+                      <td className="fig text-paper-600">{emp.salesCount} sales</td>
+                      <td className="fig !pr-0 font-medium text-ink-600">{hide(formatNaira(emp.revenue))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
-          </Card>
+          </section>
         )}
       </div>
     </div>

@@ -49,7 +49,7 @@ export function ProductsScreen() {
   const [newPrice, setNewPrice] = useState('');
   const [newCost, setNewCost] = useState('');
   const [newEngineTypeId, setNewEngineTypeId] = useState('');
-  const [newProductType, setNewProductType] = useState<'main' | 'conrod' | 'other'>('other');
+  const [newProductType, setNewProductType] = useState<'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner'>('other');
   const [showCatalog, setShowCatalog] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
   const [engineTypes, setEngineTypes] = useState<Array<{ id: string; name: string }>>([]);
@@ -93,7 +93,7 @@ export function ProductsScreen() {
     run('UPDATE products SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [newActive, product.id]);
     emitProductUpdated({
       productId: product.id, businessId: businessId!, engineTypeId: product.engine_type_id || null,
-      name: product.name, type: product.type as 'main' | 'conrod' | 'other',
+      name: product.name, type: product.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
       price: product.price, costPrice: product.cost_price || 0, isActive: newActive === 1,
     });
     loadProducts();
@@ -278,10 +278,10 @@ export function ProductsScreen() {
   };
 
   const getStockColor = (qty: number) => {
-    if (qty < 0) return '#ef4444';
-    if (qty === 0) return '#6b7280';
-    if (qty <= 5) return '#f59e0b';
-    return '#22c55e';
+    if (qty < 0) return '#B23A24';
+    if (qty === 0) return '#75726C';
+    if (qty <= 5) return '#D97F06';
+    return '#2F6529';
   };
 
   const loadVariantRowsForAdd = () => {
@@ -335,7 +335,7 @@ export function ProductsScreen() {
           <TextInput
             style={styles.searchInput}
             placeholder="Search products..."
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor="#A3A09A"
             value={search}
             onChangeText={setSearch}
           />
@@ -348,12 +348,12 @@ export function ProductsScreen() {
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
           {isOwner && (
             <TouchableOpacity
-              style={[styles.addBtn, { backgroundColor: showInactive ? '#64748b' : '#f1f5f9', paddingHorizontal: 12 }]}
+              style={[styles.addBtn, { backgroundColor: showInactive ? '#75726C' : '#F2F1EE', paddingHorizontal: 12 }]}
               onPress={() => setShowInactive(!showInactive)}
               activeOpacity={0.7}
             >
-              <Text style={[styles.addBtnText, { color: showInactive ? '#fff' : '#64748b', fontSize: 12 }]}>
-                {showInactive ? '👁 Hide inactive' : '👁 Show inactive'}
+              <Text style={[styles.addBtnText, { color: showInactive ? '#fff' : '#75726C', fontSize: 12 }]}>
+                {showInactive ? 'Hide disabled' : 'Show disabled'}
               </Text>
             </TouchableOpacity>
           )}
@@ -374,7 +374,7 @@ export function ProductsScreen() {
         numColumns={isTablet ? 2 : 1}
         key={isTablet ? 'tablet' : 'phone'}
         columnWrapperStyle={isTablet ? { gap: 12 } : undefined}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#0b6ef9']} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#151513']} />}
         renderItem={({ item }) => (
           <TouchableOpacity
             style={[styles.card, isTablet && { flex: 1 }, !item.is_active && { opacity: 0.5 }]}
@@ -428,14 +428,14 @@ export function ProductsScreen() {
           >
             <View style={styles.cardLeft}>
               <View style={styles.productIconBg}>
-                <Ionicons name="disc-outline" size={20} color="#64748b" />
+                <Ionicons name="disc-outline" size={20} color="#75726C" />
               </View>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
                   {!item.is_active && (
-                    <View style={{ backgroundColor: '#f1f5f9', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 }}>
-                      <Text style={{ fontSize: 9, color: '#64748b', fontWeight: '700' }}>OFF</Text>
+                    <View style={{ backgroundColor: '#F2F1EE', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 }}>
+                      <Text style={{ fontSize: 9, color: '#75726C', fontWeight: '700' }}>OFF</Text>
                     </View>
                   )}
                 </View>
@@ -459,8 +459,8 @@ export function ProductsScreen() {
                 </View>
               )}
               {item.quantity < 0 && (
-                <View style={[styles.lowBadge, { backgroundColor: '#fef2f2' }]}>
-                  <Text style={[styles.lowBadgeText, { color: '#ef4444' }]}>NEG</Text>
+                <View style={[styles.lowBadge, { backgroundColor: '#FBEFEC' }]}>
+                  <Text style={[styles.lowBadgeText, { color: '#B23A24' }]}>NEG</Text>
                 </View>
               )}
             </View>
@@ -469,10 +469,9 @@ export function ProductsScreen() {
         contentContainerStyle={{ padding: 12, gap: 10 }}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyIcon}>📦</Text>
-            <Text style={styles.emptyTitle}>No products found</Text>
+            <Text style={styles.emptyTitle}>No parts found</Text>
             <Text style={styles.emptySub}>
-              {search ? 'Try a different search term' : isOwner ? 'Tap "+ New Product" to add your first product' : 'Search by product name to check stock and price'}
+              {search ? 'Try a different search term' : isOwner ? 'Tap "+ New part" to add your first part' : 'Search by engine or part to check stock and price'}
             </Text>
           </View>
         }
@@ -497,7 +496,7 @@ export function ProductsScreen() {
               showsVerticalScrollIndicator={false}
             >
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>New Product</Text>
+              <Text style={styles.modalTitle}>New product</Text>
               <TouchableOpacity onPress={() => setShowAdd(false)}>
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
@@ -526,27 +525,41 @@ export function ProductsScreen() {
 
             {newEngineTypeId !== '' && (
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Product Type</Text>
-                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                  <TouchableOpacity
-                    style={[styles.typeChip, newProductType === 'main' && styles.typeChipActive]}
-                    onPress={() => setNewProductType('main')}
-                  >
-                    <Text style={[styles.typeChipText, newProductType === 'main' && styles.typeChipTextActive]}>Main Bearing</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.typeChip, newProductType === 'conrod' && styles.typeChipActive]}
-                    onPress={() => setNewProductType('conrod')}
-                  >
-                    <Text style={[styles.typeChipText, newProductType === 'conrod' && styles.typeChipTextActive]}>Conrod Bearing</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.typeChip, newProductType === 'other' && styles.typeChipActive]}
-                    onPress={() => setNewProductType('other')}
-                  >
-                    <Text style={[styles.typeChipText, newProductType === 'other' && styles.typeChipTextActive]}>Other</Text>
-                  </TouchableOpacity>
-                </View>
+                <Text style={styles.inputLabel}>Product type</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity
+                      style={[styles.typeChip, newProductType === 'main' && styles.typeChipActive]}
+                      onPress={() => setNewProductType('main')}
+                    >
+                      <Text style={[styles.typeChipText, newProductType === 'main' && styles.typeChipTextActive]}>Main Bearing</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.typeChip, newProductType === 'conrod' && styles.typeChipActive]}
+                      onPress={() => setNewProductType('conrod')}
+                    >
+                      <Text style={[styles.typeChipText, newProductType === 'conrod' && styles.typeChipTextActive]}>Conrod Bearing</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.typeChip, newProductType === 'piston_ring' && styles.typeChipActive]}
+                      onPress={() => setNewProductType('piston_ring')}
+                    >
+                      <Text style={[styles.typeChipText, newProductType === 'piston_ring' && styles.typeChipTextActive]}>Piston Ring Set</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.typeChip, newProductType === 'cylinder_liner' && styles.typeChipActive]}
+                      onPress={() => setNewProductType('cylinder_liner')}
+                    >
+                      <Text style={[styles.typeChipText, newProductType === 'cylinder_liner' && styles.typeChipTextActive]}>Cylinder Liner</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.typeChip, newProductType === 'other' && styles.typeChipActive]}
+                      onPress={() => setNewProductType('other')}
+                    >
+                      <Text style={[styles.typeChipText, newProductType === 'other' && styles.typeChipTextActive]}>Other</Text>
+                    </TouchableOpacity>
+                  </View>
+                </ScrollView>
               </View>
             )}
 
@@ -555,33 +568,39 @@ export function ProductsScreen() {
                 <Text style={styles.inputLabel}>Product Name / Part No. *</Text>
                 <TouchableOpacity
                   onPress={() => setShowCatalog(true)}
-                  style={{ backgroundColor: '#eff6ff', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: '#bfdbfe' }}
+                  style={{ backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: '#CBC8C1' }}
                 >
-                  <Text style={{ fontSize: 11, color: '#2563eb', fontWeight: '700' }}>📖 Catalog</Text>
+                  <Text style={{ fontSize: 11, color: '#151513', fontWeight: '700' }}>Catalogue</Text>
                 </TouchableOpacity>
               </View>
-              <TextInput style={styles.modalInput} placeholder="Enter name or use Catalog to look up" placeholderTextColor="#9ca3af" value={newName} onChangeText={setNewName} />
+              <TextInput style={styles.modalInput} placeholder="Enter name or use Catalog to look up" placeholderTextColor="#A3A09A" value={newName} onChangeText={setNewName} />
             </View>
 
             <CatalogLookupModal
               isOpen={showCatalog}
               onClose={() => setShowCatalog(false)}
+              initialCategory={
+                newProductType === 'piston_ring' ? 'piston_ring'
+                  : newProductType === 'cylinder_liner' ? 'cylinder_liner'
+                  : 'bearing'
+              }
               onSelect={(selection: CatalogSelection) => {
                 setNewName(selection.productName);
-                const pt = selection.bearingType === 'main' ? 'main'
-                  : selection.bearingType === 'conrod' ? 'conrod'
-                  : 'other';
+                const pt =
+                  selection.kind === 'bearing'
+                    ? (selection.bearingType === 'main' ? 'main' : selection.bearingType === 'conrod' ? 'conrod' : 'other')
+                    : selection.kind;
                 setNewProductType(pt);
               }}
             />
             <View style={isTablet ? styles.modalRow : undefined}>
               <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
                 <Text style={styles.inputLabel}>Selling Price (₦)</Text>
-                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={newPrice} onChangeText={setNewPrice} keyboardType="numeric" />
+                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#A3A09A" value={newPrice} onChangeText={setNewPrice} keyboardType="numeric" />
               </View>
               <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
                 <Text style={styles.inputLabel}>Cost Price (₦)</Text>
-                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={newCost} onChangeText={setNewCost} keyboardType="numeric" />
+                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#A3A09A" value={newCost} onChangeText={setNewCost} keyboardType="numeric" />
               </View>
             </View>
             {variantRows.length > 0 && (
@@ -599,7 +618,7 @@ export function ProductsScreen() {
                 <Text style={styles.cancelBtnText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.confirmBtn} onPress={handleAddProduct} activeOpacity={0.8}>
-                <Text style={styles.confirmBtnText}>Add Product</Text>
+                <Text style={styles.confirmBtnText}>Add part</Text>
               </TouchableOpacity>
             </View>
             </ScrollView>
@@ -626,7 +645,7 @@ export function ProductsScreen() {
               showsVerticalScrollIndicator={false}
             >
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Edit Product</Text>
+              <Text style={styles.modalTitle}>Edit product</Text>
               <TouchableOpacity onPress={() => setShowStock(null)}>
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
@@ -634,7 +653,7 @@ export function ProductsScreen() {
 
             <View style={styles.stockInfo}>
               <Text style={styles.stockInfoName}>{showStock?.name}</Text>
-              <Text style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
+              <Text style={{ fontSize: 12, color: '#75726C', marginTop: 2 }}>
                 Current stock: {showStock?.quantity} units
               </Text>
             </View>
@@ -642,11 +661,11 @@ export function ProductsScreen() {
             <View style={isTablet ? styles.modalRow : undefined}>
               <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
                 <Text style={styles.inputLabel}>Selling Price (₦)</Text>
-                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={editPrice} onChangeText={setEditPrice} keyboardType="numeric" />
+                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#A3A09A" value={editPrice} onChangeText={setEditPrice} keyboardType="numeric" />
               </View>
               <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
                 <Text style={styles.inputLabel}>Cost Price (₦)</Text>
-                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#9ca3af" value={editCostPrice} onChangeText={setEditCostPrice} keyboardType="numeric" />
+                <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#A3A09A" value={editCostPrice} onChangeText={setEditCostPrice} keyboardType="numeric" />
               </View>
             </View>
             {variantRows.length > 0 && (
@@ -663,8 +682,8 @@ export function ProductsScreen() {
               <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowStock(null)}>
                 <Text style={styles.cancelBtnText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: '#059669' }]} onPress={handleSaveProduct} activeOpacity={0.8}>
-                <Text style={styles.confirmBtnText}>Save Changes</Text>
+              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: '#2F6529' }]} onPress={handleSaveProduct} activeOpacity={0.8}>
+                <Text style={styles.confirmBtnText}>Save changes</Text>
               </TouchableOpacity>
             </View>
             </ScrollView>
@@ -676,106 +695,106 @@ export function ProductsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f0f4fa' },
-  header: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
+  header: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#E1DFDA' },
   searchRow: {
     flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#f5f7fb', borderRadius: 12, paddingHorizontal: 12, marginBottom: 10,
+    backgroundColor: '#f5f7fb', borderRadius: 6, paddingHorizontal: 12, marginBottom: 10,
   },
   searchIcon: { fontSize: 16, marginRight: 8 },
-  searchInput: { flex: 1, paddingVertical: 10, fontSize: 15, color: '#0c1220' },
-  clearBtn: { fontSize: 16, color: '#9ca3af', padding: 4 },
+  searchInput: { flex: 1, paddingVertical: 10, fontSize: 15, color: '#151513' },
+  clearBtn: { fontSize: 16, color: '#A3A09A', padding: 4 },
   addBtn: {
-    backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12, alignItems: 'center',
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 12, alignItems: 'center',
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
   },
   addBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  countLabel: { fontSize: 12, color: '#6b7280', paddingHorizontal: 14, paddingTop: 10, fontWeight: '500' },
+  countLabel: { fontSize: 12, color: '#75726C', paddingHorizontal: 14, paddingTop: 10, fontWeight: '500' },
   card: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: '#fff', borderRadius: 14, padding: 14,
+    backgroundColor: '#fff', borderRadius: 6, padding: 14,
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
   },
   cardLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12 },
   productIconBg: {
-    width: 44, height: 44, borderRadius: 12, backgroundColor: '#f0f4fa',
+    width: 44, height: 44, borderRadius: 6, backgroundColor: '#F2F1EE',
     justifyContent: 'center', alignItems: 'center',
   },
   productIcon: { fontSize: 20 },
-  name: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
+  name: { fontSize: 15, fontWeight: '700', color: '#151513' },
   engineBadge: {
-    backgroundColor: '#f0f4fa', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+    backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
     alignSelf: 'flex-start', marginTop: 3,
   },
-  engineText: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
+  engineText: { fontSize: 11, color: '#75726C', fontWeight: '500' },
   priceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  price: { fontSize: 14, fontWeight: '700', color: '#0b6ef9' },
-  costPrice: { fontSize: 11, color: '#9ca3af' },
+  price: { fontSize: 14, fontWeight: '700', color: '#151513' },
+  costPrice: { fontSize: 11, color: '#A3A09A' },
   stockArea: { alignItems: 'center', paddingLeft: 12, minWidth: 60 },
   stockQty: { fontSize: 22, fontWeight: '800' },
-  stockLabel: { fontSize: 10, color: '#6b7280', fontWeight: '500' },
+  stockLabel: { fontSize: 10, color: '#75726C', fontWeight: '500' },
   lowBadge: {
-    backgroundColor: '#fffbeb', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1, marginTop: 3,
+    backgroundColor: '#FDF5E6', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1, marginTop: 3,
   },
-  lowBadgeText: { fontSize: 9, fontWeight: '800', color: '#f59e0b' },
+  lowBadgeText: { fontSize: 9, fontWeight: '800', color: '#D97F06' },
   emptyContainer: { alignItems: 'center', padding: 48 },
   emptyIcon: { fontSize: 48, marginBottom: 12 },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220' },
-  emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4, textAlign: 'center' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 16 },
-  modalContent: { width: '100%', backgroundColor: '#fff', borderRadius: 20, padding: 20, maxHeight: '86%' },
+  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#151513' },
+  emptySub: { fontSize: 13, color: '#75726C', marginTop: 4, textAlign: 'center' },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(21,21,19,0.4)', justifyContent: 'center', padding: 16 },
+  modalContent: { width: '100%', backgroundColor: '#fff', borderRadius: 8, padding: 20, maxHeight: '86%' },
   modalScroll: { maxHeight: '100%' },
   modalScrollContent: { paddingBottom: 12 },
   modalTablet: { alignSelf: 'center', width: '92%', maxWidth: 500 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-  modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
-  modalClose: { fontSize: 20, color: '#9ca3af', padding: 4 },
+  modalTitle: { fontSize: 20, fontWeight: '800', color: '#151513' },
+  modalClose: { fontSize: 20, color: '#A3A09A', padding: 4 },
   modalRow: { flexDirection: 'row', gap: 12 },
   inputGroup: { marginBottom: 14 },
-  inputLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
+  inputLabel: { fontSize: 13, fontWeight: '600', color: '#3D3B37', marginBottom: 6 },
   modalInput: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', backgroundColor: '#f9fafb',
-    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: '#0c1220',
+    borderWidth: 1.5, borderColor: '#E1DFDA', backgroundColor: '#F2F1EE',
+    borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: '#151513',
   },
   stockInfo: {
-    backgroundColor: '#f0f4fa', borderRadius: 14, padding: 16, marginBottom: 16,
+    backgroundColor: '#F2F1EE', borderRadius: 6, padding: 16, marginBottom: 16,
   },
-  stockInfoName: { fontSize: 16, fontWeight: '700', color: '#0c1220', marginBottom: 12 },
+  stockInfoName: { fontSize: 16, fontWeight: '700', color: '#151513', marginBottom: 12 },
   stockInfoRow: { flexDirection: 'row', gap: 12 },
   stockInfoItem: { flex: 1, alignItems: 'center' },
-  stockInfoValue: { fontSize: 16, fontWeight: '700', color: '#0c1220' },
-  stockInfoLabel: { fontSize: 11, color: '#6b7280', marginTop: 2 },
+  stockInfoValue: { fontSize: 16, fontWeight: '700', color: '#151513' },
+  stockInfoLabel: { fontSize: 11, color: '#75726C', marginTop: 2 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 8 },
   cancelBtn: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
+    borderWidth: 1.5, borderColor: '#E1DFDA', borderRadius: 6,
     paddingVertical: 12, paddingHorizontal: 20,
   },
-  cancelBtnText: { color: '#6b7280', fontWeight: '600', fontSize: 14 },
+  cancelBtnText: { color: '#75726C', fontWeight: '600', fontSize: 14 },
   confirmBtn: {
-    backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 24,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 12, paddingHorizontal: 24,
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
   },
   confirmBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
   typeChip: {
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: 20,
-    backgroundColor: '#f3f4f6',
+    borderRadius: 8,
+    backgroundColor: '#F2F1EE',
     borderWidth: 1.5,
-    borderColor: '#e5e7eb',
+    borderColor: '#E1DFDA',
     marginRight: 8,
   },
   typeChipActive: {
-    backgroundColor: '#eff6ff',
-    borderColor: '#0b6ef9',
+    backgroundColor: '#F2F1EE',
+    borderColor: '#151513',
   },
   typeChipText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#6b7280',
+    color: '#75726C',
   },
   typeChipTextActive: {
-    color: '#0b6ef9',
+    color: '#151513',
   },
 });
 

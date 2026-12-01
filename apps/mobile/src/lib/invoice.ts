@@ -165,7 +165,7 @@ export function generateReceiptHtml(saleId: string): string {
   const itemRows = netItems
     .map(
       (item) => `
-      <tr style="border-top:1px solid #f1f5f9;">
+      <tr style="border-top:1px solid #F2F1EE;">
         <td style="padding:10px 12px;">${item.item_name}</td>
         <td style="padding:10px 12px;text-align:right;">${item.quantity}</td>
         <td style="padding:10px 12px;text-align:right;">${formatNaira(item.unit_price)}</td>
@@ -183,14 +183,14 @@ export function generateReceiptHtml(saleId: string): string {
     * { box-sizing: border-box; }
     body {
       font-family: Arial, sans-serif;
-      background: #f8fafc;
-      color: #0f172a;
+      background: #F2F1EE;
+      color: #151513;
       margin: 0;
       padding: 24px;
     }
     .sheet {
       background: #fff;
-      border: 1px solid #e2e8f0;
+      border: 1px solid #E1DFDA;
       border-radius: 16px;
       padding: 28px;
       max-width: 860px;
@@ -213,7 +213,7 @@ export function generateReceiptHtml(saleId: string): string {
       width: 40px;
       height: 40px;
       border-radius: 12px;
-      background: #0ea5e9;
+      background: #151513;
       color: #fff;
       display: flex;
       align-items: center;
@@ -222,9 +222,9 @@ export function generateReceiptHtml(saleId: string): string {
       font-size: 18px;
     }
     h1 { margin: 0; font-size: 22px; }
-    .muted { margin: 0; color: #64748b; font-size: 13px; line-height: 1.4; }
+    .muted { margin: 0; color: #75726C; font-size: 13px; line-height: 1.4; }
     .invoice-box {
-      border: 1px solid #e2e8f0;
+      border: 1px solid #E1DFDA;
       border-radius: 12px;
       padding: 12px 16px;
       min-width: 170px;
@@ -234,13 +234,13 @@ export function generateReceiptHtml(saleId: string): string {
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: 0.12em;
-      color: #94a3b8;
+      color: #A3A09A;
     }
     .bill { margin-bottom: 14px; }
     .bill strong { font-size: 15px; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; }
-    thead { background: #f8fafc; }
-    th { padding: 10px 12px; text-align: left; color: #64748b; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; border: 1px solid #E1DFDA; border-radius: 12px; overflow: hidden; }
+    thead { background: #F2F1EE; }
+    th { padding: 10px 12px; text-align: left; color: #75726C; font-weight: 600; }
     th.r, td.r { text-align: right; }
     .summary-wrap {
       display: flex;
@@ -252,17 +252,17 @@ export function generateReceiptHtml(saleId: string): string {
     .pay-method { min-width: 180px; }
     .totals {
       min-width: 220px;
-      border: 1px solid #e2e8f0;
+      border: 1px solid #E1DFDA;
       border-radius: 12px;
-      background: #f8fafc;
+      background: #F2F1EE;
       padding: 12px 16px;
     }
-    .row { display: flex; justify-content: space-between; font-size: 13px; color: #64748b; }
+    .row { display: flex; justify-content: space-between; font-size: 13px; color: #75726C; }
     .row + .row { margin-top: 6px; }
-    .grand { border-top: 1px solid #e2e8f0; padding-top: 8px; margin-top: 8px; font-size: 15px; font-weight: 700; color: #0f172a; }
-    .payment-details { border-top: 1px solid #e2e8f0; padding-top: 16px; margin-top: 16px; font-size: 13px; color: #64748b; }
+    .grand { border-top: 1px solid #E1DFDA; padding-top: 8px; margin-top: 8px; font-size: 15px; font-weight: 700; color: #151513; }
+    .payment-details { border-top: 1px solid #E1DFDA; padding-top: 16px; margin-top: 16px; font-size: 13px; color: #75726C; }
     .payment-details p { margin: 0 0 6px 0; }
-    .footer { margin-top: 18px; color: #64748b; font-size: 12px; text-align: center; }
+    .footer { margin-top: 18px; color: #75726C; font-size: 12px; text-align: center; }
   </style>
 </head>
 <body>
@@ -317,15 +317,15 @@ export function generateReceiptHtml(saleId: string): string {
       </div>
     </div>
 
-    ${isVoided ? `<p class="muted" style="margin-top:8px;color:#b91c1c;font-weight:700;">Status: VOID</p>` : ''}
+    ${isVoided ? `<p class="muted" style="margin-top:8px;color:#97301D;font-weight:700;">Status: VOID</p>` : ''}
 
     ${hasPaymentDetails ? `
       <div class="payment-details">
         <p class="tiny" style="margin:0 0 8px;">Payment Details</p>
-        ${paymentDetails?.bank_name ? `<p><strong style="color:#0f172a;">Bank:</strong> ${paymentDetails.bank_name}</p>` : ''}
-        ${paymentDetails?.account_name ? `<p><strong style="color:#0f172a;">Account Name:</strong> ${paymentDetails.account_name}</p>` : ''}
-        ${paymentDetails?.account_number ? `<p><strong style="color:#0f172a;">Account Number:</strong> ${paymentDetails.account_number}</p>` : ''}
-        ${paymentDetails?.notes ? `<p><strong style="color:#0f172a;">Notes:</strong> ${paymentDetails.notes}</p>` : ''}
+        ${paymentDetails?.bank_name ? `<p><strong style="color:#151513;">Bank:</strong> ${paymentDetails.bank_name}</p>` : ''}
+        ${paymentDetails?.account_name ? `<p><strong style="color:#151513;">Account Name:</strong> ${paymentDetails.account_name}</p>` : ''}
+        ${paymentDetails?.account_number ? `<p><strong style="color:#151513;">Account Number:</strong> ${paymentDetails.account_number}</p>` : ''}
+        ${paymentDetails?.notes ? `<p><strong style="color:#151513;">Notes:</strong> ${paymentDetails.notes}</p>` : ''}
       </div>
     ` : ''}
 

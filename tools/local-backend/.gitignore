@@ -1,0 +1,4 @@
+node_modules/
+.pgdata/
+TEST-ACCOUNT.txt
+backend.log

@@ -104,29 +104,29 @@ export function ResetPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Reset Options</h1>
-        <p className="text-gray-500">Careful! These actions cannot be undone.</p>
+        <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Reset</h1>
+        <p className="mt-1 text-[13px] text-paper-500">These delete data and can't be undone. Make a backup first.</p>
       </div>
 
       <Card className="border-warning-500">
-        <h2 className="text-lg font-semibold mb-2">Reset Inventory</h2>
+        <h2 className="text-lg font-semibold mb-2">Reset inventory</h2>
         <p className="text-gray-600 mb-4">
           Set all product quantities to zero. Product definitions and prices will be preserved.
         </p>
         <Button variant="secondary" onClick={() => setShowResetInventory(true)}>
-          Reset Inventory
+          Reset inventory
         </Button>
       </Card>
 
       <Card className="border-danger-500">
-        <h2 className="text-lg font-semibold text-danger-600 mb-2">Reset Entire Application</h2>
+        <h2 className="text-lg font-semibold text-danger-600 mb-2">Reset entire application</h2>
         <p className="text-gray-600 mb-4">
           Delete all data including products, sales, employees, and customers. Only your owner account will remain.
           <br />
-          <strong className="text-danger-600">This action is irreversible!</strong>
+          <strong className="text-red-600">There is no undo. Export a backup first.</strong>
         </p>
         <Button variant="danger" onClick={() => setShowResetApp(true)}>
-          Reset Application
+          Reset application
         </Button>
       </Card>
 
@@ -134,7 +134,7 @@ export function ResetPage() {
       <Modal
         isOpen={showResetInventory}
         onClose={() => setShowResetInventory(false)}
-        title="Confirm Reset Inventory"
+        title="Reset all stock to zero?"
         size="sm"
       >
         <p className="text-gray-600 mb-4">
@@ -158,7 +158,7 @@ export function ResetPage() {
           setShowResetApp(false)
           setConfirmText('')
         }}
-        title="Confirm Reset Application"
+        title="Erase everything on this computer?"
         size="sm"
       >
         <div className="space-y-4">
@@ -188,7 +188,7 @@ export function ResetPage() {
               loading={resetting}
               disabled={confirmText !== 'RESET'}
             >
-              Reset Everything
+              Reset everything
             </Button>
           </div>
         </div>

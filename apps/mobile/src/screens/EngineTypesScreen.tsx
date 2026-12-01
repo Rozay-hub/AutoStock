@@ -163,7 +163,7 @@ export function EngineTypesScreen() {
       <View style={styles.header}>
         <View style={styles.titleRow}>
           <Text style={styles.headerIcon}>🏭</Text>
-          <Text style={styles.headerTitle}>Engine Types</Text>
+          <Text style={styles.headerTitle}>Engines</Text>
         </View>
         {isOwner && (
           <TouchableOpacity style={styles.addBtn} onPress={() => setShowAdd(true)} activeOpacity={0.7}>
@@ -240,44 +240,44 @@ export function EngineTypesScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f0f4fa' },
-  header: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
+  header: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#E1DFDA' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
   headerIcon: { fontSize: 22 },
-  headerTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
+  headerTitle: { fontSize: 20, fontWeight: '800', color: '#151513' },
   addBtn: {
-    backgroundColor: '#0b6ef9', borderRadius: 12, paddingVertical: 12, alignItems: 'center',
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 12, alignItems: 'center',
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
   },
   addBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  countLabel: { fontSize: 12, color: '#6b7280', paddingHorizontal: 14, paddingTop: 10, fontWeight: '500' },
+  countLabel: { fontSize: 12, color: '#75726C', paddingHorizontal: 14, paddingTop: 10, fontWeight: '500' },
   card: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: '#fff', borderRadius: 14, padding: 14,
+    backgroundColor: '#fff', borderRadius: 6, padding: 14,
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
   },
   cardLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12 },
   iconBg: {
-    width: 44, height: 44, borderRadius: 12, backgroundColor: '#f0f4fa',
+    width: 44, height: 44, borderRadius: 6, backgroundColor: '#F2F1EE',
     justifyContent: 'center', alignItems: 'center',
   },
   icon: { fontSize: 20 },
-  name: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
+  name: { fontSize: 15, fontWeight: '700', color: '#151513' },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
   productCountBadge: {
-    backgroundColor: '#f0f4fa', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3,
+    backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3,
   },
-  productCountText: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
+  productCountText: { fontSize: 11, color: '#75726C', fontWeight: '500' },
   statusArea: { alignItems: 'center', paddingLeft: 12, minWidth: 70 },
-  statusBadge: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
-  activeBadge: { backgroundColor: '#f0fdf4' },
-  inactiveBadge: { backgroundColor: '#fef2f2' },
+  statusBadge: { borderRadius: 4, paddingHorizontal: 10, paddingVertical: 4 },
+  activeBadge: { backgroundColor: '#EDF4EC' },
+  inactiveBadge: { backgroundColor: '#FBEFEC' },
   statusText: { fontSize: 12, fontWeight: '700' },
-  activeText: { color: '#22c55e' },
-  inactiveText: { color: '#ef4444' },
-  longPressHint: { fontSize: 9, color: '#9ca3af', marginTop: 4 },
+  activeText: { color: '#2F6529' },
+  inactiveText: { color: '#B23A24' },
+  longPressHint: { fontSize: 9, color: '#A3A09A', marginTop: 4 },
   emptyContainer: { alignItems: 'center', padding: 48 },
   emptyIcon: { fontSize: 48, marginBottom: 12 },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220' },
-  emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4, textAlign: 'center' },
+  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#151513' },
+  emptySub: { fontSize: 13, color: '#75726C', marginTop: 4, textAlign: 'center' },
 });

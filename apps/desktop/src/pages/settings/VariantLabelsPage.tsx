@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Input } from '@/components/ui'
+import { Button, Input } from '@/components/ui'
 import { query, run } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
 import { v4 as uuid } from 'uuid'
@@ -78,7 +78,7 @@ export function VariantLabelsPage() {
       [business.id, row.label]
     )
     if ((used[0]?.c || 0) > 0) {
-      window.alert('Cannot deactivate label with active stock.')
+      window.alert(`Some parts still have ${row.label} in stock. Sell or move that stock first, then hide the size.`)
       return
     }
     await run(
@@ -95,43 +95,52 @@ export function VariantLabelsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Variant Labels</h1>
-        <p className="text-gray-500">Manage bearing sizes used across products and sets.</p>
+        <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Sizes</h1>
+        <p className="mt-1 text-[13px] text-paper-500">The undersizes your parts come in, e.g. STD, 0.25, 0.50.</p>
       </div>
 
-      <Card>
-        <div className="flex gap-3 items-end">
+      <div className="max-w-xl">
+        <div className="mb-4 flex items-end gap-2">
           <Input
-            label="Add Size Label"
+            label="Add a size"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="STD, 0.25, 0.50..."
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void addLabel()
+            }}
+            placeholder="e.g. 1.25"
           />
           <Button onClick={addLabel} loading={loading}>Add</Button>
         </div>
-      </Card>
 
-      <Card>
-        <div className="space-y-2">
-          {rows.map((row) => (
-            <div key={row.id} className="flex items-center justify-between rounded-lg border border-gray-200 px-4 py-3">
-              <div>
-                <p className="font-semibold text-gray-900">{row.label}</p>
-                <p className="text-xs text-gray-500">{row.is_active ? 'Active' : 'Inactive'}</p>
-              </div>
-              <Button
-                size="sm"
-                variant={row.is_active ? 'danger' : 'secondary'}
-                onClick={() => deactivateLabel(row)}
-                disabled={!row.is_active}
-              >
-                {row.is_active ? 'Deactivate' : 'Inactive'}
-              </Button>
-            </div>
-          ))}
-          {rows.length === 0 && <p className="text-sm text-gray-500">No variant labels yet.</p>}
+        <div className="rounded-lg border border-border bg-surface-panel px-4">
+          {rows.length === 0 ? (
+            <p className="py-8 text-center text-sm text-paper-500">No sizes yet.</p>
+          ) : (
+            <table className="ledger">
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id} className={`group ${row.is_active ? '' : 'opacity-55'}`}>
+                    <td className="num !pl-0 font-semibold text-ink-600">{row.label}</td>
+                    <td className="text-[13px] text-paper-500">{row.is_active ? 'Offered' : 'Hidden'}</td>
+                    <td className="!pr-0 text-right">
+                      {row.is_active && (
+                        <button
+                          onClick={() => deactivateLabel(row)}
+                          className="invisible rounded px-2 py-1 text-[13px] text-paper-500 hover:bg-paper-100 hover:text-ink-600 group-hover:visible"
+                          title="Stop offering this size on new parts. Only possible when none is in stock."
+                        >
+                          Hide
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
-      </Card>
+      </div>
     </div>
   )
 }

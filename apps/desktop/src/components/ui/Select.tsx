@@ -13,6 +13,9 @@ interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectElement>
   placeholder?: string
 }
 
+const CHEVRON =
+  "url(\"data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%237A7366' stroke-linecap='square' stroke-width='1.6' d='M6 8l4 4 4-4'/%3e%3c/svg%3e\")"
+
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(
   ({ label, error, hint, options, placeholder, className = '', id, ...props }, ref) => {
     const selectId = id || label?.toLowerCase().replace(/\s+/g, '-')
@@ -20,10 +23,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
     return (
       <div className="w-full">
         {label && (
-          <label
-            htmlFor={selectId}
-            className="mb-1 block text-sm font-medium text-text-primary"
-          >
+          <label htmlFor={selectId} className="mb-1 block text-[13px] font-medium text-paper-700">
             {label}
           </label>
         )}
@@ -32,23 +32,17 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
           ref={ref}
           id={selectId}
           className={`
-            block w-full rounded-xl border px-4 py-2.5
-            text-body text-text-primary appearance-none
-            bg-slate-100 bg-no-repeat shadow-sm
-            transition-colors duration-200
-            focus:outline-none focus:ring-2 focus:ring-primary-600
-            disabled:bg-slate-100 disabled:cursor-not-allowed
-            ${error
-              ? 'border-danger-500 bg-danger-50 focus:ring-danger-500'
-              : 'border-border focus:border-primary-600'
-            }
+            block h-9 w-full appearance-none rounded-md border bg-no-repeat pl-3 text-sm text-ink-600
+            transition-colors duration-100
+            disabled:cursor-not-allowed disabled:bg-paper-100
+            ${error ? 'border-red-400 bg-red-50' : 'border-border-strong bg-surface-panel hover:border-paper-400'}
             ${className}
           `}
           style={{
-            backgroundImage: `url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e")`,
+            backgroundImage: CHEVRON,
             backgroundPosition: 'right 0.5rem center',
-            backgroundSize: '1.5em 1.5em',
-            paddingRight: '2.5rem',
+            backgroundSize: '1.25em 1.25em',
+            paddingRight: '2rem',
           }}
           {...props}
         >
@@ -64,13 +58,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
           ))}
         </select>
 
-        {error && (
-          <p className="mt-1 text-sm text-danger-600">{error}</p>
-        )}
-
-        {hint && !error && (
-          <p className="mt-1 text-sm text-slate-500">{hint}</p>
-        )}
+        {error && <p className="mt-1 text-[13px] text-red-600">{error}</p>}
+        {hint && !error && <p className="mt-1 text-meta">{hint}</p>}
       </div>
     )
   }

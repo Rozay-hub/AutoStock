@@ -29,7 +29,7 @@
       "expo-sqlite"
     ],
     "extra": {
-      "apiUrl": "https://autostockapi-production.up.railway.app",
+      "apiUrl": "https://autostock-api-izz7.onrender.com",
       "eas": {
         "projectId": "6358f99a-33f3-41bb-850b-67d1269450bf"
       }

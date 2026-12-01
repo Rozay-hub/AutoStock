@@ -27,7 +27,7 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
 
   // Product
   const [prodName, setProdName] = useState('');
-  const [prodType, setProdType] = useState<'main' | 'conrod' | 'other'>('main');
+  const [prodType, setProdType] = useState<'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner'>('main');
   const [engineType, setEngineType] = useState('');
   const [prodPrice, setProdPrice] = useState('');
   const [prodCost, setProdCost] = useState('');
@@ -306,7 +306,6 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
   const renderStep0 = () => (
     <View style={styles.centerContent}>
       <View style={styles.iconCircle}>
-        <Text style={styles.iconEmoji}>⚡</Text>
       </View>
       <Text style={styles.heading}>Welcome to AutoStock</Text>
       <Text style={styles.body}>
@@ -318,9 +317,9 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
 
   const renderStep1 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.heading}>Business Basics</Text>
+      <Text style={styles.heading}>Business basics</Text>
       <Text style={styles.subHeading}>Confirm your business details.</Text>
-      <Text style={styles.label}>Business Name</Text>
+      <Text style={styles.label}>Business name</Text>
       <TextInput style={styles.input} value={bizName} onChangeText={setBizName} placeholder="Business name" />
       <TouchableOpacity style={styles.checkRow} onPress={() => setAllowOversell(!allowOversell)}>
         <View style={[styles.checkbox, allowOversell && styles.checkboxChecked]}>
@@ -340,7 +339,7 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
 
   const renderStep2 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.heading}>Add Your First Product</Text>
+      <Text style={styles.heading}>Add your first product</Text>
       {createdProductId ? (
         <View style={styles.successBox}>
           <Text style={styles.successText}>Product created: {createdProductName}</Text>
@@ -348,17 +347,17 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
         </View>
       ) : (
         <>
-          <Text style={styles.label}>Product Name</Text>
+          <Text style={styles.label}>Product name</Text>
           <TextInput style={styles.input} value={prodName} onChangeText={setProdName} placeholder="e.g. 4HF1 Piston" />
-          <Text style={styles.label}>Engine Type</Text>
+          <Text style={styles.label}>Engine type</Text>
           <TextInput style={styles.input} value={engineType} onChangeText={setEngineType} placeholder="e.g. 4HF1" />
           <View style={styles.row}>
             <View style={styles.half}>
-              <Text style={styles.label}>Selling Price</Text>
+              <Text style={styles.label}>Selling price</Text>
               <TextInput style={styles.input} value={prodPrice} onChangeText={setProdPrice} placeholder="0" keyboardType="numeric" />
             </View>
             <View style={styles.half}>
-              <Text style={styles.label}>Cost Price</Text>
+              <Text style={styles.label}>Cost price</Text>
               <TextInput style={styles.input} value={prodCost} onChangeText={setProdCost} placeholder="0" keyboardType="numeric" />
             </View>
           </View>
@@ -377,7 +376,7 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
 
   const renderStep3 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.heading}>Add First Customer</Text>
+      <Text style={styles.heading}>Add first customer</Text>
       <Text style={styles.subHeading}>Optional — you can add customers later.</Text>
       {createdCustomerId ? (
         <View style={styles.successBox}>
@@ -385,7 +384,7 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
         </View>
       ) : (
         <>
-          <Text style={styles.label}>Customer Name</Text>
+          <Text style={styles.label}>Customer name</Text>
           <TextInput style={styles.input} value={custName} onChangeText={setCustName} placeholder="e.g. Emeka Motors" />
           <Text style={styles.label}>Phone (optional)</Text>
           <TextInput style={styles.input} value={custPhone} onChangeText={setCustPhone} placeholder="08012345678" keyboardType="phone-pad" />
@@ -402,7 +401,7 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
 
   const renderStep4 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.heading}>Record First Sale</Text>
+      <Text style={styles.heading}>Record first sale</Text>
       <Text style={styles.subHeading}>Optional — you can skip this step.</Text>
       {saleComplete ? (
         <>
@@ -411,12 +410,12 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
             <Text style={styles.successSub}>Stock updated automatically.</Text>
           </View>
           <View style={styles.row}>
-            <View style={[styles.half, styles.statBox, { backgroundColor: '#EFF6FF' }]}>
+            <View style={[styles.half, styles.statBox, { backgroundColor: '#F2F1EE' }]}>
               <Text style={styles.statLabel}>Revenue</Text>
               <Text style={styles.statValue}>{formatNaira((parseInt(saleQty) || 1) * (parseFloat(salePrice) || 0))}</Text>
             </View>
-            <View style={[styles.half, styles.statBox, { backgroundColor: '#FFFBEB' }]}>
-              <Text style={styles.statLabel}>Stock Left</Text>
+            <View style={[styles.half, styles.statBox, { backgroundColor: '#FDF5E6' }]}>
+              <Text style={styles.statLabel}>Stock left</Text>
               <Text style={styles.statValue}>{(parseInt(prodStock) || 0) - (parseInt(saleQty) || 1)}</Text>
             </View>
           </View>
@@ -432,11 +431,11 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
               <TextInput style={styles.input} value={saleQty} onChangeText={setSaleQty} keyboardType="numeric" />
             </View>
             <View style={styles.half}>
-              <Text style={styles.label}>Unit Price</Text>
+              <Text style={styles.label}>Unit price</Text>
               <TextInput style={styles.input} value={salePrice} onChangeText={setSalePrice} keyboardType="numeric" />
             </View>
           </View>
-          <Text style={styles.label}>Amount Paid</Text>
+          <Text style={styles.label}>Amount paid</Text>
           <TextInput style={styles.input} value={salePaid} onChangeText={setSalePaid}
             placeholder="Leave blank for full payment" keyboardType="numeric" />
         </>
@@ -494,9 +493,9 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
 
   const renderStep6 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.heading}>Backup Your Data</Text>
-      <View style={[styles.infoBox, { backgroundColor: '#FFFBEB', borderColor: '#FCD34D' }]}>
-        <Text style={{ color: '#92400E', fontSize: 14, fontWeight: '600' }}>
+      <Text style={styles.heading}>Backup your data</Text>
+      <View style={[styles.infoBox, { backgroundColor: '#FDF5E6', borderColor: '#EFB451' }]}>
+        <Text style={{ color: '#8F5207', fontSize: 14, fontWeight: '600' }}>
           Internet can be unreliable. Backups protect your records.
         </Text>
       </View>
@@ -549,36 +548,36 @@ export function OnboardingWizardScreen({ navigation, onComplete }: any) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#EFF6FF' },
+  safe: { flex: 1, backgroundColor: '#F2F1EE' },
   scrollContent: { padding: 20, paddingBottom: 40 },
   scrollContentTablet: { alignItems: 'center', paddingHorizontal: 40 },
   brand: { fontSize: 24, fontWeight: '700', color: colorTokens.brandPrimary, textAlign: 'center', marginBottom: 16 },
-  card: { backgroundColor: '#fff', borderRadius: 16, padding: 20, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 8, elevation: 3 },
+  card: { backgroundColor: '#fff', borderRadius: 6, padding: 20, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 8, elevation: 3 },
   cardTablet: { width: '100%', maxWidth: 600, alignSelf: 'center' },
   progressRow: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginBottom: 16 },
-  progressDot: { width: 28, height: 4, borderRadius: 2, backgroundColor: '#E2E8F0' },
+  progressDot: { width: 28, height: 4, borderRadius: 2, backgroundColor: '#E1DFDA' },
   progressDotActive: { backgroundColor: colorTokens.brandPrimary },
   centerContent: { alignItems: 'center', paddingVertical: 20 },
-  iconCircle: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#DBEAFE', alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  iconCircle: { width: 56, height: 56, borderRadius: 10, backgroundColor: '#F2F1EE', alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
   iconEmoji: { fontSize: 28 },
   heading: { fontSize: 20, fontWeight: '700', color: colorTokens.textPrimary, marginBottom: 8 },
   subHeading: { fontSize: 14, color: colorTokens.textMuted, marginBottom: 16 },
   body: { fontSize: 14, color: colorTokens.textMuted, textAlign: 'center', marginBottom: 24, lineHeight: 20 },
   stepContent: { paddingVertical: 4 },
   label: { fontSize: 13, fontWeight: '600', color: colorTokens.textPrimary, marginBottom: 4, marginTop: 12 },
-  input: { borderWidth: 1, borderColor: colorTokens.borderDefault, borderRadius: 8, padding: 12, fontSize: 15, color: colorTokens.textPrimary, backgroundColor: '#F8FAFC' },
+  input: { borderWidth: 1, borderColor: colorTokens.borderDefault, borderRadius: 4, padding: 12, fontSize: 15, color: colorTokens.textPrimary, backgroundColor: '#F2F1EE' },
   row: { flexDirection: 'row', gap: 12 },
   half: { flex: 1 },
-  btn: { backgroundColor: colorTokens.brandPrimary, borderRadius: 10, paddingVertical: 14, paddingHorizontal: 24, alignItems: 'center', marginTop: 12, minWidth: 120 },
-  btnSecondary: { backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: colorTokens.borderDefault },
+  btn: { backgroundColor: colorTokens.brandPrimary, borderRadius: 5, paddingVertical: 14, paddingHorizontal: 24, alignItems: 'center', marginTop: 12, minWidth: 120 },
+  btnSecondary: { backgroundColor: '#F2F1EE', borderWidth: 1, borderColor: colorTokens.borderDefault },
   btnDisabled: { opacity: 0.5 },
   btnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   btnTextSecondary: { color: colorTokens.textPrimary },
   btnRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 20, gap: 12 },
-  successBox: { backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0', borderRadius: 10, padding: 16, alignItems: 'center', marginVertical: 12 },
-  successText: { color: '#15803D', fontWeight: '600', fontSize: 15 },
-  successSub: { color: '#16A34A', fontSize: 13, marginTop: 4 },
-  infoBox: { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: colorTokens.borderDefault, borderRadius: 10, padding: 12, marginVertical: 8 },
+  successBox: { backgroundColor: '#EDF4EC', borderWidth: 1, borderColor: '#AFCFA9', borderRadius: 5, padding: 16, alignItems: 'center', marginVertical: 12 },
+  successText: { color: '#2F6529', fontWeight: '600', fontSize: 15 },
+  successSub: { color: '#2F6529', fontSize: 13, marginTop: 4 },
+  infoBox: { backgroundColor: '#F2F1EE', borderWidth: 1, borderColor: colorTokens.borderDefault, borderRadius: 5, padding: 12, marginVertical: 8 },
   infoText: { color: colorTokens.textMuted, fontSize: 13 },
   checkRow: { flexDirection: 'row', alignItems: 'center', marginTop: 16, gap: 10 },
   checkbox: { width: 22, height: 22, borderWidth: 2, borderColor: colorTokens.borderDefault, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
@@ -589,10 +588,10 @@ const styles = StyleSheet.create({
   dot: { width: 10, height: 10, borderRadius: 5, marginTop: 4 },
   syncLabel: { fontWeight: '600', fontSize: 14, color: colorTokens.textPrimary },
   syncDesc: { fontSize: 12, color: colorTokens.textMuted, marginTop: 1 },
-  statusCard: { borderWidth: 1, borderColor: colorTokens.borderDefault, borderRadius: 10, padding: 14, marginVertical: 8 },
+  statusCard: { borderWidth: 1, borderColor: colorTokens.borderDefault, borderRadius: 5, padding: 14, marginVertical: 8 },
   statusLabel: { fontWeight: '600', fontSize: 14, color: colorTokens.textPrimary },
   statusSub: { fontSize: 12, color: colorTokens.textMuted, marginTop: 4 },
-  statBox: { borderRadius: 10, padding: 12, alignItems: 'center' },
+  statBox: { borderRadius: 5, padding: 12, alignItems: 'center' },
   statLabel: { fontSize: 11, fontWeight: '600', marginBottom: 4 },
   statValue: { fontSize: 18, fontWeight: '700', color: colorTokens.textPrimary },
   stepIndicator: { textAlign: 'center', color: colorTokens.textDim, fontSize: 12, marginTop: 12 },

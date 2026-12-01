@@ -1,129 +1,85 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore, useIsOwner } from '@/store/authStore'
 import { Button } from '@/components/ui'
 
-// Icons
-const DashboardIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-  </svg>
-)
-
-const InventoryIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-  </svg>
-)
-
-const SalesIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
-  </svg>
-)
-
-const ReportsIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-  </svg>
-)
-
-const SettingsIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-  </svg>
-)
-
-const LogoutIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-  </svg>
-)
-
-const ChevronDownIcon = () => (
-  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-  </svg>
-)
-
-const ReconcileIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-  </svg>
-)
-
-const CustomersIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5V4H2v16h5m10 0v-2a4 4 0 00-4-4H9a4 4 0 00-4 4v2m12 0H7m8-12a3 3 0 11-6 0 3 3 0 016 0z" />
-  </svg>
-)
-
-const CatalogIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-  </svg>
-)
+function timeAgo(iso: string | null): string {
+  if (!iso) return 'never'
+  const diff = Math.max(0, Date.now() - new Date(iso).getTime())
+  const m = Math.round(diff / 60000)
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m} min ago`
+  const h = Math.round(m / 60)
+  if (h < 24) return `${h} h ago`
+  return new Date(iso).toLocaleDateString('en-NG')
+}
 
 interface NavItemProps {
   to: string
-  icon: React.ReactNode
   label: string
   badge?: number
+  end?: boolean
 }
 
-function NavItem({ to, icon, label, badge }: NavItemProps) {
+function NavItem({ to, label, badge, end }: NavItemProps) {
   return (
     <NavLink
       to={to}
+      end={end}
       className={({ isActive }) =>
-        `flex items-center gap-3 px-3 py-2.5 border-l-4 transition-colors ${
+        `group relative flex h-8 items-center justify-between rounded-[3px] pl-3 pr-2 text-[13.5px] transition-colors ${
           isActive
-            ? 'border-primary-600 bg-white/10 text-white font-semibold'
-            : 'border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
+            ? 'bg-surface-panel font-semibold text-ink-600 ring-1 ring-inset ring-border-strong'
+            : 'text-paper-600 hover:bg-paper-200/70 hover:text-ink-600'
         }`
       }
     >
-      {icon}
-      <span className="flex-1">{label}</span>
+      <span className="truncate">{label}</span>
       {badge !== undefined && badge > 0 && (
-        <span className="px-2 py-0.5 text-xs font-medium bg-danger-500/20 text-danger-100 rounded-full">
-          {badge}
-        </span>
+        <span className="num rounded-sm bg-red-500 px-1.5 text-[11px] font-semibold leading-[18px] text-paper-50">{badge}</span>
       )}
     </NavLink>
   )
 }
 
-interface NavGroupProps {
-  icon: React.ReactNode
-  label: string
-  children: React.ReactNode
-  defaultOpen?: boolean
+function NavSection({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="mt-5 first:mt-0">
+      <p className="label mb-1 px-3 text-[10.5px] text-paper-400">{label}</p>
+      <div className="space-y-px">{children}</div>
+    </div>
+  )
 }
 
-function NavGroup({ icon, label, children, defaultOpen = false }: NavGroupProps) {
-  const [isOpen, setIsOpen] = useState(defaultOpen)
+const SETTINGS_TABS: Array<{ to: string; label: string }> = [
+  { to: '/settings/business', label: 'Business' },
+  { to: '/settings/payment', label: 'Payment details' },
+  { to: '/settings/employees', label: 'Staff' },
+  { to: '/settings/variant-labels', label: 'Sizes' },
+  { to: '/settings/devices', label: 'Devices' },
+  { to: '/settings/backup', label: 'Backup' },
+  { to: '/settings/reset', label: 'Reset' },
+]
 
+function SettingsTabs() {
   return (
-    <div>
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-slate-300 hover:bg-white/5 hover:text-white transition-colors"
-      >
-        <div className="flex items-center gap-3">
-          {icon}
-          <span>{label}</span>
-        </div>
-        <div className={`${isOpen ? 'rotate-180' : ''} transition-transform`}>
-          <ChevronDownIcon />
-        </div>
-      </button>
-      {isOpen && (
-        <div className="ml-3 mt-1 space-y-1">
-          {children}
-        </div>
-      )}
+    <div className="no-print -mx-8 mb-6 border-b border-border px-8">
+      <p className="label pt-1 text-paper-400">Settings</p>
+      <nav className="-mb-px mt-2 flex gap-5 overflow-x-auto">
+        {SETTINGS_TABS.map((tab) => (
+          <NavLink
+            key={tab.to}
+            to={tab.to}
+            className={({ isActive }) =>
+              `whitespace-nowrap border-b-2 pb-2.5 text-[13.5px] transition-colors ${
+                isActive ? 'border-amber-500 font-semibold text-ink-600' : 'border-transparent text-paper-500 hover:text-ink-600'
+              }`
+            }
+          >
+            {tab.label}
+          </NavLink>
+        ))}
+      </nav>
     </div>
   )
 }
@@ -392,28 +348,30 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
   }
 
   const dotColor = !status.isOnline
-    ? 'bg-slate-400'
+    ? 'bg-paper-400'
     : status.isSyncing || status.pendingCount > 0
-      ? 'bg-warning-500 animate-pulse'
-      : status.failedCount > 0 || status.blockedCount > 0 || status.lastError
-        ? 'bg-danger-500'
-        : 'bg-success-500'
+      ? 'bg-amber-500 animate-pulse'
+      : status.failedCount > 0 || status.blockedCount > 0 || status.lastError || status.conflictCount > 0
+        ? 'bg-red-500'
+        : 'bg-green-500'
 
   const labelText = !status.isOnline
-    ? 'Offline'
+    ? 'Offline, saving here'
     : status.isSyncing
       ? 'Syncing'
       : status.failedCount > 0 || status.blockedCount > 0
-        ? 'Error'
-        : status.pendingCount > 0
-          ? 'Pending'
-          : 'Synced'
+        ? 'Sync problem'
+        : status.conflictCount > 0
+          ? 'Needs a decision'
+          : status.pendingCount > 0
+            ? 'Sending changes'
+            : 'All synced'
 
   const lastSuccess = status.lastSuccessfulSyncAt
-    ? new Date(status.lastSuccessfulSyncAt).toLocaleString()
+    ? new Date(status.lastSuccessfulSyncAt).toLocaleString('en-NG')
     : 'Never'
   const lastAttempt = status.lastAttemptedSyncAt
-    ? new Date(status.lastAttemptedSyncAt).toLocaleString()
+    ? new Date(status.lastAttemptedSyncAt).toLocaleString('en-NG')
     : 'Never'
 
   const renderConflictSummary = (row: any) => {
@@ -441,102 +399,109 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
     <>
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 hover:border-primary-500"
+        className="group flex w-full items-center gap-2 rounded-[3px] px-3 py-2 text-left hover:bg-paper-200/50"
+        title="Open sync details"
       >
-        <span className={`h-2.5 w-2.5 rounded-full ${dotColor}`} />
-        <span className="truncate">{labelText}</span>
-        {(status.pendingCount > 0 || status.failedCount > 0 || status.conflictCount > 0) && (
-          <span className="text-[10px] font-semibold text-slate-600">
-            P:{status.pendingCount} F:{status.failedCount} C:{status.conflictCount}
+        <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[12.5px] font-medium text-ink-600">{labelText}</span>
+          <span className="block truncate text-[11.5px] text-paper-500">
+            {status.pendingCount > 0 || status.failedCount > 0 || status.conflictCount > 0
+              ? [
+                  status.pendingCount > 0 ? `${status.pendingCount} waiting` : null,
+                  status.failedCount > 0 ? `${status.failedCount} failed` : null,
+                  status.conflictCount > 0 ? `${status.conflictCount} to resolve` : null,
+                ].filter(Boolean).join(' · ')
+              : `Last sync ${timeAgo(status.lastSuccessfulSyncAt)}`}
           </span>
-        )}
+        </span>
       </button>
       {open && (
         <div className="fixed inset-0 z-50">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setOpen(false)} />
-          <div className="absolute right-6 top-20 h-[calc(100vh-6rem)] w-[560px] max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-              <h3 className="text-base font-semibold text-slate-900">Sync Center</h3>
-              <button onClick={() => setOpen(false)} className="rounded p-1 text-slate-500 hover:bg-slate-100">x</button>
+          <div className="absolute inset-0 bg-ink-600/30" onClick={() => setOpen(false)} />
+          <div className="absolute inset-y-0 right-0 flex w-[540px] max-w-[100vw] flex-col border-l border-border-strong bg-surface-panel shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <span className={`h-2.5 w-2.5 rounded-full ${dotColor}`} />
+                <h3 className="text-[15px] font-semibold text-ink-600">Sync</h3>
+                <span className="text-[13px] text-paper-500">{status.isOnline ? 'Online' : 'Offline'}</span>
+              </div>
+              <button onClick={() => setOpen(false)} className="flex h-7 w-7 items-center justify-center rounded text-paper-500 hover:bg-paper-100 hover:text-ink-600" aria-label="Close">
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="square" strokeWidth={1.8} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
             </div>
 
-            <div className="h-full overflow-y-auto px-4 pb-20 pt-3">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
-                <p><span className="font-medium">Connection:</span> {status.isOnline ? 'Online' : 'Offline'}</p>
-                <p><span className="font-medium">Last successful sync:</span> {lastSuccess}</p>
-                <p><span className="font-medium">Last attempted sync:</span> {lastAttempt}</p>
-                <p><span className="font-medium">Pending:</span> {status.pendingCount}</p>
-                <p><span className="font-medium">Failed:</span> {status.failedCount}</p>
-                <p><span className="font-medium">Conflicts:</span> {status.conflictCount}</p>
-                <p><span className="font-medium">Snapshot mode:</span> {status.snapshotMode ? 'Enabled' : 'Disabled'}</p>
-                <p><span className="font-medium">Rollout phase:</span> {status.snapshotRolloutPhase}</p>
-                <p className="text-xs text-slate-600">
-                  <span className="font-medium">Enabled domains:</span> {status.enabledSnapshotDomains.length > 0 ? status.enabledSnapshotDomains.join(', ') : 'none'}
-                </p>
-                <p className="mt-2 font-medium">Snapshot domains:</p>
-                {domainVersions.length > 0 ? (
-                  domainVersions.map((row) => (
-                    <p key={`${row.domain}:${row.version}`} className="text-xs text-slate-600">
-                      {row.domain}: {row.version}
-                      {' '}|
-                      {' '}
-                      {status.snapshotIntegrityByDomain?.[row.domain] === 'ok'
-                        ? 'integrity ok'
-                        : status.snapshotIntegrityByDomain?.[row.domain] === 'failed'
-                          ? 'integrity failed'
-                          : 'integrity unknown'}
-                      {row.generated_at ? ` | ${new Date(row.generated_at).toLocaleString()}` : ''}
-                    </p>
-                  ))
-                ) : (
-                  <p className="text-xs text-slate-500">No snapshot versions applied yet.</p>
-                )}
+            <div className="flex-1 overflow-y-auto px-5 pb-10 pt-4">
+              <p className="text-[13.5px] leading-relaxed text-paper-700">
+                {!status.isOnline
+                  ? 'This computer is offline. Sales and stock changes are saved here and will send when the connection is back.'
+                  : status.failedCount > 0 || status.blockedCount > 0
+                    ? 'Some changes could not send. Retry them below, or run a repair.'
+                    : status.conflictCount > 0
+                      ? 'Another device changed the same records. Choose which version to keep.'
+                      : status.pendingCount > 0
+                        ? 'Changes are waiting to send.'
+                        : 'Everything on this computer matches the server.'}
+              </p>
+
+              <div className="mt-4 grid grid-cols-3 divide-x divide-border rounded-md border border-border">
+                {[
+                  ['Waiting', status.pendingCount, false],
+                  ['Failed', status.failedCount, status.failedCount > 0],
+                  ['To resolve', status.conflictCount, status.conflictCount > 0],
+                ].map(([label, value, bad]) => (
+                  <div key={String(label)} className="px-3 py-2.5">
+                    <p className="label">{label as string}</p>
+                    <p className={`num mt-1 text-lg font-semibold ${bad ? 'text-red-500' : 'text-ink-600'}`}>{value as number}</p>
+                  </div>
+                ))}
+              </div>
+              <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
+                <dt className="text-paper-500">Last successful sync</dt>
+                <dd className="num text-ink-600">{lastSuccess}</dd>
+                <dt className="text-paper-500">Last attempt</dt>
+                <dd className="num text-ink-600">{lastAttempt}</dd>
+              </dl>
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button size="sm" onClick={handleSync} loading={syncing || status.isSyncing}>
+                  {syncing || status.isSyncing ? 'Syncing' : 'Sync now'}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={handleRepair} loading={repairing}>
+                  Repair
+                </Button>
+                <Button size="sm" variant="secondary" onClick={handleLowBandwidthToggle}>
+                  {status.lowBandwidthMode ? 'Low data: on' : 'Low data: off'}
+                </Button>
               </div>
 
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  onClick={handleSync}
-                  disabled={syncing || status.isSyncing}
-                  className="rounded-md bg-primary-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
-                >
-                  {syncing || status.isSyncing ? 'Syncing...' : 'Sync now'}
-                </button>
-                <button
-                  onClick={handleRepair}
-                  disabled={repairing}
-                  className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50"
-                >
-                  {repairing ? 'Repairing...' : 'Repair Sync'}
-                </button>
-                <button
-                  onClick={loadDetails}
-                  className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700"
-                >
-                  View Details
-                </button>
-                <button
-                  onClick={handleRunDiagnostics}
-                  className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700"
-                >
-                  Run Diagnostics
-                </button>
-                <button
-                  onClick={handleExportSyncReport}
-                  className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700"
-                >
-                  Export Sync Report
-                </button>
-                <button
-                  onClick={handleLowBandwidthToggle}
-                  className={`rounded-md border px-3 py-2 text-xs font-semibold ${
-                    status.lowBandwidthMode
-                      ? 'border-primary-500 bg-primary-50 text-primary-700'
-                      : 'border-slate-300 text-slate-700'
-                  }`}
-                >
-                  Low bandwidth mode: {status.lowBandwidthMode ? 'On' : 'Off'}
-                </button>
-              </div>
+              <details className="mt-4 rounded-md border border-border text-[12.5px] text-paper-600 [&_summary]:cursor-pointer">
+                <summary className="px-3 py-2 font-medium text-paper-700">Technical details</summary>
+                <div className="space-y-1 border-t border-border px-3 py-2.5">
+                  <p>Snapshot mode: {status.snapshotMode ? 'on' : 'off'} · rollout phase {status.snapshotRolloutPhase}</p>
+                  <p>Domains: {status.enabledSnapshotDomains.length > 0 ? status.enabledSnapshotDomains.join(', ') : 'none'}</p>
+                  {domainVersions.length > 0 ? (
+                    domainVersions.map((row) => (
+                      <p key={`${row.domain}:${row.version}`} className="num text-[11.5px]">
+                        {row.domain} {row.version} ·{' '}
+                        {status.snapshotIntegrityByDomain?.[row.domain] === 'ok'
+                          ? 'ok'
+                          : status.snapshotIntegrityByDomain?.[row.domain] === 'failed'
+                            ? 'integrity failed'
+                            : 'unchecked'}
+                        {row.generated_at ? ` · ${new Date(row.generated_at).toLocaleString('en-NG')}` : ''}
+                      </p>
+                    ))
+                  ) : (
+                    <p>No snapshot versions applied yet.</p>
+                  )}
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    <Button size="xs" variant="secondary" onClick={loadDetails}>Reload details</Button>
+                    <Button size="xs" variant="secondary" onClick={handleRunDiagnostics}>Run diagnostics</Button>
+                    <Button size="xs" variant="secondary" onClick={handleExportSyncReport}>Export report</Button>
+                  </div>
+                </div>
+              </details>
 
               {syncError && <p className="mt-2 text-xs text-danger-600">{syncError}</p>}
               {repairReport && <p className="mt-2 text-xs text-success-700">{repairReport}</p>}
@@ -547,29 +512,29 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
                 </div>
               )}
 
-              <div className="mt-4 flex gap-2 border-b border-slate-200 pb-2">
+              <div className="mt-6 flex gap-4 border-b border-border">
                 {(['pending', 'failed', 'conflicts', 'activity', 'inventory'] as SyncTab[]).map((tab) => (
                   <button
                     key={tab}
                     onClick={() => setActiveTab(tab)}
-                    className={`rounded-md px-2 py-1 text-xs font-semibold ${
-                      activeTab === tab ? 'bg-primary-600 text-white' : 'bg-slate-100 text-slate-700'
+                    className={`-mb-px border-b-2 pb-2 text-[12.5px] ${
+                      activeTab === tab ? 'border-amber-500 font-semibold text-ink-600' : 'border-transparent text-paper-500 hover:text-ink-600'
                     }`}
                   >
-                    {tab === 'pending' ? `Pending (${pendingRows.length})` :
-                      tab === 'failed' ? `Failed (${failedRows.length})` :
-                        tab === 'conflicts' ? `Conflicts (${conflictRows.length})` :
-                          tab === 'activity' ? `Activity (${activityRows.length})` :
-                            `Inventory (${inventoryDiagnostics?.perSku?.length || 0})`}
+                    {tab === 'pending' ? `Waiting ${pendingRows.length}` :
+                      tab === 'failed' ? `Failed ${failedRows.length}` :
+                        tab === 'conflicts' ? `To resolve ${conflictRows.length}` :
+                          tab === 'activity' ? 'Activity' :
+                            'Stock check'}
                   </button>
                 ))}
               </div>
 
               <div className="mt-3 space-y-2">
                 {activeTab === 'pending' && pendingRows.map((row) => (
-                  <div key={row.event_id} className="rounded-md border border-slate-200 p-2 text-xs">
+                  <div key={row.event_id} className="rounded-md border border-border px-3 py-2 text-xs">
                     <p className="font-semibold text-slate-800">{row.event_type}</p>
-                    <p className="text-slate-500">{new Date(row.created_at).toLocaleString()}</p>
+                    <p className="text-slate-500">{new Date(row.created_at).toLocaleString('en-NG')}</p>
                     <p className="text-slate-500">Status: {row.status}</p>
                   </div>
                 ))}
@@ -577,15 +542,15 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
                 {activeTab === 'failed' && failedRows.map((row) => (
                   <div key={row.event_id} className="rounded-md border border-danger-200 bg-danger-50/40 p-2 text-xs">
                     <p className="font-semibold text-slate-800">{row.event_type}</p>
-                    <p className="text-slate-500">{new Date(row.created_at).toLocaleString()}</p>
+                    <p className="text-slate-500">{new Date(row.created_at).toLocaleString('en-NG')}</p>
                     <p className="text-danger-700">{row.last_error_message || "Some changes couldn't sync. Tap to review."}</p>
                     <p className="text-slate-500">
-                      Retry at: {row.next_retry_at ? new Date(row.next_retry_at).toLocaleString() : 'Manual retry required'}
+                      Retry at: {row.next_retry_at ? new Date(row.next_retry_at).toLocaleString('en-NG') : 'Manual retry required'}
                     </p>
                     <div className="mt-2 flex gap-2">
                       <button
                         onClick={() => handleRetryEvent(row.event_id)}
-                        className="rounded bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white"
+                        className="rounded bg-ink-600 px-2 py-1 text-[11px] font-semibold text-paper-50"
                       >
                         Retry
                       </button>
@@ -615,7 +580,7 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
                     <div className="mt-2 flex flex-wrap gap-2">
                       <button
                         onClick={() => handleResolveConflict(row.id, 'keep_local')}
-                        className="rounded bg-primary-600 px-2 py-1 text-[11px] font-semibold text-white"
+                        className="rounded bg-ink-600 px-2 py-1 text-[11px] font-semibold text-paper-50"
                       >
                         Keep Local
                       </button>
@@ -636,10 +601,10 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
                 ))}
 
                 {activeTab === 'activity' && activityRows.map((row, idx) => (
-                  <div key={`${row.event_id || 'activity'}-${idx}`} className="rounded-md border border-slate-200 p-2 text-xs">
+                  <div key={`${row.event_id || 'activity'}-${idx}`} className="rounded-md border border-border px-3 py-2 text-xs">
                     <p className="font-semibold text-slate-800">{row.summary_text}</p>
                     <p className="text-slate-500">
-                      {row.source} | {new Date(row.created_at).toLocaleString()}
+                      {row.source} | {new Date(row.created_at).toLocaleString('en-NG')}
                     </p>
                   </div>
                 ))}
@@ -649,7 +614,7 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
                     <div className="rounded-md border border-slate-200 bg-slate-50 p-2 text-xs">
                       <p className="font-semibold text-slate-900">Inventory Diagnostics</p>
                       <p className="text-slate-600">
-                        Last sync: {inventoryDiagnostics.lastSyncAt ? new Date(inventoryDiagnostics.lastSyncAt).toLocaleString() : 'Never'}
+                        Last sync: {inventoryDiagnostics.lastSyncAt ? new Date(inventoryDiagnostics.lastSyncAt).toLocaleString('en-NG') : 'Never'}
                       </p>
                       <p className="text-slate-600">
                         Applied events: {inventoryDiagnostics.appliedEventsCount} | Ledger rows: {inventoryDiagnostics.ledgerRowsCount} | Pending outbox: {inventoryDiagnostics.outboxPendingCount}
@@ -662,7 +627,7 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
                       </p>
                     </div>
                     {inventoryDiagnostics.perSku.slice(0, 60).map((row) => (
-                      <div key={row.skuKey} className="rounded-md border border-slate-200 p-2 text-xs">
+                      <div key={row.skuKey} className="rounded-md border border-border px-3 py-2 text-xs">
                         <p className="font-semibold text-slate-800">
                           {row.productName} {row.variantLabel ? `(${row.variantLabel})` : '(STD)'}
                         </p>
@@ -671,7 +636,7 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
                           Last deltas: {row.lastDeltas.length > 0 ? row.lastDeltas.join(', ') : 'none'}
                         </p>
                         <p className="text-slate-500">
-                          Last movement: {row.lastMovementAt ? new Date(row.lastMovementAt).toLocaleString() : 'none'}
+                          Last movement: {row.lastMovementAt ? new Date(row.lastMovementAt).toLocaleString('en-NG') : 'none'}
                         </p>
                       </div>
                     ))}
@@ -693,11 +658,6 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
 }
 
 // Business switch icon
-const SwitchIcon = () => (
-  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
-  </svg>
-)
 
 export function AppLayout() {
   const { user, business, logout, isOffline, refreshUser } = useAuthStore()
@@ -764,193 +724,168 @@ export function AppLayout() {
     return () => clearInterval(id)
   }, [refreshUser, location.pathname])
 
-  const pageTitle = useMemo(() => {
-    const path = location.pathname
-    if (path.startsWith('/sales/new')) return 'New Sale'
-    if (path.startsWith('/sales/history')) return 'Sales History'
-    if (path.startsWith('/sales/')) return 'Sale Details'
-    if (path.startsWith('/inventory/products')) return 'Products'
-    if (path.startsWith('/inventory/sets')) return 'Sets'
-    if (path.startsWith('/inventory/engine-types')) return 'Engine Types'
-    if (path.startsWith('/catalog')) return 'Bearing Catalog'
-    if (path.startsWith('/reports')) return 'Reports'
-    if (path.startsWith('/reconciliation')) return 'Reconciliation'
-    if (path.startsWith('/customers')) return 'Customers'
-    if (path.startsWith('/settings/business')) return 'Business Settings'
-    if (path.startsWith('/settings/payment')) return 'Payment Settings'
-    if (path.startsWith('/settings/variant-labels')) return 'Variant Labels'
-    if (path.startsWith('/settings/employees')) return 'Employees'
-    if (path.startsWith('/settings/devices')) return 'Devices'
-    if (path.startsWith('/settings/backup')) return 'Backup & Restore'
-    if (path.startsWith('/settings/reset')) return 'Reset'
-    return isOwner ? 'Dashboard' : 'Workspace'
-  }, [location.pathname, isOwner])
+  // F2 opens a new sale from anywhere.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'F2') {
+        event.preventDefault()
+        navigate('/sales/new')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [navigate])
 
-  const workspaceContentClass = location.pathname.startsWith('/sales/new')
-    ? 'flex-1 min-h-0 overflow-hidden p-6'
-    : 'flex-1 min-h-0 overflow-y-auto p-6'
+  // Show which server this copy syncs to whenever it isn't the live one, so test data never gets mistaken for the shop's.
+  const [testServer, setTestServer] = useState<string | null>(null)
+  useEffect(() => {
+    window.electronAPI
+      ?.getServerUrl?.()
+      .then((res) => {
+        const url = res?.data || ''
+        if (url && !url.includes('autostock-api-izz7.onrender.com')) setTestServer(url.replace(/^https?:\/\//, ''))
+      })
+      .catch(() => {})
+  }, [])
+
+  const isSalePage = location.pathname.startsWith('/sales/new')
+  const isSettings = location.pathname.startsWith('/settings')
 
   return (
-    <div className={`h-screen overflow-hidden box-border bg-surface-base ${isOffline ? 'border-2 border-warning-500' : ''}`}>
-      {isOffline && (
-        <div className="pointer-events-none fixed right-4 top-3 z-50 rounded-md border border-warning-500 bg-warning-50 px-3 py-1.5 text-xs font-semibold text-amber-700 shadow-sm">
-          Offline mode
-        </div>
-      )}
-
+    <div className="h-screen overflow-hidden bg-surface-base">
       <div className="flex h-full">
-        <aside className="no-print flex h-full w-[240px] shrink-0 flex-col border-r border-slate-700 bg-surface-nav">
-          <div className="h-16 border-b border-slate-700 px-4 py-3 text-white">
-            <h1 className="text-base font-semibold tracking-wide">AutoStock</h1>
-            <p className="truncate text-xs text-slate-300">{business?.name}</p>
+        <aside className="no-print flex h-full w-[220px] shrink-0 flex-col border-r border-border bg-surface-nav">
+          <div className="px-4 pb-4 pt-5">
+            <div className="flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-[3px] bg-ink-600 font-mono text-[12px] font-semibold text-amber-400">A</span>
+              <span className="display text-[17px] font-bold uppercase tracking-[0.02em] text-ink-600">AutoStock</span>
+            </div>
+            <p className="mt-2 truncate text-[12.5px] text-paper-500" title={business?.name}>{business?.name}</p>
           </div>
 
-          <nav className="flex-1 space-y-1 overflow-hidden px-3 py-4">
-            {isOwner && (
-              <NavItem to="/dashboard" icon={<DashboardIcon />} label="Dashboard" />
-            )}
+          <div className="px-3">
+            <NavLink
+              to="/sales/new"
+              className={({ isActive }) =>
+                `flex h-9 items-center justify-between rounded-md px-3 text-[13.5px] font-semibold transition-colors ${
+                  isActive ? 'bg-amber-500 text-ink-600' : 'bg-ink-600 text-paper-50 hover:bg-black'
+                }`
+              }
+            >
+              <span>New sale</span>
+              <span className="font-mono text-[10.5px] font-medium opacity-60">F2</span>
+            </NavLink>
+          </div>
 
+          <nav className="mt-5 flex-1 overflow-y-auto px-3 pb-4">
             {isOwner ? (
               <>
-                <NavGroup icon={<SalesIcon />} label="Sales" defaultOpen>
-                  <NavItem to="/sales/new" icon={<span className="w-5" />} label="New Sale" />
-                  <NavItem to="/sales/history" icon={<span className="w-5" />} label="History" />
-                </NavGroup>
-
-                <NavGroup icon={<InventoryIcon />} label="Inventory" defaultOpen>
-                  <NavItem to="/inventory/products" icon={<span className="w-5" />} label="Products" />
-                  <NavItem to="/inventory/sets" icon={<span className="w-5" />} label="Sets" />
-                  {isOwner && (
-                    <NavItem to="/inventory/engine-types" icon={<span className="w-5" />} label="Engine Types" />
-                  )}
-                </NavGroup>
-                <NavItem to="/catalog" icon={<CatalogIcon />} label="Bearing Catalog" />
+                <NavSection label="Shop">
+                  <NavItem to="/dashboard" label="Today" />
+                  <NavItem to="/sales/history" label="Sales" />
+                  <NavItem to="/customers" label="Customers & credit" />
+                  <NavItem to="/reports" label="Reports" />
+                </NavSection>
+                <NavSection label="Stock">
+                  <NavItem to="/inventory/products" label="Parts" />
+                  <NavItem to="/inventory/sets" label="Sets" />
+                  <NavItem to="/inventory/engine-types" label="Engines" />
+                  <NavItem to="/catalog" label="Bearing catalogue" />
+                  <NavItem to="/reconciliation" label="Stock check" />
+                </NavSection>
+                <NavSection label="Admin">
+                  <NavItem to="/settings/business" label="Settings" />
+                </NavSection>
               </>
             ) : (
-              <>
-                <NavItem to="/sales/new" icon={<SalesIcon />} label="Quick Sale" />
-                <NavItem to="/sales/history" icon={<SalesIcon />} label="Sales History" />
-                <NavItem to="/inventory/products" icon={<InventoryIcon />} label="Stock Lookup" />
-                <NavItem to="/inventory/sets" icon={<InventoryIcon />} label="Set Lookup" />
-                <NavItem to="/catalog" icon={<CatalogIcon />} label="Bearing Catalog" />
-              </>
-            )}
-
-            {isOwner && (
-              <>
-                <NavItem to="/reconciliation" icon={<ReconcileIcon />} label="Reconciliation" />
-                <NavItem to="/reports" icon={<ReportsIcon />} label="Reports" />
-                <NavItem to="/customers" icon={<CustomersIcon />} label="Customers" />
-
-                <NavGroup icon={<SettingsIcon />} label="Settings">
-                  <NavItem to="/settings/business" icon={<span className="w-5" />} label="Business" />
-                  <NavItem to="/settings/payment" icon={<span className="w-5" />} label="Payment" />
-                  <NavItem to="/settings/variant-labels" icon={<span className="w-5" />} label="Variant Labels" />
-                  <NavItem to="/settings/employees" icon={<span className="w-5" />} label="Employees" />
-                  <NavItem to="/settings/devices" icon={<span className="w-5" />} label="Devices" />
-                  <NavItem to="/settings/backup" icon={<span className="w-5" />} label="Backup" />
-                  <NavItem to="/settings/reset" icon={<span className="w-5" />} label="Reset" />
-                </NavGroup>
-              </>
+              <NavSection label="Counter">
+                <NavItem to="/sales/history" label="Sales" />
+                <NavItem to="/inventory/products" label="Check stock" />
+                <NavItem to="/inventory/sets" label="Sets" />
+                <NavItem to="/catalog" label="Bearing catalogue" />
+              </NavSection>
             )}
           </nav>
 
-          <div className="border-t border-slate-700 px-4 py-3">
-            <div className="rounded-xl border border-slate-700 bg-slate-900/50 p-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-600/25">
-                  <span className="text-sm font-semibold text-primary-100">
-                    {user?.full_name?.charAt(0).toUpperCase()}
-                  </span>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-white">{user?.full_name}</p>
-                  <p className="truncate text-xs capitalize text-slate-300">{user?.role}</p>
-                </div>
-              </div>
-              <Button
-                variant="ghost"
-                fullWidth
-                onClick={() => {
-                  void handleLogout()
-                }}
-                className="mt-3 justify-start text-danger-500 hover:bg-danger-50/10"
-              >
-                <LogoutIcon />
-                <span>Logout</span>
-              </Button>
-              {isOwner && (
-                <Button
-                  variant="ghost"
-                  fullWidth
-                  onClick={() => void handleOpenBusinessSwitch()}
-                  className="mt-1 justify-start text-slate-400 hover:bg-slate-700/50"
-                >
-                  <SwitchIcon />
-                  <span>Switch Business</span>
-                </Button>
-              )}
+          <div className="border-t border-border px-1.5 py-2">
+            <SyncIndicator onSessionExpired={handleLogout} />
+          </div>
+          <div className="flex items-center gap-2 border-t border-border px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13px] font-medium text-ink-600">{user?.full_name}</p>
+              <p className="text-[11.5px] text-paper-500">{isOwner ? 'Owner' : 'Staff'}</p>
             </div>
+            {isOwner && (
+              <button
+                onClick={() => void handleOpenBusinessSwitch()}
+                className="rounded px-1.5 py-1 text-[12px] text-paper-500 hover:bg-paper-200/60 hover:text-ink-600"
+                title="Switch business"
+              >
+                Switch
+              </button>
+            )}
+            <button
+              onClick={() => {
+                void handleLogout()
+              }}
+              className="rounded px-1.5 py-1 text-[12px] text-paper-500 hover:bg-paper-200/60 hover:text-red-600"
+              title="Sign out"
+            >
+              Sign out
+            </button>
           </div>
         </aside>
 
-        {/* Business Switch Modal */}
         {showBusinessSwitch && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setShowBusinessSwitch(false)}>
-            <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
-              <h2 className="text-lg font-semibold text-gray-900 mb-4">Switch Business</h2>
-              <div className="space-y-2 max-h-64 overflow-y-auto">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-600/40" onClick={() => setShowBusinessSwitch(false)}>
+            <div className="w-full max-w-md rounded-lg border border-border-strong bg-surface-panel shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <h2 className="border-b border-border px-5 py-3.5 text-[15px] font-semibold text-ink-600">Switch business</h2>
+              <div className="max-h-72 overflow-y-auto">
                 {registeredBusinesses.map((b) => (
                   <button
                     key={b.id}
                     disabled={switchingTo !== null}
                     onClick={() => void handleSwitchBusiness(b.id)}
-                    className={`w-full flex items-center justify-between rounded-lg border px-4 py-3 text-left transition ${
-                      b.id === business?.id
-                        ? 'border-primary-500 bg-primary-50'
-                        : 'border-gray-200 hover:border-primary-300 hover:bg-gray-50'
-                    }`}
+                    className="flex w-full items-center justify-between border-b border-border px-5 py-3 text-left last:border-b-0 hover:bg-paper-50"
                   >
                     <div>
-                      <p className="font-medium text-gray-900">{b.name}</p>
-                      <p className="text-xs text-gray-500">Last used: {new Date(b.lastUsedAt).toLocaleDateString()}</p>
+                      <p className="text-sm font-medium text-ink-600">{b.name}</p>
+                      <p className="text-[12px] text-paper-500">Last opened {new Date(b.lastUsedAt).toLocaleDateString('en-NG')}</p>
                     </div>
-                    {b.id === business?.id && (
-                      <span className="text-xs font-medium text-primary-600 bg-primary-100 px-2 py-0.5 rounded-full">Current</span>
-                    )}
-                    {switchingTo === b.id && (
-                      <div className="w-5 h-5 border-2 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-                    )}
+                    {b.id === business?.id && <span className="tag">Open now</span>}
+                    {switchingTo === b.id && <span className="h-4 w-4 animate-spin rounded-full border-2 border-paper-300 border-r-ink-600" />}
                   </button>
                 ))}
+                {registeredBusinesses.length === 0 && (
+                  <p className="px-5 py-6 text-center text-sm text-paper-500">This computer only has one business.</p>
+                )}
               </div>
-              {registeredBusinesses.length === 0 && (
-                <p className="text-center text-gray-500 py-4">No other businesses found.</p>
-              )}
-              <div className="mt-4 flex justify-end">
-                <Button variant="ghost" onClick={() => setShowBusinessSwitch(false)}>Cancel</Button>
+              <div className="flex justify-end border-t border-border bg-paper-50 px-5 py-3">
+                <Button variant="secondary" size="sm" onClick={() => setShowBusinessSwitch(false)}>Close</Button>
               </div>
             </div>
           </div>
         )}
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-surface-base">
-          <header className="h-16 shrink-0 border-b border-border bg-surface-panel px-6">
-            <div className="flex h-full items-center justify-between">
-              <div>
-                <p className="text-meta uppercase tracking-[0.08em] text-slate-500">
-                  {isOwner ? 'Owner Workspace' : 'Employee Workspace'}
-                </p>
-                <h1 className="text-section text-text-primary">{pageTitle}</h1>
-              </div>
-              <div className="flex items-center gap-3">
-                <SyncIndicator onSessionExpired={handleLogout} />
-                <span className="text-sm font-medium text-slate-600">{business?.name}</span>
-              </div>
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {testServer && (
+            <div className="no-print flex shrink-0 items-center gap-2 border-b border-ink-600 bg-ink-600 px-8 py-1.5 text-[12.5px] text-paper-200">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              <span>
+                <strong className="font-semibold text-amber-400">Test server</strong> · {testServer} · nothing here reaches the shop's real records.
+              </span>
             </div>
-          </header>
-
-          <section className={workspaceContentClass}>
+          )}
+          {isOffline && (
+            <div className="no-print flex shrink-0 items-center gap-2 border-b border-amber-300 bg-amber-50 px-8 py-2 text-[13px] text-amber-800">
+              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              <span>
+                <strong className="font-semibold">Offline.</strong> Sales save on this computer and send when you're back online.
+              </span>
+            </div>
+          )}
+          <section className={isSalePage ? 'min-h-0 flex-1 overflow-hidden' : 'min-h-0 flex-1 overflow-y-auto px-8 py-7'}>
+            {isSettings && <SettingsTabs />}
             <Outlet />
           </section>
         </main>
@@ -958,5 +893,3 @@ export function AppLayout() {
     </div>
   )
 }
-
-

@@ -7,7 +7,7 @@ export class EmailService {
   async sendPasswordResetEmail(to: string, resetToken: string): Promise<boolean> {
     const apiKey = process.env.RESEND_API_KEY;
     const from = process.env.RESEND_FROM || 'noreply@autostock.com.ng';
-    const resetUrl = `${process.env.APP_URL || 'https://autostockapi-production.up.railway.app'}/reset-password?token=${resetToken}`;
+    const resetUrl = `${process.env.APP_URL || 'https://autostock-api-izz7.onrender.com'}/reset-password?token=${resetToken}`;
 
     if (!apiKey) {
       this.logger.log(`[DEV] Reset token for ${to}: ${resetToken}`);

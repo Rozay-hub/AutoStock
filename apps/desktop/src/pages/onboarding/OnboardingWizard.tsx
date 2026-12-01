@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Card, Input, Select } from '@/components/ui'
+import { Button, Input, Select } from '@/components/ui'
 import { useAuthStore } from '@/store/authStore'
 import { run, query, getOne } from '@/lib/db'
 import {
@@ -19,11 +19,11 @@ type WizardStep = 0 | 1 | 2 | 3 | 4 | 5 | 6
 
 const STEP_TITLES = [
   'Welcome',
-  'Business Basics',
-  'Add First Product',
-  'Add First Customer',
-  'Record First Sale',
-  'Sync & Offline',
+  'Your shop',
+  'First part',
+  'First customer',
+  'First sale',
+  'Offline and sync',
   'Backup',
 ]
 
@@ -42,7 +42,7 @@ export function OnboardingWizard() {
   // Step 2: Product
   const [prodForm, setProdForm] = useState({
     name: '',
-    type: 'main' as 'main' | 'conrod' | 'other',
+    type: 'main' as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
     engineType: '',
     price: '',
     costPrice: '',
@@ -396,50 +396,27 @@ export function OnboardingWizard() {
     } catch {}
   }
 
-  const renderProgressBar = () => (
-    <div className="flex items-center gap-1 mb-6">
-      {STEP_TITLES.map((title, i) => (
-        <div key={i} className="flex-1 flex flex-col items-center">
-          <div
-            className={`h-2 w-full rounded-full transition-colors ${
-              i <= step ? 'bg-primary-500' : 'bg-gray-200'
-            }`}
-          />
-          <span className={`text-xs mt-1 ${i === step ? 'text-primary-600 font-medium' : 'text-gray-400'}`}>
-            {title}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-
   const renderStep0 = () => (
-    <div className="text-center space-y-6">
-      <div className="w-16 h-16 bg-primary-100 rounded-full flex items-center justify-center mx-auto">
-        <svg className="w-8 h-8 text-primary-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-        </svg>
-      </div>
-      <h2 className="text-2xl font-bold text-gray-900">Welcome to AutoStock</h2>
-      <p className="text-gray-600 max-w-md mx-auto">
-        AutoStock works offline. Your data is saved locally and syncs automatically when internet returns.
-        Let's get your business set up in a few minutes.
+    <div className="space-y-6">
+      <h2 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Welcome to AutoStock</h2>
+      <p className="max-w-md text-[14.5px] leading-relaxed text-paper-700">
+        Five short steps: your shop details, one part, one customer and a test sale. You can skip any of them and come back later.
       </p>
-      <div className="flex flex-col gap-3 max-w-xs mx-auto pt-4">
+      <div className="flex max-w-xs flex-col gap-3 pt-2">
         <Button onClick={next} fullWidth>
-          Start Setup
+          Start setup
         </Button>
         <Button variant="secondary" onClick={handleRestoreBackup} fullWidth>
-          Restore from Backup
+          Restore from a backup
         </Button>
-        <p className="text-center text-sm text-gray-500 pt-1">
+        <p className="pt-1 text-sm text-paper-500">
           Already have an account?{' '}
           <a
             href="#"
-            className="text-primary-600 hover:text-primary-700 font-medium"
+            className="font-medium text-ink-600 underline underline-offset-2"
             onClick={(e) => { e.preventDefault(); navigate('/login') }}
           >
-            Sign In
+            Sign in
           </a>
         </p>
       </div>
@@ -449,12 +426,12 @@ export function OnboardingWizard() {
   const renderStep1 = () => (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-gray-900">Business Basics</h2>
-        <p className="text-gray-500 text-sm">Confirm your business details.</p>
+        <h2 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Your shop</h2>
+        <p className="mt-1 text-[13.5px] text-paper-500">Confirm your business details.</p>
       </div>
       <div className="space-y-4">
         <Input
-          label="Business Name"
+          label="Business name"
           value={bizForm.name}
           onChange={(e) => setBizForm({ ...bizForm, name: e.target.value })}
           placeholder="Enter business name"
@@ -487,8 +464,8 @@ export function OnboardingWizard() {
   const renderStep2 = () => (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-gray-900">Add Your First Product</h2>
-        <p className="text-gray-500 text-sm">Add one product with initial stock to get started.</p>
+        <h2 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Add your first part</h2>
+        <p className="mt-1 text-[13.5px] text-paper-500">Add one product with initial stock to get started.</p>
       </div>
       {createdProductId ? (
         <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
@@ -498,23 +475,25 @@ export function OnboardingWizard() {
       ) : (
         <div className="space-y-4">
           <Input
-            label="Product Name"
+            label="Part name"
             value={prodForm.name}
             onChange={(e) => setProdForm({ ...prodForm, name: e.target.value })}
             placeholder="e.g. 4HF1 Piston"
           />
           <Select
-            label="Product Type"
+            label="Part type"
             value={prodForm.type}
             onChange={(e) => setProdForm({ ...prodForm, type: e.target.value as any })}
             options={[
               { value: 'main', label: 'Main Bearing' },
               { value: 'conrod', label: 'Con-rod Bearing' },
+              { value: 'piston_ring', label: 'Piston Ring Set' },
+              { value: 'cylinder_liner', label: 'Cylinder Liner' },
               { value: 'other', label: 'Other' },
             ]}
           />
           <Input
-            label="Engine Type"
+            label="Engine"
             value={prodForm.engineType}
             onChange={(e) => setProdForm({ ...prodForm, engineType: e.target.value })}
             placeholder="e.g. 4HF1"
@@ -522,14 +501,14 @@ export function OnboardingWizard() {
           />
           <div className="grid grid-cols-2 gap-4">
             <Input
-              label="Selling Price"
+              label="Selling price"
               type="number"
               value={prodForm.price}
               onChange={(e) => setProdForm({ ...prodForm, price: e.target.value })}
               placeholder="0.00"
             />
             <Input
-              label="Cost Price"
+              label="Cost price"
               type="number"
               value={prodForm.costPrice}
               onChange={(e) => setProdForm({ ...prodForm, costPrice: e.target.value })}
@@ -550,7 +529,7 @@ export function OnboardingWizard() {
         {createdProductId ? (
           <Button onClick={next}>Continue</Button>
         ) : (
-          <Button onClick={handleCreateProduct} loading={saving}>Add Product</Button>
+          <Button onClick={handleCreateProduct} loading={saving}>Add part</Button>
         )}
       </div>
     </div>
@@ -559,8 +538,8 @@ export function OnboardingWizard() {
   const renderStep3 = () => (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-gray-900">Add Your First Customer</h2>
-        <p className="text-gray-500 text-sm">Optional — you can add customers later.</p>
+        <h2 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Add your first customer</h2>
+        <p className="mt-1 text-[13.5px] text-paper-500">Optional — you can add customers later.</p>
       </div>
       {createdCustomerId ? (
         <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
@@ -569,7 +548,7 @@ export function OnboardingWizard() {
       ) : (
         <div className="space-y-4">
           <Input
-            label="Customer Name"
+            label="Customer name"
             value={custForm.name}
             onChange={(e) => setCustForm({ ...custForm, name: e.target.value })}
             placeholder="e.g. Emeka Motors"
@@ -598,8 +577,8 @@ export function OnboardingWizard() {
   const renderStep4 = () => (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-gray-900">Record Your First Sale</h2>
-        <p className="text-gray-500 text-sm">
+        <h2 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Record your first sale</h2>
+        <p className="mt-1 text-[13.5px] text-paper-500">
           Sell <span className="font-medium">{createdProductName}</span> to see how AutoStock tracks inventory.
         </p>
       </div>
@@ -617,7 +596,7 @@ export function OnboardingWizard() {
               </p>
             </div>
             <div className="bg-amber-50 rounded-lg p-3">
-              <p className="text-xs text-amber-600">Stock Remaining</p>
+              <p className="text-xs text-amber-600">Stock remaining</p>
               <p className="text-lg font-bold text-amber-700">
                 {(parseInt(prodForm.initialStock) || 0) - (parseInt(saleForm.qty) || 1)}
               </p>
@@ -641,7 +620,7 @@ export function OnboardingWizard() {
               placeholder="1"
             />
             <Input
-              label="Unit Price"
+              label="Unit price"
               type="number"
               value={saleForm.price}
               onChange={(e) => setSaleForm({ ...saleForm, price: e.target.value })}
@@ -649,7 +628,7 @@ export function OnboardingWizard() {
             />
           </div>
           <Input
-            label="Amount Paid Now"
+            label="Amount paid now"
             type="number"
             value={saleForm.paidNow}
             onChange={(e) => setSaleForm({ ...saleForm, paidNow: e.target.value })}
@@ -665,7 +644,7 @@ export function OnboardingWizard() {
         ) : (
           <div className="flex gap-2">
             <Button variant="secondary" onClick={next}>Skip</Button>
-            <Button onClick={handleRecordSale} loading={saving}>Record Sale</Button>
+            <Button onClick={handleRecordSale} loading={saving}>Record sale</Button>
           </div>
         )}
       </div>
@@ -675,44 +654,29 @@ export function OnboardingWizard() {
   const renderStep5 = () => (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-gray-900">Sync & Offline Mode</h2>
-        <p className="text-gray-500 text-sm">AutoStock works offline. Here's how sync works.</p>
+        <h2 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Works without internet</h2>
+        <p className="mt-1 text-[13.5px] text-paper-500">AutoStock works offline. Here's how sync works.</p>
       </div>
       <div className="space-y-4">
-        <div className="bg-gray-50 rounded-lg p-4 space-y-3">
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-              <div className="w-3 h-3 bg-green-500 rounded-full" />
-            </div>
-            <div>
-              <p className="font-medium text-gray-900 text-sm">Online</p>
-              <p className="text-gray-600 text-xs">Data syncs automatically to the cloud every few seconds.</p>
-            </div>
+        <dl className="divide-y divide-border rounded-md border border-border bg-surface-panel text-[13.5px]">
+          <div className="flex gap-4 px-4 py-3">
+            <dt className="w-28 shrink-0 font-medium text-ink-600">Online</dt>
+            <dd className="text-paper-600">Sales and stock send to the server every few seconds.</dd>
           </div>
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 bg-amber-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-              <div className="w-3 h-3 bg-amber-500 rounded-full" />
-            </div>
-            <div>
-              <p className="font-medium text-gray-900 text-sm">Offline</p>
-              <p className="text-gray-600 text-xs">Keep selling and adding stock. Everything syncs when internet returns.</p>
-            </div>
+          <div className="flex gap-4 px-4 py-3">
+            <dt className="w-28 shrink-0 font-medium text-ink-600">Offline</dt>
+            <dd className="text-paper-600">Keep selling and receiving stock. It all sends when the connection is back.</dd>
           </div>
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-              <div className="w-3 h-3 bg-blue-500 rounded-full" />
-            </div>
-            <div>
-              <p className="font-medium text-gray-900 text-sm">Multi-device</p>
-              <p className="text-gray-600 text-xs">Multiple devices can use the same business account. Data syncs between them.</p>
-            </div>
+          <div className="flex gap-4 px-4 py-3">
+            <dt className="w-28 shrink-0 font-medium text-ink-600">More devices</dt>
+            <dd className="text-paper-600">The counter PC and staff phones share one shop. Each sees the others' sales.</dd>
           </div>
-        </div>
+        </dl>
 
-        <div className="border rounded-lg p-4">
+        <div className="rounded-md border border-border bg-surface-panel p-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-gray-900">Current Status</p>
+              <p className="text-sm font-medium text-gray-900">Current status</p>
               <p className="text-xs text-gray-500">
                 {syncStatus.isOnline ? (
                   syncStatus.pendingCount > 0 ? `Syncing... ${syncStatus.pendingCount} pending` : 'All synced'
@@ -725,7 +689,7 @@ export function OnboardingWizard() {
           </div>
           {syncStatus.isOnline && syncStatus.pendingCount > 0 && (
             <Button size="sm" variant="secondary" className="mt-3" onClick={handleSyncNow}>
-              Sync Now
+              Sync now
             </Button>
           )}
         </div>
@@ -740,8 +704,8 @@ export function OnboardingWizard() {
   const renderStep6 = () => (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-gray-900">Backup Your Data</h2>
-        <p className="text-gray-500 text-sm">
+        <h2 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Keep a backup</h2>
+        <p className="mt-1 text-[13.5px] text-paper-500">
           Internet can be unreliable. Backups protect your records even if something goes wrong.
         </p>
       </div>
@@ -756,7 +720,7 @@ export function OnboardingWizard() {
       ) : (
         <div className="flex flex-col gap-3">
           <Button onClick={handleExportBackup} fullWidth>
-            Create Backup Now
+            Create backup now
           </Button>
           <Button
             variant="secondary"
@@ -766,14 +730,14 @@ export function OnboardingWizard() {
             }}
             fullWidth
           >
-            Remind Me Later
+            Remind me later
           </Button>
         </div>
       )}
       <div className="flex justify-between pt-4">
         <Button variant="secondary" onClick={prev}>Back</Button>
         <Button onClick={handleComplete}>
-          Go to Dashboard
+          Open AutoStock
         </Button>
       </div>
     </div>
@@ -782,21 +746,30 @@ export function OnboardingWizard() {
   const steps = [renderStep0, renderStep1, renderStep2, renderStep3, renderStep4, renderStep5, renderStep6]
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 p-4">
-      <div className="w-full max-w-lg">
-        <div className="text-center mb-4">
-          <h1 className="text-2xl font-bold text-primary-600">AutoStock</h1>
+    <div className="grid min-h-screen bg-surface-base lg:grid-cols-[280px_1fr]">
+      <aside className="hidden border-r border-border bg-surface-nav px-6 py-8 lg:block">
+        <div className="flex items-center gap-2">
+          <span className="flex h-6 w-6 items-center justify-center rounded-[3px] bg-ink-600 font-mono text-[12px] font-semibold text-amber-400">A</span>
+          <span className="display text-[17px] font-bold uppercase tracking-[0.02em] text-ink-600">AutoStock</span>
         </div>
-        <Card padding="lg">
-          {step > 0 && renderProgressBar()}
+        <p className="label mt-10">Setting up {business?.name || 'your shop'}</p>
+        <ol className="mt-3 space-y-1">
+          {STEP_TITLES.map((title, i) => (
+            <li key={title} className={`flex items-center gap-3 rounded-[3px] px-2 py-1.5 text-[13.5px] ${i === step ? 'bg-surface-panel font-semibold text-ink-600 ring-1 ring-inset ring-border-strong' : i < step ? 'text-paper-600' : 'text-paper-400'}`}>
+              <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border text-[10px] ${i < step ? 'border-ink-600 bg-ink-600 text-paper-50' : i === step ? 'border-amber-500 bg-amber-500' : 'border-border-strong'}`}>
+                {i < step ? '✓' : ''}
+              </span>
+              {title}
+            </li>
+          ))}
+        </ol>
+      </aside>
+      <main className="flex items-start justify-center px-6 py-12 lg:items-center">
+        <div className="w-full max-w-xl">
+          {step > 0 && <p className="label mb-3 lg:hidden">Step {step} of {STEP_TITLES.length - 1}</p>}
           {steps[step]()}
-        </Card>
-        {step > 0 && (
-          <p className="text-center text-xs text-gray-400 mt-4">
-            Step {step} of {STEP_TITLES.length - 1}
-          </p>
-        )}
-      </div>
+        </div>
+      </main>
     </div>
   )
 }

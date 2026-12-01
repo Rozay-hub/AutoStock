@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { AuthShell } from '@/components/layout/AuthShell'
 import { Link } from 'react-router-dom'
-import { Button, Input, Card } from '@/components/ui'
+import { Button, Input } from '@/components/ui'
 
 export function ForgotPasswordPage() {
   const [emailOrPhone, setEmailOrPhone] = useState('')
@@ -19,7 +20,7 @@ export function ForgotPasswordPage() {
     setError(null)
     try {
       const serverUrl = await window.electronAPI.getServerUrl()
-      const baseUrl = serverUrl.success && serverUrl.data ? serverUrl.data : 'https://autostockapi-production.up.railway.app'
+      const baseUrl = serverUrl.success && serverUrl.data ? serverUrl.data : 'https://autostock-api-izz7.onrender.com'
 
       const res = await fetch(`${baseUrl}/auth/forgot-password`, {
         method: 'POST',
@@ -41,32 +42,19 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 p-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-primary-600">AutoStock</h1>
-          <p className="text-gray-600 mt-2">Reset your password</p>
-        </div>
-
-        <Card padding="lg">
+    <AuthShell title="Reset your password">
           {submitted ? (
-            <div className="text-center space-y-4">
-              <div className="w-12 h-12 bg-green-100 rounded-full flex items-center justify-center mx-auto">
-                <svg className="w-6 h-6 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                </svg>
-              </div>
-              <h2 className="text-lg font-semibold text-gray-900">Check your email</h2>
+            <div className="space-y-4">
+              <h2 className="text-[15px] font-semibold text-ink-600">Check your email</h2>
               <p className="text-gray-600 text-sm">
                 If an account exists for <strong>{emailOrPhone}</strong>, you'll receive password reset instructions.
               </p>
-              <Link to="/login" className="text-primary-600 hover:text-primary-700 font-medium text-sm">
-                Back to Sign In
+              <Link to="/login" className="font-medium text-ink-600 underline underline-offset-2 hover:text-black text-sm">
+                Back to sign in
               </Link>
             </div>
           ) : (
             <>
-              <h2 className="text-xl font-semibold text-gray-900 mb-2">Forgot Password</h2>
               <p className="text-gray-500 text-sm mb-6">
                 Enter your email or phone number. This requires an internet connection.
               </p>
@@ -80,27 +68,25 @@ export function ForgotPasswordPage() {
                 />
 
                 {error && (
-                  <div className="p-3 bg-danger-50 border border-danger-200 rounded-lg">
+                  <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5">
                     <p className="text-sm text-danger-600">{error}</p>
                   </div>
                 )}
 
                 <Button type="submit" fullWidth loading={loading}>
-                  Send Reset Instructions
+                  Send reset instructions
                 </Button>
               </form>
 
-              <div className="mt-6 pt-6 border-t border-gray-200">
-                <p className="text-center text-sm text-gray-600">
-                  <Link to="/login" className="text-primary-600 hover:text-primary-700 font-medium">
-                    Back to Sign In
+              <div className="mt-8 border-t border-border pt-6">
+                <p className="text-sm text-paper-600">
+                  <Link to="/login" className="font-medium text-ink-600 underline underline-offset-2 hover:text-black">
+                    Back to sign in
                   </Link>
                 </p>
               </div>
             </>
           )}
-        </Card>
-      </div>
-    </div>
+        </AuthShell>
   )
 }

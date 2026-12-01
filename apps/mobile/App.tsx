@@ -56,14 +56,14 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
   render() {
     if (this.state.error) {
       return (
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: '#f8fafc' }}>
-          <Text style={{ fontSize: 20, fontWeight: '700', color: '#dc2626', marginBottom: 12 }}>Something went wrong</Text>
-          <Text style={{ fontSize: 14, color: '#64748b', textAlign: 'center', marginBottom: 24 }}>{this.state.error.message}</Text>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: '#F2F1EE' }}>
+          <Text style={{ fontSize: 20, fontWeight: '700', color: '#B23A24', marginBottom: 12 }}>This screen crashed. Your data is safe.</Text>
+          <Text style={{ fontSize: 14, color: '#75726C', textAlign: 'center', marginBottom: 24 }}>{this.state.error.message}</Text>
           <TouchableOpacity
             onPress={() => this.setState({ error: null })}
-            style={{ paddingHorizontal: 24, paddingVertical: 12, backgroundColor: '#0b6ef9', borderRadius: 12 }}
+            style={{ paddingHorizontal: 24, paddingVertical: 12, backgroundColor: '#151513', borderRadius: 6 }}
           >
-            <Text style={{ color: '#fff', fontWeight: '600' }}>Try Again</Text>
+            <Text style={{ color: '#fff', fontWeight: '600' }}>Reload</Text>
           </TouchableOpacity>
         </View>
       );
@@ -138,10 +138,10 @@ function SyncStatusPill({ status, onPress }: { status: SyncStatus; onPress: () =
           : status.isSyncing
             ? 'Syncing'
             : (status.failedCount > 0 || status.conflictCount > 0)
-              ? 'Error'
+              ? 'Sync problem'
               : status.pendingCount > 0
                 ? `${status.pendingCount} pending`
-                : 'Synced'}
+                : 'All synced'}
       </Text>
     </TouchableOpacity>
   );
@@ -154,22 +154,20 @@ function SyncTopBar({
   status: SyncStatus;
   variant: 'offline' | 'pending' | 'error' | 'synced';
 }) {
+  // When everything is synced there's nothing to say, so the bar stays out of the way.
+  if (variant === 'synced') return null;
   const statusText = variant === 'offline'
-    ? `Offline | Pending ${status.pendingCount}`
+    ? `Offline. Saving on this phone${status.pendingCount > 0 ? ` · ${status.pendingCount} waiting` : ''}`
     : variant === 'error'
-      ? `Sync error | Failed ${status.failedCount}`
-    : variant === 'pending'
-      ? `Pending ${status.pendingCount}`
-      : 'Synced';
+      ? `${status.failedCount} ${status.failedCount === 1 ? 'change' : 'changes'} didn't send. Open More → Sync.`
+    : `Sending ${status.pendingCount} ${status.pendingCount === 1 ? 'change' : 'changes'}`;
   return (
     <View
       style={[
         styles.syncTopBar,
-        variant === 'synced'
-          ? styles.syncTopBarOnline
-          : variant === 'error'
-            ? styles.syncTopBarError
-            : styles.syncTopBarWarning,
+        variant === 'error'
+          ? styles.syncTopBarError
+          : styles.syncTopBarWarning,
       ]}
     >
       <Text style={styles.syncTopBarText}>{statusText}</Text>
@@ -307,7 +305,7 @@ function MainTabs() {
             name="Products"
             component={ProductsScreen}
             options={{
-              tabBarLabel: 'Products',
+              tabBarLabel: 'Parts',
               tabBarIcon: ({ focused }) => <TabIcon name="cube-outline" activeName="cube" focused={focused} />,
             }}
           />
@@ -425,18 +423,18 @@ function RootNavigator() {
           <>
             <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
             <Stack.Screen name="SaleDetail" component={SaleDetailScreen} options={{ title: 'Receipt' }} />
-            <Stack.Screen name="EngineTypes" component={EngineTypesScreen} options={{ title: 'Engine Types' }} />
+            <Stack.Screen name="EngineTypes" component={EngineTypesScreen} options={{ title: 'Engines' }} />
             <Stack.Screen name="Sets" component={SetsScreen} options={{ title: 'Sets' }} />
             <Stack.Screen name="Reports" component={ReportsScreen} options={{ title: 'Reports' }} />
-            <Stack.Screen name="Reconciliation" component={ReconciliationScreen} options={{ title: 'Reconciliation' }} />
-            <Stack.Screen name="BusinessSettings" component={BusinessSettingsScreen} options={{ title: 'Business Settings' }} />
-            <Stack.Screen name="Employees" component={EmployeesScreen} options={{ title: 'Employees' }} />
-            <Stack.Screen name="VariantLabels" component={VariantLabelsScreen} options={{ title: 'Variant Labels' }} />
-            <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: 'Customers' }} />
-            <Stack.Screen name="Catalog" component={CatalogScreen} options={{ title: 'Bearing Catalog' }} />
-            <Stack.Screen name="SyncCenter" component={SyncCenterScreen} options={{ title: 'Sync Center' }} />
-            <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: 'Change Password' }} />
-            <Stack.Screen name="BackupRestore" component={BackupRestoreScreen} options={{ title: 'Backup & Restore' }} />
+            <Stack.Screen name="Reconciliation" component={ReconciliationScreen} options={{ title: 'Stock check' }} />
+            <Stack.Screen name="BusinessSettings" component={BusinessSettingsScreen} options={{ title: 'Business' }} />
+            <Stack.Screen name="Employees" component={EmployeesScreen} options={{ title: 'Staff' }} />
+            <Stack.Screen name="VariantLabels" component={VariantLabelsScreen} options={{ title: 'Sizes' }} />
+            <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: 'Customers & credit' }} />
+            <Stack.Screen name="Catalog" component={CatalogScreen} options={{ title: 'Bearing catalogue' }} />
+            <Stack.Screen name="SyncCenter" component={SyncCenterScreen} options={{ title: 'Sync' }} />
+            <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: 'Change password' }} />
+            <Stack.Screen name="BackupRestore" component={BackupRestoreScreen} options={{ title: 'Backup' }} />
           </>
         )
       ) : (
@@ -497,13 +495,13 @@ const styles = StyleSheet.create({
     borderBottomColor: colorTokens.success,
   },
   syncTopBarWarning: {
-    backgroundColor: colorTokens.warning,
-    borderBottomColor: colorTokens.warning,
+    backgroundColor: colorTokens.signalSoft,
+    borderBottomColor: '#EFB451',
   },
   syncTopBarText: {
     fontSize: typographyTokens.meta,
     fontWeight: '600',
-    color: '#ffffff',
+    color: '#8F5207',
   },
   headerTitlePhone: {
     fontWeight: '700',
@@ -522,7 +520,7 @@ const styles = StyleSheet.create({
     backgroundColor: colorTokens.panelSurface,
     borderTopWidth: 1,
     borderTopColor: colorTokens.borderDefault,
-    elevation: 6,
+    elevation: 0,
   },
   tabBarLandscape: {
     height: Platform.OS === 'android' ? 52 : 56,
@@ -531,7 +529,7 @@ const styles = StyleSheet.create({
     backgroundColor: colorTokens.panelSurface,
     borderTopWidth: 1,
     borderTopColor: colorTokens.borderDefault,
-    elevation: 6,
+    elevation: 0,
   },
   tabBarTablet: {
     height: Platform.OS === 'android' ? 94 : 104,
@@ -540,7 +538,7 @@ const styles = StyleSheet.create({
     backgroundColor: colorTokens.panelSurface,
     borderTopWidth: 1,
     borderTopColor: colorTokens.borderDefault,
-    elevation: 6,
+    elevation: 0,
   },
   tabBarTabletLandscape: {
     height: Platform.OS === 'android' ? 64 : 72,
@@ -549,7 +547,7 @@ const styles = StyleSheet.create({
     backgroundColor: colorTokens.panelSurface,
     borderTopWidth: 1,
     borderTopColor: colorTokens.borderDefault,
-    elevation: 6,
+    elevation: 0,
   },
   tabBarItem: {
     minHeight: touchTokens.minTarget,
@@ -571,15 +569,15 @@ const styles = StyleSheet.create({
   tabIconShell: {
     width: touchTokens.tabIcon,
     height: touchTokens.tabIcon,
-    borderRadius: 24,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   tabIconShellActive: {
-    backgroundColor: '#eaf2ff',
+    backgroundColor: '#F2F1EE',
   },
   tabIconShellIdle: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#F2F1EE',
   },
   syncPill: {
     flexDirection: 'row',
@@ -603,12 +601,12 @@ const styles = StyleSheet.create({
   syncDotOffline: { backgroundColor: colorTokens.textDim },
   syncDotWarning: { backgroundColor: colorTokens.warning },
   syncTopBarError: {
-    backgroundColor: colorTokens.danger,
-    borderBottomColor: colorTokens.danger,
+    backgroundColor: '#FBEFEC',
+    borderBottomColor: '#EBB2A5',
   },
   syncPillText: {
     fontSize: typographyTokens.meta,
-    color: '#334155',
+    color: '#3D3B37',
     fontWeight: '700',
   },
 });

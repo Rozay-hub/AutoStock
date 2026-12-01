@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { v4 as uuid } from 'uuid'
-import { Button, Card, Input, Modal } from '@/components/ui'
+import { Button, Empty, Input, Menu, Modal, PageHeader, Segmented } from '@/components/ui'
+import { formatNaira } from '@/lib/currency'
 import { query, run } from '@/lib/db'
 import { getCustomerBalance } from '@/lib/read-model'
 import { useAuthStore } from '@/store/authStore'
@@ -277,7 +278,7 @@ export function CustomersPage() {
     const numeric = Number(sanitized)
     if (Number.isFinite(numeric) && paymentOutstanding > 0 && numeric > paymentOutstanding) {
       setPaymentAmount(String(paymentOutstanding))
-      setPaymentError(`Payment cannot exceed NGN ${paymentOutstanding.toLocaleString()}.`)
+      setPaymentError(`Payment cannot exceed NGN ${paymentOutstanding.toLocaleString('en-NG')}.`)
       return
     }
 
@@ -301,7 +302,7 @@ export function CustomersPage() {
       return
     }
     if (requested > currentBalance) {
-      setPaymentError('Payment cannot exceed NGN ' + currentBalance.toLocaleString() + '.')
+      setPaymentError('Payment cannot exceed NGN ' + currentBalance.toLocaleString('en-NG') + '.')
       requestAnimationFrame(() => paymentAmountInputRef.current?.focus())
       return
     }
@@ -366,83 +367,113 @@ export function CustomersPage() {
     }
   }
 
+  const owingRows = rows.filter((r) => Number(r.credit_balance || 0) > 0)
+  const owedTotal = owingRows.reduce((sum, r) => sum + Number(r.credit_balance || 0), 0)
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Customers</h1>
-        <p className="text-gray-500">Business-scoped customer profiles, status, and ledger balances.</p>
+    <div className="mx-auto max-w-[1180px]">
+      <PageHeader
+        title="Customers & credit"
+        meta={
+          <>
+            <span className="num text-ink-600">{rows.length}</span> customers
+            {owingRows.length > 0 && (
+              <>
+                {' · '}
+                <span className="num font-semibold text-ink-600">{formatNaira(owedTotal)}</span> owed by {owingRows.length}
+              </>
+            )}
+          </>
+        }
+        actions={<Button onClick={openNew}>Add customer</Button>}
+      />
+
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Name, phone or business"
+          className="h-9 w-full max-w-sm rounded-md border border-border-strong bg-surface-panel px-3 text-sm"
+        />
+        <Segmented
+          value={outstandingFilterActive ? 'owing' : 'all'}
+          onChange={(v) => setSearchParams(v === 'owing' ? { filter: 'outstanding-credit' } : {})}
+          options={[
+            { value: 'all', label: 'Everyone' },
+            { value: 'owing', label: <>Owing <span className="num ml-1 opacity-60">{owingRows.length}</span></> },
+          ]}
+        />
+        {outstandingFilterActive && outstandingRows.length === 0 && (
+          <span className="text-[12.5px] text-paper-500">Nobody owes anything right now.</span>
+        )}
       </div>
 
-      <Card>
-        <div className="flex flex-col gap-3 md:flex-row md:items-end">
-          <Input
-            label="Search Customers"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Name, phone, business name"
-          />
-          {outstandingFilterActive && (
-            <>
-              {outstandingRows.length === 0 && (
-                <p className="text-xs text-amber-700 md:mr-2">No outstanding credit left. Showing all customers.</p>
-              )}
-              <Button variant="secondary" onClick={() => setSearchParams({})}>
-                Clear Outstanding Filter
-              </Button>
-            </>
-          )}
-          <Button onClick={openNew}>Add Customer</Button>
-        </div>
-      </Card>
-
-      <Card>
-        <div className="overflow-x-auto">
-          <table className="w-full">
+      <div className="rounded-lg border border-border bg-surface-panel px-4">
+        {filtered.length === 0 ? (
+          <Empty action={rows.length === 0 ? <Button onClick={openNew}>Add your first customer</Button> : undefined}>
+            {rows.length === 0 ? 'No customers yet. They are added automatically when you name one on a sale.' : 'No customer matches that search.'}
+          </Empty>
+        ) : (
+          <table className="ledger">
             <thead>
-              <tr className="border-b border-gray-200">
-                <th className="text-left py-3 px-2 text-sm font-medium text-gray-500">Name</th>
-                <th className="text-left py-3 px-2 text-sm font-medium text-gray-500">Phone</th>
-                <th className="text-left py-3 px-2 text-sm font-medium text-gray-500">Business</th>
-                <th className="text-right py-3 px-2 text-sm font-medium text-gray-500">Credit Limit</th>
-                <th className="text-right py-3 px-2 text-sm font-medium text-gray-500">Balance</th>
-                <th className="text-center py-3 px-2 text-sm font-medium text-gray-500">Status</th>
-                <th className="text-center py-3 px-2 text-sm font-medium text-gray-500">Ledger</th>
-                <th className="text-right py-3 px-2 text-sm font-medium text-gray-500">Actions</th>
+              <tr>
+                <th className="!pl-0">Customer</th>
+                <th>Phone</th>
+                <th className="!text-right">Owes</th>
+                <th className="!text-right">Limit</th>
+                <th className="!pr-0" />
               </tr>
             </thead>
             <tbody>
-              {filtered.map((row) => (
-                <tr key={row.id} className="border-b border-gray-100">
-                  <td className="py-3 px-2 font-medium text-gray-900">{row.name}</td>
-                  <td className="py-3 px-2 text-gray-700">{row.phone || '-'}</td>
-                  <td className="py-3 px-2 text-gray-700">{row.business_name || '-'}</td>
-                  <td className="py-3 px-2 text-right text-gray-700">₦{Number(row.credit_limit || 0).toLocaleString()}</td>
-                  <td className={`py-3 px-2 text-right font-semibold ${Number(row.credit_balance || 0) > 0 ? 'text-red-600' : 'text-gray-700'}`}>
-                    ₦{Number(row.credit_balance || 0).toLocaleString()}
-                  </td>
-                  <td className="py-3 px-2 text-center">
-                    <span className={`rounded-full px-2 py-1 text-xs font-semibold ${row.is_blocked ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
-                      {row.is_blocked ? 'Blocked' : 'Active'}
-                    </span>
-                  </td>
-                  <td className="py-3 px-2 text-center text-sm text-gray-700">{row.ledger_entries}</td>
-                  <td className="py-3 px-2 text-right">
-                    <div className="flex justify-end gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => viewLedger(row)}>Ledger</Button>
-                      <Button size="sm" variant="secondary" onClick={() => openPayment(row)}>Record Payment</Button>
-                      <Button size="sm" variant="secondary" onClick={() => openEdit(row)}>Edit</Button>
-                      <Button size="sm" variant={row.is_blocked ? 'primary' : 'danger'} onClick={() => toggleBlocked(row)}>
-                        {row.is_blocked ? 'Unblock' : 'Block'}
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {filtered.map((row) => {
+                const balance = Number(row.credit_balance || 0)
+                const limit = Number(row.credit_limit || 0)
+                const nearLimit = limit > 0 && balance / limit >= 0.8
+                return (
+                  <tr key={row.id} className="is-link group" onClick={() => viewLedger(row)}>
+                    <td className="!pl-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-ink-600">{row.name}</span>
+                        {row.is_blocked ? <span className="tag tag-bad">Blocked</span> : null}
+                      </div>
+                      {row.business_name && <p className="mt-0.5 text-[12px] text-paper-500">{row.business_name}</p>}
+                    </td>
+                    <td className="num text-[13px] text-paper-600">{row.phone || '—'}</td>
+                    <td className={`fig font-semibold ${balance > 0 ? (nearLimit ? 'text-red-500' : 'text-ink-600') : 'text-paper-400'}`}>
+                      {balance > 0 ? formatNaira(balance) : '—'}
+                    </td>
+                    <td className="fig text-[13px] text-paper-500">{limit > 0 ? formatNaira(limit) : 'No limit'}</td>
+                    <td className="!pr-0 text-right" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center justify-end gap-1">
+                        {balance > 0 && (
+                          <button
+                            className="rounded px-2 py-1 text-[13px] font-medium text-ink-600 hover:bg-paper-100"
+                            onClick={() => openPayment(row)}
+                          >
+                            Record payment
+                          </button>
+                        )}
+                        <div className="invisible group-hover:visible">
+                          <Menu
+                            compact
+                            label="···"
+                            items={[
+                              { label: 'Statement', onClick: () => viewLedger(row) },
+                              balance <= 0 && { label: 'Record payment', onClick: () => openPayment(row) },
+                              { label: 'Edit details', onClick: () => openEdit(row) },
+                              { label: row.is_blocked ? 'Allow credit again' : 'Block from credit', onClick: () => toggleBlocked(row), tone: row.is_blocked ? 'default' : 'bad' },
+                            ]}
+                          />
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
-        </div>
-        {filtered.length === 0 && <p className="mt-4 text-sm text-gray-500">No customers found.</p>}
-      </Card>
+        )}
+      </div>
 
       <Modal
         isOpen={editOpen}
@@ -464,12 +495,12 @@ export function CustomersPage() {
           <Input label="Name" value={editing.name} onChange={(e) => setEditing((p) => ({ ...p, name: e.target.value }))} />
           <Input label="Phone" value={editing.phone} onChange={(e) => setEditing((p) => ({ ...p, phone: e.target.value }))} />
           <Input
-            label="Business Name"
+            label="Business name"
             value={editing.businessName}
             onChange={(e) => setEditing((p) => ({ ...p, businessName: e.target.value }))}
           />
           <Input
-            label="Credit Limit"
+            label="Credit limit"
             type="number"
             min={0}
             value={editing.creditLimit}
@@ -481,43 +512,60 @@ export function CustomersPage() {
         </div>
       </Modal>
 
-      <Modal isOpen={ledgerOpen} onClose={() => setLedgerOpen(false)} title={`Customer Ledger - ${ledgerCustomerName}`} size="xl">
-        <div className="space-y-2">
-          {ledgerRows.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              className={`w-full text-left rounded-lg border border-gray-200 p-3 ${
-                entry.reference_type === 'sale' && entry.reference_id ? 'hover:border-primary-200 hover:bg-primary-50/40' : ''
-              }`}
-              onClick={() => {
-                if (entry.reference_type === 'sale' && entry.reference_id) {
-                  setLedgerOpen(false)
-                  navigate(`/sales/${entry.reference_id}`)
-                }
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <p className="font-semibold text-gray-900">{entry.entry_type}</p>
-                <p className="text-xs text-gray-500">{new Date(entry.created_at).toLocaleString()}</p>
-              </div>
-              <p className="text-sm text-gray-700">
-                Amount: ₦{Number(entry.amount || 0).toLocaleString()} | Delta: ₦{Number(entry.balance_delta || 0).toLocaleString()} | Balance: ₦{Number(entry.balance_after || 0).toLocaleString()}
-              </p>
-              {entry.reference_type === 'sale' && entry.reference_id && (
-                <p className="text-xs text-primary-600 mt-1">Open sale transaction</p>
-              )}
-              {entry.note && <p className="text-xs text-gray-500 mt-1">{entry.note}</p>}
-            </button>
-          ))}
-          {ledgerRows.length === 0 && <p className="text-sm text-gray-500">No ledger entries yet.</p>}
-        </div>
+      <Modal isOpen={ledgerOpen} onClose={() => setLedgerOpen(false)} title={`Statement · ${ledgerCustomerName}`} size="xl">
+        {ledgerRows.length === 0 ? (
+          <p className="py-8 text-center text-sm text-paper-500">No credit activity for this customer yet.</p>
+        ) : (
+          <table className="ledger">
+            <thead>
+              <tr>
+                <th className="!pl-0">Date</th>
+                <th>What</th>
+                <th className="!text-right">Added</th>
+                <th className="!text-right">Paid</th>
+                <th className="!pr-0 !text-right">Balance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ledgerRows.map((entry) => {
+                const delta = Number(entry.balance_delta || 0)
+                const isSale = entry.reference_type === 'sale' && !!entry.reference_id
+                const what =
+                  entry.entry_type === 'purchase' ? 'Credit sale' : entry.entry_type === 'payment' ? 'Payment' : entry.entry_type === 'return' ? 'Return' : 'Adjustment'
+                return (
+                  <tr
+                    key={entry.id}
+                    className={isSale ? 'is-link' : ''}
+                    onClick={() => {
+                      if (isSale) {
+                        setLedgerOpen(false)
+                        navigate(`/sales/${entry.reference_id}`)
+                      }
+                    }}
+                  >
+                    <td className="num !pl-0 text-[12.5px] text-paper-500">
+                      {new Date(entry.created_at).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: '2-digit' })}
+                    </td>
+                    <td className="text-[13px] text-ink-600">
+                      {what}
+                      {isSale && <span className="ml-1.5 text-paper-400">→</span>}
+                      {entry.note && <span className="block text-[12px] text-paper-500">{entry.note}</span>}
+                    </td>
+                    <td className="fig text-ink-600">{delta > 0 ? formatNaira(delta) : ''}</td>
+                    <td className="fig text-green-600">{delta < 0 ? formatNaira(Math.abs(delta)) : ''}</td>
+                    <td className="fig !pr-0 font-semibold text-ink-600">{formatNaira(entry.balance_after)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
       </Modal>
 
       <Modal
         isOpen={paymentOpen}
         onClose={() => setPaymentOpen(false)}
-        title={`Record Payment${paymentCustomer ? ` - ${paymentCustomer.name}` : ''}`}
+        title={`Payment from ${paymentCustomer?.name || 'customer'}`}
         size="md"
         footer={
           <>
@@ -534,14 +582,14 @@ export function CustomersPage() {
                 (paymentOutstanding > 0 && Number(paymentAmount || '0') > paymentOutstanding)
               }
             >
-              Save Payment
+              Save payment
             </Button>
           </>
         }
       >
         <div className="space-y-4">
           <p className="text-sm text-gray-600">
-            Outstanding balance: ₦{paymentOutstanding.toLocaleString()}
+            Outstanding balance: ₦{paymentOutstanding.toLocaleString('en-NG')}
           </p>
           <Input
             ref={paymentAmountInputRef}
@@ -553,7 +601,7 @@ export function CustomersPage() {
             onChange={(e) => handlePaymentAmountChange(e.target.value)}
             placeholder="Enter amount paid"
             error={paymentError || undefined}
-            hint={paymentOutstanding > 0 ? `Maximum allowed: ₦${paymentOutstanding.toLocaleString()}` : undefined}
+            hint={paymentOutstanding > 0 ? `Maximum allowed: ₦${paymentOutstanding.toLocaleString('en-NG')}` : undefined}
           />
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Method</label>

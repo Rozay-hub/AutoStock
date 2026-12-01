@@ -310,6 +310,7 @@ function runMigrations(): void {
   applyMigrationIfNeeded('025_snapshot_stock_on_hand_projection', applyMigration025)
   applyMigrationIfNeeded('026_onboarding_settings', applyMigration026)
   applyMigrationIfNeeded('027_sync_outbox_reversals', applyMigration027)
+  applyMigrationIfNeeded('028_widen_products_type_check', applyMigration028)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -382,7 +383,7 @@ function applyInitialSchema(): void {
       business_id TEXT NOT NULL,
       engine_type_id TEXT,
       name TEXT NOT NULL,
-      type TEXT CHECK (type IN ('main', 'conrod', 'other')) DEFAULT 'other',
+      type TEXT CHECK (type IN ('main', 'conrod', 'other', 'piston_ring', 'cylinder_liner')) DEFAULT 'other',
       price REAL DEFAULT 0,
       cost_price REAL DEFAULT 0,
       quantity INTEGER DEFAULT 0,
@@ -1801,6 +1802,70 @@ function applyMigration027(): void {
       reversed_at TEXT NOT NULL
     )
   `)
+}
+
+// IMPORTANT: this rebuilds `products` by creating the replacement under a temporary name
+// and renaming it into place afterward — it must NEVER rename the live `products` table
+// directly. SQLite's ALTER TABLE ... RENAME automatically rewrites the stored FOREIGN KEY
+// clause of any other table that references the renamed table by name, so renaming
+// `products` (which product_variants/set_items/inventory_logs/sale_items/
+// sale_return_items/inventory_batches all reference) would silently repoint those tables'
+// schemas at the soon-to-be-dropped legacy copy, permanently orphaning them once it's
+// dropped. sql.js doesn't enforce `PRAGMA foreign_keys` today so this wouldn't surface as
+// a hard error here the way it did on mobile, but it's still real schema corruption —
+// hence the same safe ordering as the mobile fix, plus a foreign_key_check as a cheap
+// safety net that costs nothing even with enforcement off.
+function applyMigration028(): void {
+  if (!db) return
+
+  const productsCheck = db.exec(`
+    SELECT sql
+    FROM sqlite_master
+    WHERE type = 'table' AND name = 'products'
+  `)
+  const productsSql = productsCheck.length > 0 && productsCheck[0].values.length > 0
+    ? String(productsCheck[0].values[0][0] || '')
+    : ''
+
+  if (productsSql.includes("CHECK (type IN ('main', 'conrod', 'other'))")) {
+    db.run(`
+      CREATE TABLE products_widen_tmp (
+        id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL,
+        engine_type_id TEXT,
+        name TEXT NOT NULL,
+        type TEXT CHECK (type IN ('main', 'conrod', 'other', 'piston_ring', 'cylinder_liner')) DEFAULT 'other',
+        price REAL DEFAULT 0,
+        cost_price REAL DEFAULT 0,
+        quantity INTEGER DEFAULT 0,
+        is_active INTEGER DEFAULT 1,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (business_id) REFERENCES businesses(id),
+        FOREIGN KEY (engine_type_id) REFERENCES engine_types(id)
+      )
+    `)
+    db.run(`
+      INSERT INTO products_widen_tmp (
+        id, business_id, engine_type_id, name, type, price, cost_price,
+        quantity, is_active, created_at, updated_at
+      )
+      SELECT
+        id, business_id, engine_type_id, name, type, price, cost_price,
+        quantity, is_active, created_at, updated_at
+      FROM products
+    `)
+    db.run('DROP TABLE products')
+    db.run('ALTER TABLE products_widen_tmp RENAME TO products')
+
+    const violations = db.exec('PRAGMA foreign_key_check')
+    if (violations.length > 0 && violations[0].values.length > 0) {
+      console.error('Migration 028: foreign_key_check found violations after products rebuild', violations[0].values)
+    }
+  }
+
+  db.run('CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_products_engine ON products(engine_type_id)')
 }
 
 function ensureAllProductsHaveBusinessVariants(): void {

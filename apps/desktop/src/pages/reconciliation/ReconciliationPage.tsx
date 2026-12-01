@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Input, Modal } from '@/components/ui'
+import { Button, Card, Input, Modal, PageLoading } from '@/components/ui'
 import { formatQuantity } from '@/lib/currency'
 import { query, run } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
@@ -341,16 +341,14 @@ export function ReconciliationPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-      </div>
+      <PageLoading />
     )
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Reconciliation</h1>
+        <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Stock check</h1>
         <p className="text-gray-500">
           Review and fix negative stock from multi-device sales
         </p>
@@ -454,7 +452,7 @@ export function ReconciliationPage() {
                 </Button>
               </div>
 
-              <h3 className="text-sm font-semibold text-gray-700 mb-2">Recent Movements</h3>
+              <h3 className="text-sm font-semibold text-gray-700 mb-2">Recent movements</h3>
               {movements.length === 0 ? (
                 <p className="text-sm text-gray-500">No recent movements</p>
               ) : (
@@ -466,7 +464,7 @@ export function ReconciliationPage() {
                           {m.action === 'added' ? '+' : '-'}{m.quantity}
                         </span>
                         <span className="text-gray-400">
-                          {new Date(m.created_at).toLocaleString()}
+                          {new Date(m.created_at).toLocaleString('en-NG')}
                         </span>
                       </div>
                       <p className="text-gray-600 mt-1">
@@ -489,7 +487,7 @@ export function ReconciliationPage() {
             Current computed stock: <strong className="text-danger-600">{formatQuantity(selectedProduct?.quantity ?? 0)}</strong>
           </p>
           <Input
-            label="Actual Count"
+            label="Actual count"
             type="number"
             min="0"
             value={actualCount}
@@ -544,7 +542,7 @@ export function ReconciliationPage() {
       <Modal
         isOpen={!!selectedConflict}
         onClose={() => setSelectedConflict(null)}
-        title="Conflict Resolution"
+        title="Conflict resolution"
         size="md"
       >
         {selectedConflict && (

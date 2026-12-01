@@ -89,20 +89,20 @@ export function BusinessSettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Business Settings</h1>
-        <p className="text-gray-500">Update your business information</p>
+        <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Business</h1>
+        <p className="mt-1 text-[13px] text-paper-500">Name, address and contact details printed on receipts.</p>
       </div>
 
       <Card>
         <form onSubmit={handleSubmit} className="space-y-4 max-w-lg">
           <Input
-            label="Business Name"
+            label="Business name"
             value={formData.name}
             onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
             required
           />
           <Input
-            label="Street Address"
+            label="Street address"
             value={formData.address_street}
             onChange={(e) => setFormData((prev) => ({ ...prev, address_street: e.target.value }))}
           />
@@ -119,7 +119,7 @@ export function BusinessSettingsPage() {
             />
           </div>
           <Input
-            label="Phone Number"
+            label="Phone number"
             value={formData.phone}
             onChange={(e) => setFormData((prev) => ({ ...prev, phone: e.target.value }))}
           />
@@ -130,7 +130,7 @@ export function BusinessSettingsPage() {
             onChange={(e) => setFormData((prev) => ({ ...prev, email: e.target.value }))}
           />
           <Button type="submit" loading={saving} disabled={!isDirty}>
-            Save Changes
+            Save changes
           </Button>
           {saveMessage && (
             <p className="text-sm text-gray-600">{saveMessage}</p>
@@ -140,8 +140,8 @@ export function BusinessSettingsPage() {
 
       <Card>
         <div className="max-w-lg">
-          <h2 className="text-lg font-semibold text-gray-900">Inventory Policy</h2>
-          <p className="text-sm text-gray-500 mt-1">Control whether sales can go below zero stock.</p>
+          <h2 className="text-[15px] font-semibold text-ink-600">Selling below zero</h2>
+          <p className="text-sm text-gray-500 mt-1">Turn this on if your stock counts aren't accurate yet and staff must still be able to sell. Stock check will show what went below zero.</p>
           <label className="flex items-center gap-3 mt-3 cursor-pointer">
             <input
               type="checkbox"
@@ -164,7 +164,7 @@ export function BusinessSettingsPage() {
               className="w-5 h-5 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
             />
             <span className="text-sm text-gray-700">
-              Allow oversell (permit sales when stock is zero or negative)
+              Let a sale go through when the size shows none in stock
             </span>
           </label>
         </div>

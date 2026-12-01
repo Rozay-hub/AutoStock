@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { Button, Card, Input, Modal, Select } from '@/components/ui'
+import { Button, Input, Modal, PageLoading, Segmented } from '@/components/ui'
 import { formatNaira } from '@/lib/currency'
 import { query, transaction, run } from '@/lib/db'
 import { getCustomerBalance, getStockOnHand } from '@/lib/read-model'
@@ -45,6 +45,9 @@ export function NewSalePage() {
   const [creditOverridePin, setCreditOverridePin] = useState('')
   const [creditOverrideGrantedFor, setCreditOverrideGrantedFor] = useState<string | null>(null)
   const productSearchRef = useRef<HTMLInputElement>(null)
+  const [catalogTab, setCatalogTab] = useState<'parts' | 'sets'>('parts')
+  const [engineFilter, setEngineFilter] = useState('')
+  const [lastSaleTotal, setLastSaleTotal] = useState(0)
 
   useEffect(() => {
     loadData()
@@ -92,7 +95,11 @@ export function NewSalePage() {
     try {
       const [productsData, customersData, setsData] = await Promise.all([
         query<Product>(
-          `SELECT * FROM products WHERE business_id = ? AND is_active = 1 ORDER BY name`,
+          `SELECT p.*, e.name AS engine_name
+           FROM products p
+           LEFT JOIN engine_types e ON e.id = p.engine_type_id
+           WHERE p.business_id = ? AND p.is_active = 1
+           ORDER BY COALESCE(e.name, ''), p.name`,
           [business.id]
         ),
         query<Customer>(
@@ -623,16 +630,29 @@ export function NewSalePage() {
   }
 
   const total = cart.reduce((sum, item) => sum + item.subtotal, 0)
+  // Every word typed must appear somewhere in the part or engine name: "1kz main" finds "Toyota 1KZ-TE main bearing".
+  const normalise = (text: string) => text.toLowerCase().replace(/[-_/]/g, '')
+  const searchTokens = useMemo(() => normalise(searchQuery).split(/\s+/).filter(Boolean), [searchQuery])
+  const engineOptions = useMemo(
+    () => Array.from(new Set(products.map((p) => p.engine_name).filter(Boolean) as string[])).sort(),
+    [products]
+  )
   const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return products
-    return products.filter((product) => product.name.toLowerCase().includes(q))
-  }, [products, searchQuery])
+    return products.filter((product) => {
+      if (engineFilter && product.engine_name !== engineFilter) return false
+      if (searchTokens.length === 0) return true
+      const hay = normalise(`${product.name} ${product.engine_name || ''}`)
+      return searchTokens.every((token) => hay.includes(token))
+    })
+  }, [products, searchTokens, engineFilter])
   const filteredSets = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return sets
-    return sets.filter((setRow) => setRow.name.toLowerCase().includes(q))
-  }, [sets, searchQuery])
+    return sets.filter((setRow: any) => {
+      if (engineFilter && setRow.engine_name !== engineFilter) return false
+      if (searchTokens.length === 0) return true
+      const hay = normalise(`${setRow.name} ${setRow.engine_name || ''}`)
+      return searchTokens.every((token) => hay.includes(token))
+    })
+  }, [sets, searchTokens, engineFilter])
   const selectedCustomer = customerName.trim()
     ? customers.find((c) => c.name.toLowerCase() === customerName.trim().toLowerCase()) || null
     : null
@@ -1061,6 +1081,7 @@ export function NewSalePage() {
       }
 
       // Reset cart
+      setLastSaleTotal(total)
       setCart([])
       setCustomerName('')
       setPaymentMethod('Cash')
@@ -1121,176 +1142,212 @@ export function NewSalePage() {
   }, [cart.length, completing, requiresCreditOverride, showProductVariantPicker, showCreditPinModal])
 
   if (loading) {
-    return <div className="flex items-center justify-center h-64">
-      <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-    </div>
+    return (
+      <div className="px-8 py-7">
+        <PageLoading rows={10} />
+      </div>
+    )
   }
 
   const isEmployee = user?.role === 'employee'
+  const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0)
 
   return (
-    <div className="h-full min-h-0 space-y-6 lg:flex lg:flex-col lg:gap-6 lg:space-y-0 lg:overflow-hidden">
-      {isEmployee ? (
-        <Card className="border border-border bg-surface-panel">
-          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+    <div className="flex h-full min-h-0">
+      {/* Catalogue */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="shrink-0 border-b border-border px-8 pb-4 pt-6">
+          <div className="flex items-end justify-between gap-6">
             <div>
-              <p className="text-meta uppercase tracking-widest text-primary-600">Employee Sale Desk</p>
-              <h1 className="mt-1 text-section text-text-primary">Quick Sale</h1>
-              <p className="mt-1 text-body text-slate-600">Fast checkout mode for shop floor operations.</p>
+              <h1 className="display text-[28px] font-semibold leading-none text-ink-600">New sale</h1>
+              <p className="mt-2 text-[13px] text-paper-500">
+                {isEmployee ? `Selling as ${user?.full_name}` : 'Click a size to add it to the ticket.'}
+              </p>
             </div>
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-xl border border-border bg-slate-50 px-3 py-2">
-                <p className="text-meta text-slate-500">Products</p>
-                <p className="text-section text-text-primary">{products.length}</p>
-              </div>
-              <div className="rounded-xl border border-border bg-slate-50 px-3 py-2">
-                <p className="text-meta text-slate-500">Sets</p>
-                <p className="text-section text-text-primary">{sets.length}</p>
-              </div>
-              <div className="rounded-xl border border-border bg-slate-50 px-3 py-2">
-                <p className="text-meta text-slate-500">Cart</p>
-                <p className="text-section text-text-primary">{cart.length}</p>
-              </div>
-            </div>
+            <p className="hidden items-center gap-3 text-[12px] text-paper-500 xl:flex">
+              <span><span className="kbd">F1</span> search</span>
+              <span><span className="kbd">F12</span> complete</span>
+              <span><span className="kbd">Esc</span> clear ticket</span>
+            </p>
           </div>
-        </Card>
-      ) : (
-        <div>
-          <h1 className="text-section text-text-primary">New Sale</h1>
-          <p className="text-body text-slate-500">Create a new sales transaction</p>
-        </div>
-      )}
 
-      <div className="grid grid-cols-1 gap-6 lg:flex-1 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_380px] lg:overflow-hidden">
-        {/* Products */}
-        <div className="lg:min-h-0 lg:overflow-hidden">
-          <div className="h-full space-y-6 overflow-y-auto pr-1">
-            <Card padding="sm">
-              <Input
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <div className="relative min-w-[280px] flex-1">
+              <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-paper-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <circle cx="11" cy="11" r="6.5" strokeWidth={1.8} />
+                <path strokeLinecap="square" strokeWidth={1.8} d="M16 16l4.5 4.5" />
+              </svg>
+              <input
                 ref={productSearchRef}
-                label="Search Products / Sets"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="F1 to focus search"
+                placeholder="Search engine or part, e.g. 1KZ main"
+                className="h-11 w-full rounded-md border border-border-strong bg-surface-panel pl-10 pr-16 text-[15px] text-ink-600"
+                autoFocus
               />
-              <p className="mt-2 text-meta text-slate-500">Shortcuts: F1 search, F12 complete sale, ESC close modal/clear cart.</p>
-            </Card>
-
-            <Card>
-              <h2 className="text-section mb-4">{isEmployee ? 'Tap Product to Add' : 'Products'}</h2>
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
-                {filteredProducts.map((product) => {
-                  const isOutOfStock = product.quantity <= 0
-                  const isLowStock = product.quantity > 0 && product.quantity <= 5
-                  const variantChips = (productVariantMap[product.id] || []).slice(0, 4)
-
-                  return (
-                    <div
-                      key={product.id}
-                      role="button"
-                      tabIndex={isOutOfStock ? -1 : 0}
-                      aria-disabled={isOutOfStock}
-                      onClick={() => {
-                        if (isOutOfStock) return
-                        void addToCart(product)
-                      }}
-                      onKeyDown={(event) => {
-                        if (isOutOfStock) return
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault()
-                          void addToCart(product)
-                        }
-                      }}
-                      className={`rounded-xl border p-4 text-left transition-colors ${
-                        isOutOfStock
-                          ? 'cursor-not-allowed border-border bg-slate-100 opacity-50'
-                          : 'border-border bg-white hover:border-primary-600'
-                      } ${isLowStock ? 'border-warning-500' : ''}`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="font-medium truncate">{product.name}</p>
-                        {isLowStock && <span className="rounded-full bg-warning-50 px-2 py-0.5 text-meta text-warning-600">Low</span>}
-                      </div>
-                      {variantChips.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {variantChips.map((variant) => (
-                            <button
-                              type="button"
-                              key={variant.variant_id}
-                              disabled={(variant.quantity || 0) <= 0}
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                addVariantFromChip(product, variant)
-                              }}
-                              className={`rounded-full border px-2 py-0.5 text-meta ${
-                                lastSelectedVariantByProductId[product.id] === variant.variant_id
-                                  ? 'border-primary-600 bg-primary-50 text-primary-700'
-                                  : 'border-border bg-slate-100 text-slate-600'
-                              } disabled:cursor-not-allowed disabled:opacity-50`}
-                              title={`Add ${variant.label} variant`}
-                            >
-                              {variant.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      <p className="text-inventory text-slate-600">Stock: {product.quantity}</p>
-                      <p className="text-primary-600 font-medium mt-1">{formatNaira(product.price)}</p>
-                    </div>
-                  )
-                })}
-                {filteredProducts.length === 0 && (
-                  <p className="col-span-full text-body text-slate-500 py-4 text-center">No matching products.</p>
-                )}
-              </div>
-            </Card>
-
-            <Card>
-              <h2 className="text-section mb-4">{isEmployee ? 'Tap Set to Add' : 'Product Sets'}</h2>
-              {filteredSets.length === 0 ? (
-                <p className="text-body text-slate-500 text-center py-6">No sets available</p>
+              {searchQuery ? (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-[12px] text-paper-500 hover:bg-paper-100 hover:text-ink-600"
+                >
+                  Clear
+                </button>
               ) : (
-                <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
-                  {filteredSets.map((set) => {
-                    const availableStock = set.available_stock ?? 0
-                    const isOutOfStock = availableStock <= 0
-                    const isLowStock = availableStock > 0 && availableStock <= 2
-                    return (
-                      <button
-                      key={set.id}
-                      onClick={() => addSetToCart(set)}
-                      disabled={isOutOfStock}
-                      className={`rounded-xl border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                        isOutOfStock ? 'border-border bg-slate-100' : 'border-border bg-white hover:border-primary-600'
-                      } ${isLowStock ? 'border-warning-500' : ''}`}
-                    >
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="font-medium truncate">{set.name}</p>
-                          {isLowStock && <span className="rounded-full bg-warning-50 px-2 py-0.5 text-meta text-warning-600">Low</span>}
-                        </div>
-                        <p className="text-inventory text-slate-600">
-                          Available: {availableStock}
-                        </p>
-                        <p className="text-primary-600 font-medium mt-1">{formatNaira(set.price)}</p>
-                      </button>
-                    )
-                  })}
-                </div>
+                <span className="kbd absolute right-3 top-1/2 -translate-y-1/2">F1</span>
               )}
-            </Card>
+            </div>
+            <select
+              value={engineFilter}
+              onChange={(e) => setEngineFilter(e.target.value)}
+              className="h-11 rounded-md border border-border-strong bg-surface-panel px-3 text-[14px] text-ink-600"
+              aria-label="Filter by engine"
+            >
+              <option value="">All engines</option>
+              {engineOptions.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+            <Segmented
+              size="lg"
+              value={catalogTab}
+              onChange={setCatalogTab}
+              options={[
+                { value: 'parts', label: <>Parts <span className="num ml-1 opacity-60">{filteredProducts.length}</span></> },
+                { value: 'sets', label: <>Sets <span className="num ml-1 opacity-60">{filteredSets.length}</span></> },
+              ]}
+            />
           </div>
         </div>
 
-        {/* Cart */}
-        <div className="lg:min-h-0 lg:w-[380px] lg:border-l lg:border-border lg:pl-4">
-          <Card className="h-full flex flex-col">
-            <h2 className="text-section mb-4">{isEmployee ? 'Current Checkout' : 'Cart'}</h2>
+        <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8">
+          {catalogTab === 'parts' ? (
+            filteredProducts.length === 0 ? (
+              <p className="py-16 text-center text-sm text-paper-500">
+                Nothing matches “{searchQuery}”{engineFilter ? ` on ${engineFilter}` : ''}. Try fewer words.
+              </p>
+            ) : (
+              <table className="ledger">
+                <thead>
+                  <tr>
+                    <th className="!pl-0">Part</th>
+                    <th>Sizes in stock</th>
+                    <th className="!pr-0 !text-right">Price</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredProducts.map((product) => {
+                    const sizes = productVariantMap[product.id] || []
+                    const isOutOfStock = product.quantity <= 0
+                    return (
+                      <tr key={product.id} className={isOutOfStock ? 'opacity-50' : ''}>
+                        <td className="!pl-0 align-top">
+                          <p className="font-medium text-ink-600">{product.name}</p>
+                          {product.engine_name && <p className="mt-0.5 text-[12px] text-paper-500">{product.engine_name}</p>}
+                        </td>
+                        <td className="py-2">
+                          {sizes.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {sizes.map((variant) => {
+                                const qty = Number(variant.quantity || 0)
+                                const empty = qty <= 0
+                                const low = qty > 0 && qty <= 2
+                                const inTicket = cart.some((item) => item.variant_id === variant.variant_id)
+                                return (
+                                  <button
+                                    type="button"
+                                    key={variant.variant_id}
+                                    disabled={empty}
+                                    onClick={() => addVariantFromChip(product, variant)}
+                                    title={empty ? `${variant.label} sold out` : `Add ${variant.label} (${qty} in stock)`}
+                                    className={`flex h-11 w-[58px] flex-col items-center justify-center rounded-md border text-center transition-[background-color,border-color,transform] duration-100 active:translate-y-px ${
+                                      empty
+                                        ? 'cursor-not-allowed border-dashed border-border-strong text-paper-400'
+                                        : inTicket
+                                          ? 'border-ink-600 bg-ink-600 text-paper-50'
+                                          : 'border-border-strong bg-surface-panel text-ink-600 hover:border-ink-600'
+                                    }`}
+                                  >
+                                    <span className="num text-[12.5px] font-semibold leading-tight">{variant.label}</span>
+                                    <span className={`num text-[10.5px] leading-tight ${empty ? '' : inTicket ? 'text-paper-300' : low ? 'font-semibold text-amber-600' : 'text-paper-500'}`}>
+                                      {empty ? 'out' : `${qty} left`}
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isOutOfStock}
+                              onClick={() => void addToCart(product)}
+                              className="h-9 rounded-md border border-border-strong bg-surface-panel px-3 text-[13px] font-medium text-ink-600 hover:border-ink-600 disabled:cursor-not-allowed"
+                            >
+                              Add <span className="num ml-1 text-paper-500">{product.quantity} left</span>
+                            </button>
+                          )}
+                        </td>
+                        <td className="fig !pr-0 align-top font-medium text-ink-600">{formatNaira(product.price)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )
+          ) : filteredSets.length === 0 ? (
+            <p className="py-16 text-center text-sm text-paper-500">
+              {sets.length === 0 ? 'No sets yet. Owners can build them under Stock → Sets.' : 'No set matches that search.'}
+            </p>
+          ) : (
+            <table className="ledger">
+              <thead>
+                <tr>
+                  <th className="!pl-0">Set</th>
+                  <th className="!text-right">Can make</th>
+                  <th className="!text-right">Price</th>
+                  <th className="!pr-0" />
+                </tr>
+              </thead>
+              <tbody>
+                {filteredSets.map((set: any) => {
+                  const available = set.available_stock ?? 0
+                  const empty = available <= 0
+                  return (
+                    <tr key={set.id} className={empty ? 'opacity-50' : ''}>
+                      <td className="!pl-0">
+                        <p className="font-medium text-ink-600">{set.name}</p>
+                        {set.engine_name && <p className="mt-0.5 text-[12px] text-paper-500">{set.engine_name}</p>}
+                      </td>
+                      <td className={`fig ${available > 0 && available <= 2 ? 'font-semibold text-amber-600' : 'text-paper-600'}`}>{available}</td>
+                      <td className="fig font-medium text-ink-600">{formatNaira(set.price)}</td>
+                      <td className="!pr-0 text-right">
+                        <Button size="sm" variant="secondary" disabled={empty} onClick={() => addSetToCart(set)}>
+                          {empty ? 'Short' : 'Add'}
+                        </Button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
 
+      {/* Ticket */}
+      <aside className="flex w-[400px] shrink-0 flex-col border-l border-border-strong bg-surface-panel">
+        <div className="shrink-0 border-b border-border px-5 pb-4 pt-6">
+          <div className="flex items-baseline justify-between">
+            <h2 className="display text-[19px] font-semibold text-ink-600">Ticket</h2>
+            <span className="text-[12.5px] text-paper-500">
+              {itemCount > 0 ? `${itemCount} ${itemCount === 1 ? 'piece' : 'pieces'}` : 'Empty'}
+            </span>
+          </div>
+          <div className="mt-3">
             <Input
-              label="Customer Name"
+              label="Customer"
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Enter customer name (optional)"
+              placeholder="Walk-in, or type a name"
               list="customers"
             />
             <datalist id="customers">
@@ -1298,151 +1355,175 @@ export function NewSalePage() {
                 <option key={c.id} value={c.name} />
               ))}
             </datalist>
-
-            <Select
-              label="Payment Method"
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value)}
-              options={[
-                { value: 'Cash', label: 'Cash' },
-                { value: 'Transfer', label: 'Transfer' },
-                { value: 'POS', label: 'POS' },
-                { value: 'Credit', label: 'Credit' },
-                { value: 'Other', label: 'Other' },
-              ]}
-            />
-
-            {exceedsCreditThreshold && (
-              <div className="mt-3 rounded-lg border border-danger-500 bg-danger-50 p-3">
-                <p className="text-body text-danger-600 font-semibold">
-                  Credit threshold exceeded for {selectedCustomer?.name}.
-                </p>
-                <p className="text-meta text-danger-600 mt-1">
-                  Limit: {formatNaira(customerLimit)} | Current debt: {formatNaira(customerDebt)} | Projected: {formatNaira(projectedDebt)}
-                </p>
-                {!creditOverrideGranted && (
-                  <Button
-                    type="button"
-                    variant="danger"
-                    className="mt-3"
-                    onClick={() => setShowCreditPinModal(true)}
-                  >
-                    Admin PIN Override
-                  </Button>
-                )}
-              </div>
+            {selectedCustomer && customerDebt > 0 && (
+              <p className="mt-1.5 text-[12px] text-paper-600">
+                Owes <span className="num font-semibold text-ink-600">{formatNaira(customerDebt)}</span>
+                {customerLimit > 0 && <> of a <span className="num">{formatNaira(customerLimit)}</span> limit</>}
+              </p>
             )}
+          </div>
+        </div>
 
-            <div className="mt-4 space-y-3 flex-1 min-h-0 overflow-y-auto pr-1">
-              {cart.length === 0 ? (
-                <p className="text-slate-500 text-center py-4">Cart is empty</p>
-              ) : (
-                cart.map((item) => {
-                  const available = Number(item.available_stock ?? 0)
-                  const isOversell = available >= 0 && item.quantity > available
-                  return (
-                  <div
-                    key={item.id}
-                    className={`flex items-center justify-between rounded-lg p-3 ${
-                      isOversell ? 'border border-warning-500 bg-[#FFFBEB]' : 'bg-slate-100'
-                    }`}
-                  >
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium truncate">{item.name}</p>
-                      {item.type === 'set' && (
-                        <p className="text-xs text-slate-500">Set item</p>
-                      )}
-                      {isOversell && (
-                        <p className="text-meta text-warning-600 mt-1">Oversell quantity in cart</p>
-                      )}
-                      <div className="mt-1">
-                        <select
-                          value={item.variant_label || 'STD'}
-                          onChange={(e) => updateVariantForCartItem(item.id, e.target.value)}
-                          className="w-32 rounded-lg border border-border bg-slate-50 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                        >
-                          {item.type === 'product' && item.product_id
-                            ? (productVariantMap[item.product_id] || []).map((variant) => (
-                                <option key={variant.variant_id} value={variant.label} disabled={variant.quantity <= 0}>
-                                  {variant.label} ({variant.quantity})
-                                </option>
-                              ))
-                            : (setVariantLabelsMap[item.set_id || ''] || ['STD']).map((label) => (
-                                <option key={label} value={label}>
-                                  {label}
-                                </option>
-                              ))}
-                        </select>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {cart.length === 0 ? (
+            <div className="px-5 py-12 text-center">
+              <p className="text-sm text-paper-500">Nothing on the ticket yet.</p>
+              <p className="mt-1 text-[12px] text-paper-400">Search for a part, then click the size the customer wants.</p>
+            </div>
+          ) : (
+            <ul>
+              {cart.map((item) => {
+                const available = Number(item.available_stock ?? 0)
+                const isOversell = available >= 0 && item.quantity > available
+                return (
+                  <li key={item.id} className={`border-b border-border px-5 py-3 ${isOversell ? 'bg-amber-50' : ''}`}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-medium leading-snug text-ink-600">{item.name.split(' (')[0]}</p>
+                        <div className="mt-1 flex items-center gap-2">
+                          <select
+                            value={item.variant_label || 'STD'}
+                            onChange={(e) => updateVariantForCartItem(item.id, e.target.value)}
+                            className="num h-6 rounded-sm border border-border-strong bg-surface-panel pl-1.5 pr-1 text-[11.5px] text-ink-600"
+                            aria-label="Size"
+                          >
+                            {item.type === 'product' && item.product_id
+                              ? (productVariantMap[item.product_id] || []).map((variant) => (
+                                  <option key={variant.variant_id} value={variant.label} disabled={variant.quantity <= 0}>
+                                    {variant.label} ({variant.quantity})
+                                  </option>
+                                ))
+                              : (setVariantLabelsMap[item.set_id || ''] || ['STD']).map((label) => (
+                                  <option key={label} value={label}>
+                                    {label}
+                                  </option>
+                                ))}
+                          </select>
+                          {item.type === 'set' && <span className="tag">Set</span>}
+                          {isOversell && <span className="tag tag-signal">Only {Math.max(0, available)} in stock</span>}
+                        </div>
                       </div>
-                      <div className="mt-1 flex items-center gap-2">
+                      <button
+                        onClick={() => removeFromCart(item.id)}
+                        className="-mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-paper-400 hover:bg-paper-100 hover:text-red-600"
+                        aria-label={`Remove ${item.name}`}
+                        title="Remove"
+                      >
+                        <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="square" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                      </button>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <div className="flex h-8 items-center rounded-md border border-border-strong">
+                        <button
+                          onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                          className="flex h-full w-8 items-center justify-center text-paper-600 hover:bg-paper-100 hover:text-ink-600"
+                          aria-label="One less"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          min="1"
+                          inputMode="numeric"
+                          defaultValue={item.quantity}
+                          key={`qty-${item.id}-${item.quantity}`}
+                          onBlur={(e) => {
+                            const val = parseInt(e.target.value, 10)
+                            updateQuantity(item.id, isNaN(val) || val < 1 ? 1 : Math.round(val))
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                          }}
+                          className="num h-full w-10 border-x border-border-strong bg-surface-panel text-center text-[13px] !shadow-none"
+                          aria-label="Quantity"
+                        />
+                        <button
+                          onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                          className="flex h-full w-8 items-center justify-center text-paper-600 hover:bg-paper-100 hover:text-ink-600"
+                          aria-label="One more"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <span className="text-[12px] text-paper-400">×</span>
+                      <div className="relative">
+                        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[12px] text-paper-400">₦</span>
                         <input
                           type="number"
                           min="0"
-                          step="0.01"
+                          step="50"
                           value={item.unit_price}
                           onChange={(e) => updateUnitPrice(item.id, parseFloat(e.target.value) || 0)}
-                          className="w-24 rounded-lg border border-border bg-slate-50 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                          className="num h-8 w-[104px] rounded-md border border-border-strong bg-surface-panel pl-6 pr-2 text-[13px]"
+                          aria-label="Unit price"
                         />
-                        <span className="text-xs text-slate-500">per unit</span>
                       </div>
+                      <span className="num ml-auto text-[14px] font-semibold text-ink-600">{formatNaira(item.subtotal)}</span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                        className="flex h-8 w-8 items-center justify-center rounded border border-border bg-slate-100"
-                      >
-                        -
-                      </button>
-                      <input
-                        type="number"
-                        min="1"
-                        inputMode="numeric"
-                        defaultValue={item.quantity}
-                        key={`qty-${item.id}-${item.quantity}`}
-                        onBlur={(e) => {
-                          const val = parseInt(e.target.value, 10)
-                          updateQuantity(item.id, isNaN(val) || val < 1 ? 1 : Math.round(val))
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                        }}
-                        className="w-12 text-center bg-white border border-border rounded px-1 py-0.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                      <button
-                        onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                        className="flex h-8 w-8 items-center justify-center rounded border border-border bg-slate-100"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                )})
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="shrink-0 border-t border-border-strong bg-paper-50 px-5 pb-5 pt-4">
+          <p className="mb-1.5 text-[13px] font-medium text-paper-700">Paid by</p>
+          <Segmented
+            className="w-full"
+            value={paymentMethod}
+            onChange={setPaymentMethod}
+            options={[
+              { value: 'Cash', label: 'Cash' },
+              { value: 'Transfer', label: 'Transfer' },
+              { value: 'POS', label: 'POS' },
+              { value: 'Credit', label: 'Credit' },
+              { value: 'Other', label: 'Other' },
+            ]}
+          />
+
+          {isCreditPayment && !selectedCustomer && cart.length > 0 && (
+            <p className="mt-2 text-[12px] text-amber-700">Credit sales need a named customer so the debt has an owner.</p>
+          )}
+
+          {exceedsCreditThreshold && (
+            <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-[12.5px] text-red-700">
+              <p className="font-semibold">This goes over {selectedCustomer?.name}'s credit limit.</p>
+              <p className="num mt-1">
+                Owes {formatNaira(customerDebt)} · after this {formatNaira(projectedDebt)} · limit {formatNaira(customerLimit)}
+              </p>
+              {!creditOverrideGranted && (
+                <Button type="button" size="sm" variant="danger" className="mt-2" onClick={() => setShowCreditPinModal(true)}>
+                  Owner PIN to allow
+                </Button>
               )}
             </div>
+          )}
 
-            <div className="sticky bottom-0 mt-4 border-t border-border bg-white pt-4">
-              <div className={`flex justify-between text-total font-bold ${requiresCreditOverride ? 'text-danger-600' : 'text-slate-900'}`}>
-                <span>Total</span>
-                <span>{formatNaira(total)}</span>
-              </div>
-              <Button
-                fullWidth
-                className="mt-4"
-                onClick={completeSale}
-                loading={completing}
-                disabled={cart.length === 0 || requiresCreditOverride}
-              >
-                {requiresCreditOverride ? 'Admin PIN Required' : isOffline ? 'Save to Device' : 'Complete Sale'}
-              </Button>
-            </div>
-          </Card>
+          <div className="mt-4 flex items-baseline justify-between">
+            <span className="text-[13px] font-medium text-paper-700">Total</span>
+            <span className={`display num text-[34px] font-semibold leading-none ${requiresCreditOverride ? 'text-red-500' : 'text-ink-600'}`}>
+              {formatNaira(total)}
+            </span>
+          </div>
+          <Button
+            fullWidth
+            size="lg"
+            className="mt-4"
+            shortcut="F12"
+            onClick={completeSale}
+            loading={completing}
+            disabled={cart.length === 0 || requiresCreditOverride}
+          >
+            {requiresCreditOverride ? 'Owner PIN needed' : isOffline ? 'Save sale on this computer' : 'Complete sale'}
+          </Button>
         </div>
-      </div>
+      </aside>
 
       <Modal
         isOpen={showProductVariantPicker}
         onClose={closeProductVariantPicker}
-        title={variantPickerProduct ? `Select Variant - ${variantPickerProduct.name}` : 'Select Variant'}
+        title={variantPickerProduct ? `Which size? ${variantPickerProduct.name}` : 'Which size?'}
         size="sm"
       >
         <div className="space-y-4">
@@ -1456,13 +1537,16 @@ export function NewSalePage() {
                   type="button"
                   disabled={isOutOfStock}
                   onClick={() => setVariantPickerVariantId(variant.variant_id)}
-                  className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
-                    isActive
-                      ? 'border-primary-600 bg-primary-50 text-primary-700'
-                      : 'border-gray-200 bg-white text-gray-700 hover:border-primary-500'
-                  } ${isOutOfStock ? 'opacity-50 cursor-not-allowed' : ''}`}
+                  onDoubleClick={() => {
+                    setVariantPickerVariantId(variant.variant_id)
+                    confirmProductVariantSelection()
+                  }}
+                  className={`flex h-14 flex-col items-center justify-center rounded-md border ${
+                    isActive ? 'border-ink-600 bg-ink-600 text-paper-50' : 'border-border-strong bg-surface-panel text-ink-600 hover:border-ink-600'
+                  } ${isOutOfStock ? 'cursor-not-allowed border-dashed opacity-50' : ''}`}
                 >
-                  {variant.label} ({variant.quantity})
+                  <span className="num text-sm font-semibold">{variant.label}</span>
+                  <span className="num text-[11px] opacity-70">{isOutOfStock ? 'out' : `${variant.quantity} left`}</span>
                 </button>
               )
             })}
@@ -1472,7 +1556,7 @@ export function NewSalePage() {
               Cancel
             </Button>
             <Button onClick={confirmProductVariantSelection} disabled={!variantPickerOptions.length}>
-              Add
+              Add to ticket
             </Button>
           </div>
         </div>
@@ -1484,64 +1568,68 @@ export function NewSalePage() {
           setShowCreditPinModal(false)
           setCreditOverridePin('')
         }}
-        title="Admin PIN Override"
+        title="Allow credit over the limit"
         size="sm"
       >
         <div className="space-y-4">
-          <p className="text-body text-slate-600">
-            This credit sale exceeds the customer's debt threshold. Enter admin PIN to continue.
+          <p className="text-sm leading-relaxed text-paper-700">
+            Only the owner can let a customer owe more than their limit. Enter the owner PIN to continue.
           </p>
           <Input
-            label="Admin PIN"
+            label="Owner PIN"
             type="password"
             value={creditOverridePin}
             onChange={(e) => setCreditOverridePin(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
             inputMode="numeric"
-            placeholder="4-digit PIN"
+            placeholder="4 digits"
+            autoFocus
           />
           <div className="flex items-center justify-end gap-2">
             <Button variant="secondary" onClick={() => setShowCreditPinModal(false)}>
               Cancel
             </Button>
             <Button onClick={() => void confirmCreditOverride()} disabled={creditOverridePin.length < 4}>
-              Confirm Override
+              Allow this sale
             </Button>
           </div>
         </div>
       </Modal>
 
-      <Modal
-        isOpen={showSuccessModal}
-        onClose={() => setShowSuccessModal(false)}
-        title="Sale Completed"
-        size="sm"
-      >
-        <div className="space-y-4">
-          <p className="text-slate-600">Sale completed successfully. Would you like to print the invoice now?</p>
-          <div className="flex flex-col gap-2">
-            <Button
-              onClick={() => {
-                setShowSuccessModal(false)
-                if (completedSaleId) {
-                  navigate(`/sales/${completedSaleId}?print=1`)
-                }
-              }}
-            >
-              Print Invoice
-            </Button>
+      <Modal isOpen={showSuccessModal} onClose={() => setShowSuccessModal(false)} size="sm">
+        <div className="pb-1 pt-2 text-center">
+          <p className="label">Sale saved</p>
+          <p className="display num mt-2 text-[40px] font-semibold leading-none text-ink-600">{formatNaira(lastSaleTotal)}</p>
+          <p className="mt-2 text-[13px] text-paper-500">{isOffline ? 'Stored on this computer. It will sync when you are back online.' : 'Stock and sales are updated.'}</p>
+        </div>
+        <div className="mt-5 grid gap-2">
+          <Button
+            size="lg"
+            onClick={() => {
+              setShowSuccessModal(false)
+              if (completedSaleId) navigate(`/sales/${completedSaleId}?print=1`)
+            }}
+          >
+            Print receipt
+          </Button>
+          <div className="grid grid-cols-2 gap-2">
             <Button
               variant="secondary"
               onClick={() => {
                 setShowSuccessModal(false)
-                if (completedSaleId) {
-                  navigate(`/sales/${completedSaleId}`)
-                }
+                if (completedSaleId) navigate(`/sales/${completedSaleId}`)
               }}
             >
-              View Sale Details
+              Open sale
             </Button>
-            <Button variant="ghost" onClick={() => setShowSuccessModal(false)}>
-              Continue Selling
+            <Button
+              variant="secondary"
+              autoFocus
+              onClick={() => {
+                setShowSuccessModal(false)
+                setTimeout(() => productSearchRef.current?.focus(), 0)
+              }}
+            >
+              Next customer
             </Button>
           </div>
         </div>

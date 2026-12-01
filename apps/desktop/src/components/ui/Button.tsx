@@ -1,28 +1,32 @@
 import React from 'react'
 
-type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'outline'
-type ButtonSize = 'sm' | 'md' | 'lg'
+type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'outline' | 'signal'
+type ButtonSize = 'xs' | 'sm' | 'md' | 'lg'
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant
   size?: ButtonSize
   loading?: boolean
   fullWidth?: boolean
+  /** Keyboard shortcut shown at the right edge, e.g. "F12" */
+  shortcut?: string
   children: React.ReactNode
 }
 
 const variantStyles: Record<ButtonVariant, string> = {
-  primary: 'bg-primary-600 text-white hover:bg-primary-700 focus:ring-primary-600 shadow-sm',
-  secondary: 'bg-white text-slate-900 hover:bg-slate-50 focus:ring-primary-600 border border-border',
-  danger: 'bg-danger-500 text-white hover:bg-danger-600 focus:ring-danger-500',
-  ghost: 'bg-transparent text-slate-700 hover:bg-slate-100 focus:ring-primary-600',
-  outline: 'border-2 border-primary-600 text-primary-600 hover:bg-primary-50 focus:ring-primary-600',
+  primary: 'bg-ink-600 text-paper-50 hover:bg-black border border-ink-600',
+  signal: 'bg-amber-500 text-ink-600 hover:bg-amber-400 border border-amber-600',
+  secondary: 'bg-surface-panel text-ink-600 hover:bg-paper-50 border border-border-strong',
+  outline: 'bg-transparent text-ink-600 hover:bg-paper-100 border border-ink-600',
+  danger: 'bg-surface-panel text-red-600 hover:bg-red-50 border border-red-200',
+  ghost: 'bg-transparent text-paper-700 hover:bg-paper-200/60 hover:text-ink-600 border border-transparent',
 }
 
 const sizeStyles: Record<ButtonSize, string> = {
-  sm: 'px-3 py-2 text-sm',
-  md: 'px-4 py-2 text-sm',
-  lg: 'px-6 py-3 text-base',
+  xs: 'h-7 px-2 text-xs gap-1.5',
+  sm: 'h-8 px-3 text-[13px] gap-1.5',
+  md: 'h-9 px-3.5 text-sm gap-2',
+  lg: 'h-12 px-5 text-[15px] gap-2',
 }
 
 export function Button({
@@ -30,6 +34,7 @@ export function Button({
   size = 'md',
   loading = false,
   fullWidth = false,
+  shortcut,
   disabled,
   className = '',
   children,
@@ -38,11 +43,9 @@ export function Button({
   return (
     <button
       className={`
-        inline-flex items-center justify-center gap-2
-        font-medium rounded-xl
-        transition-colors duration-200
-        focus:outline-none focus:ring-2
-        disabled:opacity-50 disabled:cursor-not-allowed
+        inline-flex select-none items-center justify-center whitespace-nowrap rounded-md font-medium
+        transition-[background-color,border-color,transform] duration-100 ease-out active:translate-y-px
+        disabled:cursor-not-allowed disabled:opacity-45
         ${variantStyles[variant]}
         ${sizeStyles[size]}
         ${fullWidth ? 'w-full' : ''}
@@ -52,28 +55,18 @@ export function Button({
       {...props}
     >
       {loading && (
-        <svg
-          className="animate-spin h-4 w-4"
-          xmlns="http://www.w3.org/2000/svg"
-          fill="none"
-          viewBox="0 0 24 24"
-        >
-          <circle
-            className="opacity-25"
-            cx="12"
-            cy="12"
-            r="10"
-            stroke="currentColor"
-            strokeWidth="4"
-          />
-          <path
-            className="opacity-75"
-            fill="currentColor"
-            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-          />
-        </svg>
+        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden />
       )}
       {children}
+      {shortcut && (
+        <span
+          className={`ml-auto rounded-sm border px-1 font-mono text-[10px] leading-4 ${
+            variant === 'primary' ? 'border-paper-50/30 text-paper-50/70' : 'border-current/30 opacity-60'
+          }`}
+        >
+          {shortcut}
+        </span>
+      )}
     </button>
   )
 }

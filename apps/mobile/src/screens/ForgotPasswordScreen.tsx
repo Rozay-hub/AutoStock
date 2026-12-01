@@ -87,7 +87,7 @@ export function ForgotPasswordScreen({ navigation }: any) {
                 <TextInput
                   style={styles.input}
                   placeholder="Enter email or phone number"
-                  placeholderTextColor="#9ca3af"
+                  placeholderTextColor="#A3A09A"
                   value={emailOrPhone}
                   onChangeText={(v) => { setEmailOrPhone(v); setError(null); }}
                   autoCapitalize="none"
@@ -109,7 +109,7 @@ export function ForgotPasswordScreen({ navigation }: any) {
                   {loading ? (
                     <ActivityIndicator color="#fff" />
                   ) : (
-                    <Text style={styles.buttonText}>Send Reset Instructions</Text>
+                    <Text style={styles.buttonText}>Send reset instructions</Text>
                   )}
                 </TouchableOpacity>
 
@@ -130,51 +130,51 @@ export function ForgotPasswordScreen({ navigation }: any) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#f0f4fa' },
+  safe: { flex: 1, backgroundColor: '#F2F1EE' },
   container: { flexGrow: 1, justifyContent: 'center', padding: 20 },
   containerTablet: { alignItems: 'center' },
   card: {
-    backgroundColor: '#ffffff', borderRadius: 20, padding: 28,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 4 },
+    backgroundColor: '#ffffff', borderRadius: 8, padding: 28,
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08, shadowRadius: 20, elevation: 4,
   },
   cardTablet: { width: 480, padding: 40 },
   logoArea: { alignItems: 'center', marginBottom: 24 },
-  title: { fontSize: 28, fontWeight: '800', color: '#0b6ef9', letterSpacing: -0.5 },
-  subtitle: { fontSize: 14, color: '#6b7280', marginTop: 4 },
-  description: { fontSize: 14, color: '#6b7280', marginBottom: 16, lineHeight: 20 },
-  label: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
+  title: { fontSize: 28, fontWeight: '800', color: '#151513', letterSpacing: -0.5 },
+  subtitle: { fontSize: 14, color: '#75726C', marginTop: 4 },
+  description: { fontSize: 14, color: '#75726C', marginBottom: 16, lineHeight: 20 },
+  label: { fontSize: 13, fontWeight: '600', color: '#3D3B37', marginBottom: 6 },
   input: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', backgroundColor: '#f9fafb',
-    borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, fontSize: 15,
-    color: '#0c1220',
+    borderWidth: 1.5, borderColor: '#E1DFDA', backgroundColor: '#F2F1EE',
+    borderRadius: 6, paddingHorizontal: 16, paddingVertical: 14, fontSize: 15,
+    color: '#151513',
   },
   errorBanner: {
-    backgroundColor: '#fef2f2', borderRadius: 12, padding: 12,
-    marginTop: 12, borderWidth: 1, borderColor: '#fecaca',
+    backgroundColor: '#FBEFEC', borderRadius: 6, padding: 12,
+    marginTop: 12, borderWidth: 1, borderColor: '#EBB2A5',
   },
-  errorText: { color: '#dc2626', fontSize: 13, textAlign: 'center', fontWeight: '500' },
+  errorText: { color: '#B23A24', fontSize: 13, textAlign: 'center', fontWeight: '500' },
   button: {
-    backgroundColor: '#0b6ef9', borderRadius: 14, paddingVertical: 16,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 16,
     alignItems: 'center', marginTop: 20,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 8, elevation: 4,
   },
   buttonDisabled: { opacity: 0.7 },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '700', letterSpacing: 0.3 },
   footerLink: { paddingVertical: 16, alignItems: 'center' },
-  footerLinkText: { color: '#0b6ef9', fontSize: 15, fontWeight: '600' },
+  footerLinkText: { color: '#151513', fontSize: 15, fontWeight: '600' },
   successArea: { alignItems: 'center', paddingVertical: 12 },
   successIcon: {
-    width: 48, height: 48, borderRadius: 24, backgroundColor: '#dcfce7',
+    width: 48, height: 48, borderRadius: 10, backgroundColor: '#EDF4EC',
     justifyContent: 'center', alignItems: 'center', marginBottom: 16,
   },
-  successCheck: { fontSize: 24, color: '#16a34a', fontWeight: '700' },
-  successTitle: { fontSize: 18, fontWeight: '700', color: '#0c1220', marginBottom: 8 },
-  successBody: { fontSize: 14, color: '#6b7280', textAlign: 'center', lineHeight: 20, marginBottom: 20 },
+  successCheck: { fontSize: 24, color: '#2F6529', fontWeight: '700' },
+  successTitle: { fontSize: 18, fontWeight: '700', color: '#151513', marginBottom: 8 },
+  successBody: { fontSize: 14, color: '#75726C', textAlign: 'center', lineHeight: 20, marginBottom: 20 },
   backBtn: {
-    borderWidth: 1.5, borderColor: '#0b6ef9', borderRadius: 14,
+    borderWidth: 1.5, borderColor: '#151513', borderRadius: 6,
     paddingVertical: 14, paddingHorizontal: 32, alignItems: 'center',
   },
-  backBtnText: { color: '#0b6ef9', fontSize: 15, fontWeight: '600' },
+  backBtnText: { color: '#151513', fontSize: 15, fontWeight: '600' },
 });

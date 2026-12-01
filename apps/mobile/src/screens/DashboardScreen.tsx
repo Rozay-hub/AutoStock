@@ -28,8 +28,6 @@ export function DashboardScreen({ navigation }: any) {
   const { width, height } = useWindowDimensions();
   const isTablet = width >= 768;
   const isLandscape = width > height;
-  const gridCols = width >= 1400 ? 4 : (width >= 1024 && isLandscape) ? 3 : 2;
-  const statW = gridCols === 4 ? '22.5%' : gridCols === 3 ? '31%' : '47%';
 
   const loadData = useCallback(() => {
     if (!businessId) return;
@@ -70,12 +68,7 @@ export function DashboardScreen({ navigation }: any) {
     setRefreshing(false);
   };
 
-  const timeGreeting = () => {
-    const h = new Date().getHours();
-    if (h < 12) return 'Good morning';
-    if (h < 17) return 'Good afternoon';
-    return 'Good evening';
-  };
+
 
   return (
     <ScrollView
@@ -84,7 +77,10 @@ export function DashboardScreen({ navigation }: any) {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colorTokens.brandPrimary]} />}
     >
       <View style={styles.screenHeader}>
-        <Text style={styles.screenTitle}>Dashboard</Text>
+        <View>
+          <Text style={styles.screenTitle}>Today</Text>
+          <Text style={styles.todayDate}>{new Date().toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long' })}</Text>
+        </View>
         {syncStatus && (
           <TouchableOpacity style={styles.inlineSyncPill} onPress={() => navigation.navigate('SyncCenter')} activeOpacity={0.8}>
             <View
@@ -92,7 +88,7 @@ export function DashboardScreen({ navigation }: any) {
                 styles.inlineSyncDot,
                 {
                   backgroundColor: !syncStatus.isOnline
-                    ? '#9ca3af'
+                    ? '#A3A09A'
                     : syncStatus.isSyncing || syncStatus.pendingCount > 0
                       ? colorTokens.warning
                       : (syncStatus.failedCount > 0 || syncStatus.conflictCount > 0)
@@ -107,10 +103,10 @@ export function DashboardScreen({ navigation }: any) {
                 : syncStatus.isSyncing
                   ? 'Syncing'
                   : syncStatus.failedCount > 0 || syncStatus.conflictCount > 0
-                    ? 'Error'
+                    ? 'Sync problem'
                     : syncStatus.pendingCount > 0
-                      ? `${syncStatus.pendingCount} pending`
-                      : 'Synced'}
+                      ? `${syncStatus.pendingCount} waiting`
+                      : 'All synced'}
             </Text>
           </TouchableOpacity>
         )}
@@ -118,73 +114,63 @@ export function DashboardScreen({ navigation }: any) {
 
       {isOffline && (
         <View style={styles.offlineBanner}>
-          <Ionicons name="cloud-offline-outline" size={16} color="#92400e" style={styles.offlineIcon} />
-          <Text style={styles.offlineText}>Offline mode - changes will sync when connected</Text>
+          <Ionicons name="cloud-offline-outline" size={16} color="#8F5207" style={styles.offlineIcon} />
+          <Text style={styles.offlineText}>Offline. Sales save on this phone and send when you're back online.</Text>
         </View>
       )}
 
-      <View style={styles.greetingArea}>
-        <View>
-          <Text style={styles.greeting}>{timeGreeting()},</Text>
-          <Text style={styles.userName}>{user?.full_name}</Text>
-        </View>
-        <View style={styles.businessBadge}>
-          <Ionicons name="business-outline" size={14} color={colorTokens.textMuted} style={styles.businessIcon} />
-          <Text style={styles.businessLabel} numberOfLines={1}>{businessName}</Text>
-        </View>
+      <View style={styles.takenPanel}>
+        <Text style={styles.label}>TAKEN TODAY</Text>
+        <Text style={styles.takenValue} numberOfLines={1} adjustsFontSizeToFit>{formatNaira(todayRevenue)}</Text>
+        <Text style={styles.takenMeta}>
+          {todaySales} {todaySales === 1 ? 'sale' : 'sales'}
+          {todaySales > 0 ? `  /  profit ${formatNaira(todayProfit)}` : ''}
+        </Text>
       </View>
 
-      <View style={[styles.grid, { gap: gridCols > 2 ? 10 : 12 }]}>
-        {[
-          { title: 'Sales Today', label: 'Completed sales', value: String(todaySales), accent: colorTokens.brandPrimary, bg: '#eaf2ff' },
-          { title: 'Revenue Today', label: 'Gross revenue', value: formatNaira(todayRevenue), accent: colorTokens.success, bg: '#ecfdf5' },
-          { title: 'Profit Today', label: 'Net profit', value: formatNaira(todayProfit), accent: colorTokens.success, bg: '#ecfdf5' },
-          { title: 'Products', label: 'Active products', value: String(productCount), accent: colorTokens.brandPrimary, bg: '#eef2ff' },
-          { title: 'Low Stock', label: 'Needs restock', value: String(lowStock), accent: colorTokens.warning, bg: '#fffbeb' },
-        ].map((card) => (
-          <StatCard key={card.title} {...card} extraStyle={{ width: statW }} />
-        ))}
-        <StatCard
-          title="Negative Stock"
-          label="Needs reconciliation"
-          value={String(negativeStock)}
-          accent={colorTokens.danger}
-          bg="#fef2f2"
-          onPress={negativeStock > 0 ? () => navigation.navigate('Reconciliation') : undefined}
-          dimmed={negativeStock === 0}
-          extraStyle={{ width: statW }}
-        />
+      <Text style={styles.label}>NEEDS ATTENTION</Text>
+      <View style={styles.ledgerBox}>
+        {negativeStock > 0 && (
+          <TouchableOpacity style={styles.ledgerRow} onPress={() => navigation.navigate('Reconciliation')} activeOpacity={0.6}>
+            <View style={[styles.dot, { backgroundColor: colorTokens.danger }]} />
+            <Text style={styles.ledgerText}><Text style={styles.ledgerStrong}>{negativeStock}</Text> {negativeStock === 1 ? 'size shows' : 'sizes show'} below-zero stock</Text>
+            <Ionicons name="chevron-forward" size={16} color={colorTokens.textDim} />
+          </TouchableOpacity>
+        )}
+        {lowStock > 0 && (
+          <TouchableOpacity style={styles.ledgerRow} onPress={() => navigation.navigate('Products')} activeOpacity={0.6}>
+            <View style={[styles.dot, { backgroundColor: colorTokens.signal }]} />
+            <Text style={styles.ledgerText}><Text style={styles.ledgerStrong}>{lowStock}</Text> {lowStock === 1 ? 'part is' : 'parts are'} running low</Text>
+            <Ionicons name="chevron-forward" size={16} color={colorTokens.textDim} />
+          </TouchableOpacity>
+        )}
+        {outstandingCreditCustomers > 0 && (
+          <TouchableOpacity style={styles.ledgerRow} onPress={() => navigation.navigate('Customers', { filter: 'outstanding-credit' })} activeOpacity={0.6}>
+            <View style={[styles.dot, { backgroundColor: colorTokens.textDim }]} />
+            <Text style={styles.ledgerText}><Text style={styles.ledgerStrong}>{outstandingCreditCustomers}</Text> {outstandingCreditCustomers === 1 ? 'customer owes' : 'customers owe'} you</Text>
+            <Ionicons name="chevron-forward" size={16} color={colorTokens.textDim} />
+          </TouchableOpacity>
+        )}
+        {negativeStock === 0 && lowStock === 0 && outstandingCreditCustomers === 0 && (
+          <View style={styles.ledgerRow}>
+            <Text style={styles.ledgerText}>Nothing right now. Stock and credit are clear.</Text>
+          </View>
+        )}
       </View>
 
-      <Text style={styles.sectionTitle}>Priority Actions</Text>
-      <View style={[styles.actionsRow, isTablet && { gap: 16 }]}>
-        <QuickActionCard
-          icon="people-outline"
-          title="Customers"
-          subtitle="View customer list"
-          onPress={() => navigation.navigate('Customers')}
-        />
-        <QuickActionCard
-          icon="bar-chart-outline"
-          title="Reports Center"
-          subtitle="Open advanced reports"
-          onPress={() => navigation.navigate('Reports')}
-        />
+      <View style={styles.linkRow}>
+        <TouchableOpacity style={styles.linkBtn} onPress={() => navigation.navigate('Customers')} activeOpacity={0.7}>
+          <Text style={styles.linkBtnText}>Customers & credit</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.linkBtn} onPress={() => navigation.navigate('Reports')} activeOpacity={0.7}>
+          <Text style={styles.linkBtnText}>Reports</Text>
+        </TouchableOpacity>
       </View>
-
-      <TouchableOpacity
-        style={styles.creditCard}
-        onPress={() => navigation.navigate('Customers', { filter: 'outstanding-credit' })}
-        activeOpacity={0.7}
-      >
-        <Text style={styles.creditLabel}>Customers With Outstanding Credit</Text>
-        <Text style={styles.creditValue}>{outstandingCreditCustomers}</Text>
-      </TouchableOpacity>
+      <Text style={styles.footNote}>{productCount} parts in stock list</Text>
 
       {user?.role === 'owner' && employeeBreakdown.length > 0 && (
         <View style={styles.empCard}>
-          <Text style={styles.empTitle}>Employee Sales (Week)</Text>
-          <Text style={styles.empSubtitle}>Sales breakdown by team member</Text>
+          <Text style={styles.empTitle}>Staff this week</Text>
           {employeeBreakdown.map((emp) => (
             <View key={emp.name} style={styles.empRow}>
               <View>
@@ -199,68 +185,6 @@ export function DashboardScreen({ navigation }: any) {
 
       <View style={{ height: 24 }} />
     </ScrollView>
-  );
-}
-
-function StatCard({
-  title,
-  label,
-  value,
-  accent,
-  bg,
-  onPress,
-  dimmed,
-  extraStyle,
-}: {
-  title: string;
-  label: string;
-  value: string;
-  accent: string;
-  bg: string;
-  onPress?: () => void;
-  dimmed?: boolean;
-  extraStyle?: object;
-}) {
-  const cardStyle = [styles.stat, { backgroundColor: bg }, dimmed && styles.statDimmed, extraStyle];
-
-  if (onPress) {
-    return (
-      <TouchableOpacity style={cardStyle} onPress={onPress} activeOpacity={0.8}>
-        <Text style={styles.statTitle}>{title}</Text>
-        <Text style={[styles.statValue, { color: accent }]}>{value}</Text>
-        <Text style={styles.statLabel}>{label}</Text>
-      </TouchableOpacity>
-    );
-  }
-
-  return (
-    <View style={cardStyle}>
-      <Text style={styles.statTitle}>{title}</Text>
-      <Text style={[styles.statValue, { color: accent }]}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </View>
-  );
-}
-
-function QuickActionCard({
-  icon,
-  title,
-  subtitle,
-  onPress,
-}: {
-  icon: IoniconName;
-  title: string;
-  subtitle: string;
-  onPress: () => void;
-}) {
-  return (
-    <TouchableOpacity style={styles.actionCard} onPress={onPress} activeOpacity={0.75}>
-      <View style={styles.actionIconShell}>
-        <Ionicons name={icon} size={20} color={colorTokens.brandPrimary} style={styles.actionIcon} />
-      </View>
-      <Text style={styles.actionLabel}>{title}</Text>
-      <Text style={styles.actionSub}>{subtitle}</Text>
-    </TouchableOpacity>
   );
 }
 
@@ -300,15 +224,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#fffbeb',
+    backgroundColor: '#FDF5E6',
     padding: 12,
-    borderRadius: 12,
+    borderRadius: 6,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#fcd34d',
+    borderColor: '#EFB451',
   },
   offlineIcon: { marginTop: 1 },
-  offlineText: { color: '#92400e', fontSize: typographyTokens.body, fontWeight: '500', flex: 1 },
+  offlineText: { color: '#8F5207', fontSize: typographyTokens.body, fontWeight: '500', flex: 1 },
   greetingArea: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -322,7 +246,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 20,
+    borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderWidth: 1,
@@ -335,7 +259,7 @@ const styles = StyleSheet.create({
   gridTablet: { gap: 16 },
   stat: {
     width: '47%',  // overridden inline via statW
-    borderRadius: 16,
+    borderRadius: 6,
     padding: 14,
     minHeight: 108,
     borderWidth: 1,
@@ -351,7 +275,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 14,
+    borderRadius: 6,
     padding: 16,
     marginTop: 16,
     borderLeftWidth: 4,
@@ -370,7 +294,7 @@ const styles = StyleSheet.create({
     width: '48%',
     minHeight: 132,
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 14,
+    borderRadius: 6,
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
     padding: 16,
@@ -380,8 +304,8 @@ const styles = StyleSheet.create({
   actionIconShell: {
     width: 44,
     height: 44,
-    borderRadius: 22,
-    backgroundColor: '#eaf2ff',
+    borderRadius: 8,
+    backgroundColor: '#F2F1EE',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -391,7 +315,7 @@ const styles = StyleSheet.create({
   creditCard: {
     marginTop: 14,
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 14,
+    borderRadius: 6,
     borderWidth: 1,
     borderColor: colorTokens.borderDefault,
     paddingHorizontal: 14,
@@ -404,7 +328,7 @@ const styles = StyleSheet.create({
   creditValue: { fontSize: 22, color: colorTokens.brandPrimary, fontWeight: '800' },
   empCard: {
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 16,
+    borderRadius: 6,
     padding: 18,
     marginTop: 20,
     borderWidth: 1,
@@ -423,5 +347,31 @@ const styles = StyleSheet.create({
   empName: { fontSize: typographyTokens.body, fontWeight: '600', color: colorTokens.textPrimary },
   empSales: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 2 },
   empRevenue: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary },
+  todayDate: { marginTop: 2, fontSize: 13, color: colorTokens.textMuted },
+  label: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8, color: colorTokens.textMuted, marginBottom: 8 },
+  takenPanel: {
+    backgroundColor: colorTokens.panelSurface, borderWidth: 1, borderColor: colorTokens.borderDefault,
+    borderRadius: 6, paddingHorizontal: 16, paddingVertical: 18, marginBottom: 22,
+  },
+  takenValue: { fontSize: 40, fontWeight: '700', color: colorTokens.textPrimary, letterSpacing: -1, fontVariant: ['tabular-nums'] },
+  takenMeta: { marginTop: 6, fontSize: 14, color: colorTokens.textMuted, fontVariant: ['tabular-nums'] },
+  ledgerBox: {
+    backgroundColor: colorTokens.panelSurface, borderWidth: 1, borderColor: colorTokens.borderDefault,
+    borderRadius: 6, marginBottom: 16, overflow: 'hidden',
+  },
+  ledgerRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52,
+    paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colorTokens.borderDefault,
+  },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  ledgerText: { flex: 1, fontSize: 15, color: '#3D3B37' },
+  ledgerStrong: { fontWeight: '700', color: colorTokens.textPrimary, fontVariant: ['tabular-nums'] },
+  linkRow: { flexDirection: 'row', gap: 10 },
+  linkBtn: {
+    flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: colorTokens.borderStrong, borderRadius: 5, backgroundColor: colorTokens.panelSurface,
+  },
+  linkBtnText: { fontSize: 15, fontWeight: '600', color: colorTokens.textPrimary },
+  footNote: { marginTop: 10, marginBottom: 18, fontSize: 12, color: colorTokens.textDim },
 });
 

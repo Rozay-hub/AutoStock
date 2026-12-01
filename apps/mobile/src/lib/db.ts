@@ -213,7 +213,7 @@ const SCHEMA_STATEMENTS = [
   )`,
   `CREATE TABLE IF NOT EXISTS products (
     id TEXT PRIMARY KEY, business_id TEXT NOT NULL, engine_type_id TEXT, name TEXT NOT NULL,
-    type TEXT CHECK (type IN ('main','conrod','other')) DEFAULT 'other',
+    type TEXT CHECK (type IN ('main','conrod','other','piston_ring','cylinder_liner')) DEFAULT 'other',
     price REAL DEFAULT 0, cost_price REAL DEFAULT 0, quantity INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (business_id) REFERENCES businesses(id), FOREIGN KEY (engine_type_id) REFERENCES engine_types(id)
@@ -1050,6 +1050,142 @@ function ensureMigrationTracking(): void {
     `);
   });
 
+  // Migration 4: Widen products.type CHECK constraint to allow piston_ring/cylinder_liner
+  //
+  // IMPORTANT: this rebuilds `products` by creating the replacement under a temporary
+  // name and renaming it into place afterward — it must NEVER rename the live `products`
+  // table directly. SQLite's ALTER TABLE ... RENAME automatically rewrites the stored
+  // FOREIGN KEY clause of any other table that references the renamed table by name, so
+  // renaming `products` (which product_variants/set_items/inventory_logs/
+  // sale_return_items/inventory_batches all reference) silently repoints those tables'
+  // schemas at the soon-to-be-dropped legacy copy, permanently orphaning them once it's
+  // dropped — with `PRAGMA foreign_keys = ON` (enabled above), every subsequent write to
+  // any of those five tables then fails with "FOREIGN KEY constraint failed". This
+  // shipped in an earlier build; migration 5 below repairs any device that already hit it.
+  applyMigration(4, 'widen_products_type_check', () => {
+    if (productsTypeCheckNeedsUpgrade()) {
+      db.runSync('PRAGMA foreign_keys = OFF');
+      try {
+        db.withTransactionSync(() => {
+          db.runSync(`
+            CREATE TABLE products_widen_tmp (
+              id TEXT PRIMARY KEY, business_id TEXT NOT NULL, engine_type_id TEXT, name TEXT NOT NULL,
+              type TEXT CHECK (type IN ('main','conrod','other','piston_ring','cylinder_liner')) DEFAULT 'other',
+              price REAL DEFAULT 0, cost_price REAL DEFAULT 0, quantity INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1,
+              created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+              FOREIGN KEY (business_id) REFERENCES businesses(id), FOREIGN KEY (engine_type_id) REFERENCES engine_types(id)
+            )
+          `);
+          db.runSync(`
+            INSERT INTO products_widen_tmp (
+              id, business_id, engine_type_id, name, type, price, cost_price,
+              quantity, is_active, created_at, updated_at
+            )
+            SELECT
+              id, business_id, engine_type_id, name, type, price, cost_price,
+              quantity, is_active, created_at, updated_at
+            FROM products
+          `);
+          db.runSync('DROP TABLE products');
+          db.runSync('ALTER TABLE products_widen_tmp RENAME TO products');
+          assertNoForeignKeyViolations();
+        });
+      } finally {
+        db.runSync('PRAGMA foreign_keys = ON');
+      }
+    }
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id)');
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_products_engine ON products(engine_type_id)');
+  });
+
+  // Migration 5: Repair product_variants / set_items / inventory_logs / sale_return_items /
+  // inventory_batches on devices whose migration 4 run corrupted their FOREIGN KEY clause
+  // (see the comment on migration 4 above for why). Each of these tables is a leaf with
+  // respect to foreign keys (nothing else references them), so rebuilding them directly is safe.
+  applyMigration(5, 'repair_products_fk_after_widen', () => {
+    db.runSync('PRAGMA foreign_keys = OFF');
+    try {
+      db.withTransactionSync(() => {
+        // A partial (failed mid-way) run of migration 4 can leave an orphaned copy of
+        // the pre-widen `products` table behind — safe to drop, since a live `products`
+        // table with the correct data is guaranteed to already exist by the time this
+        // migration runs (migration 4 always runs first and is idempotent going forward).
+        const legacyProductsTables = db.getAllSync<{ name: string }>(
+          `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'products_legacy%'`
+        );
+        for (const row of legacyProductsTables) {
+          db.runSync(`DROP TABLE IF EXISTS "${row.name}"`);
+        }
+
+        repairChildTableForeignKeyToProducts(
+          'product_variants',
+          `CREATE TABLE product_variants (
+            variant_id TEXT PRIMARY KEY, business_id TEXT NOT NULL, product_id TEXT NOT NULL, label TEXT NOT NULL,
+            numeric_value REAL, price_override REAL, quantity INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (business_id) REFERENCES businesses(id), FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+            UNIQUE (product_id, label, business_id)
+          )`,
+          'variant_id, business_id, product_id, label, numeric_value, price_override, quantity, is_active, created_at, updated_at'
+        );
+        repairChildTableForeignKeyToProducts(
+          'set_items',
+          `CREATE TABLE set_items (
+            id TEXT PRIMARY KEY, set_id TEXT NOT NULL, product_id TEXT NOT NULL, qty_required INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (set_id) REFERENCES sets(id) ON DELETE CASCADE, FOREIGN KEY (product_id) REFERENCES products(id)
+          )`,
+          'id, set_id, product_id, qty_required, created_at'
+        );
+        repairChildTableForeignKeyToProducts(
+          'inventory_logs',
+          `CREATE TABLE inventory_logs (
+            id TEXT PRIMARY KEY, product_id TEXT NOT NULL,
+            action TEXT CHECK (action IN ('added','removed','sold','reset')) NOT NULL,
+            quantity INTEGER NOT NULL, previous_quantity INTEGER NOT NULL, new_quantity INTEGER NOT NULL,
+            performed_by TEXT NOT NULL, performed_by_name TEXT NOT NULL, note TEXT, variant_id TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (product_id) REFERENCES products(id)
+          )`,
+          'id, product_id, action, quantity, previous_quantity, new_quantity, performed_by, performed_by_name, note, variant_id, created_at'
+        );
+        repairChildTableForeignKeyToProducts(
+          'sale_return_items',
+          `CREATE TABLE sale_return_items (
+            id TEXT PRIMARY KEY, return_id TEXT NOT NULL, sale_item_id TEXT, product_id TEXT, set_id TEXT, variant_id TEXT,
+            quantity INTEGER NOT NULL, unit_price REAL NOT NULL, subtotal REAL NOT NULL, cost_total REAL DEFAULT 0,
+            item_name TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (return_id) REFERENCES sale_returns(id) ON DELETE CASCADE,
+            FOREIGN KEY (sale_item_id) REFERENCES sale_items(id),
+            FOREIGN KEY (product_id) REFERENCES products(id),
+            FOREIGN KEY (set_id) REFERENCES sets(id)
+          )`,
+          'id, return_id, sale_item_id, product_id, set_id, variant_id, quantity, unit_price, subtotal, cost_total, item_name, created_at'
+        );
+        repairChildTableForeignKeyToProducts(
+          'inventory_batches',
+          `CREATE TABLE inventory_batches (
+            id TEXT PRIMARY KEY, business_id TEXT NOT NULL, product_id TEXT NOT NULL,
+            qty_added INTEGER NOT NULL, qty_remaining INTEGER NOT NULL, unit_cost REAL NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (business_id) REFERENCES businesses(id), FOREIGN KEY (product_id) REFERENCES products(id)
+          )`,
+          'id, business_id, product_id, qty_added, qty_remaining, unit_cost, created_at'
+        );
+        assertNoForeignKeyViolations();
+      });
+    } finally {
+      db.runSync('PRAGMA foreign_keys = ON');
+    }
+
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants(product_id)');
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_product_variants_business ON product_variants(business_id)');
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_inventory_logs_product ON inventory_logs(product_id)');
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_inventory_logs_variant ON inventory_logs(variant_id)');
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_batches_product ON inventory_batches(product_id)');
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_sale_return_items_return ON sale_return_items(return_id)');
+  });
+
   // Future migrations go here with incrementing version numbers
 }
 
@@ -1087,6 +1223,42 @@ function syncOutboxNeedsUpgrade(): boolean {
   );
   const sql = rows[0]?.sql || '';
   return sql.includes("CHECK(status IN ('pending','sent','failed'))");
+}
+
+function productsTypeCheckNeedsUpgrade(): boolean {
+  const rows = db.getAllSync<{ sql: string }>(
+    `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'products'`
+  );
+  const sql = rows[0]?.sql || '';
+  return sql.includes("CHECK (type IN ('main','conrod','other'))");
+}
+
+// Rebuilds `tableName` from `createSql` if (and only if) its current schema still
+// references a dropped `*_legacy_v*`/`*_widen_tmp` table left behind by an earlier,
+// buggy rebuild of `products` (see migration 4's comment). Safe to call unconditionally
+// on every launch — it's a no-op once the table's schema is already correct.
+function repairChildTableForeignKeyToProducts(tableName: string, createSql: string, columns: string): void {
+  const rows = db.getAllSync<{ sql: string }>(
+    `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
+    [tableName]
+  );
+  const sql = rows[0]?.sql || '';
+  if (!sql.includes('products_legacy') && !sql.includes('products_widen_tmp')) return;
+
+  const tempName = `${tableName}_fk_repair_tmp`;
+  db.runSync(`ALTER TABLE ${tableName} RENAME TO ${tempName}`);
+  db.runSync(createSql);
+  db.runSync(`INSERT INTO ${tableName} (${columns}) SELECT ${columns} FROM ${tempName}`);
+  db.runSync(`DROP TABLE ${tempName}`);
+}
+
+// Per SQLite's documented recipe for schema changes under foreign_keys=ON: run this as
+// the last statement before a rebuild transaction commits, and abort if it finds anything.
+function assertNoForeignKeyViolations(): void {
+  const violations = db.getAllSync<Record<string, unknown>>('PRAGMA foreign_key_check');
+  if (violations.length > 0) {
+    throw new Error(`Foreign key check failed after table rebuild: ${JSON.stringify(violations)}`);
+  }
 }
 
 export function ensureDefaultVariantLabelsForBusiness(businessId: string): void {

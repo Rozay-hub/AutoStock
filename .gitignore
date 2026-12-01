@@ -47,3 +47,6 @@ wait-boot.ps1
 wait-emulator.ps1
 wait-pixel6.ps1
 apps/mobile/build-apk.ps1
+
+# Next.js build output
+.next/

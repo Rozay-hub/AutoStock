@@ -67,15 +67,19 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
   render() {
     if (this.state.error) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-50 p-8">
-          <div className="max-w-md text-center">
-            <h1 className="text-2xl font-bold text-red-600 mb-4">Something went wrong</h1>
-            <p className="text-gray-600 mb-4">{this.state.error.message}</p>
+        <div className="flex min-h-screen items-center justify-center bg-surface-base p-8">
+          <div className="max-w-md">
+            <p className="label">AutoStock hit a problem</p>
+            <h1 className="display mt-2 text-[28px] font-semibold leading-tight text-ink-600">This screen crashed. Your data is safe.</h1>
+            <p className="mt-3 text-sm leading-relaxed text-paper-600">
+              Everything already saved is still on this computer. Reload to carry on. If it keeps happening, send this message to support:
+            </p>
+            <pre className="num mt-3 max-h-32 overflow-auto rounded-md border border-border bg-surface-panel p-3 text-[12px] text-red-600">{this.state.error.message}</pre>
             <button
               onClick={() => window.location.reload()}
-              className="px-4 py-2 bg-primary-600 text-white rounded hover:bg-primary-700"
+              className="mt-5 h-9 rounded-md bg-ink-600 px-4 text-sm font-medium text-paper-50 hover:bg-black"
             >
-              Reload App
+              Reload AutoStock
             </button>
           </div>
         </div>
@@ -88,10 +92,10 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 // Loading spinner
 function LoadingScreen() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50">
-      <div className="flex flex-col items-center gap-4">
-        <div className="w-12 h-12 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        <p className="text-gray-500">Loading AutoStock...</p>
+    <div className="flex min-h-screen items-center justify-center bg-surface-base">
+      <div className="flex items-center gap-2.5">
+        <span className="flex h-7 w-7 animate-pulse items-center justify-center rounded-[3px] bg-ink-600 font-mono text-[13px] font-semibold text-amber-400">A</span>
+        <span className="display text-[19px] font-bold uppercase tracking-[0.03em] text-ink-600">AutoStock</span>
       </div>
     </div>
   )

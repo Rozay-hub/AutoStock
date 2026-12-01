@@ -158,7 +158,7 @@ export function EmployeeHomeScreen({ navigation }: any) {
         activeOpacity={0.85}
       >
         <Ionicons name="add-circle" size={26} color="#fff" />
-        <Text style={styles.newSaleBtnText}>New Sale</Text>
+        <Text style={styles.newSaleBtnText}>New sale</Text>
         <Ionicons name="chevron-forward" size={20} color="rgba(255,255,255,0.7)" style={styles.newSaleChevron} />
       </TouchableOpacity>
 
@@ -167,31 +167,31 @@ export function EmployeeHomeScreen({ navigation }: any) {
         <StatCard
           icon="receipt-outline"
           value={String(stats.salesToday)}
-          label="Sales Today"
+          label="Sales today"
           color={colorTokens.brandPrimary}
           width={cardW}
         />
         <StatCard
           icon="cash-outline"
           value={formatNaira(stats.revenueToday)}
-          label="Revenue Today"
-          color="#10b981"
+          label="Revenue today"
+          color="#2F6529"
           width={cardW}
         />
         <StatCard
           icon="bar-chart-outline"
           value={String(stats.salesThisWeek)}
-          label="This Week"
-          color="#8b5cf6"
+          label="This week"
+          color="#151513"
           width={cardW}
         />
       </View>
 
       {/* Quick Actions */}
-      <Text style={styles.sectionTitle}>Quick Access</Text>
+      <Text style={styles.sectionTitle}>Quick access</Text>
       <View style={[styles.quickRow, { gap: 10 }]}>
         <QuickAction icon="cube-outline" label="Products" onPress={() => navigation.navigate('Products')} cardWidth={cardW} />
-        <QuickAction icon="receipt-outline" label="My Sales" onPress={() => navigation.navigate('History', { filterByEmployee: true })} cardWidth={cardW} />
+        <QuickAction icon="receipt-outline" label="My sales" onPress={() => navigation.navigate('History', { filterByEmployee: true })} cardWidth={cardW} />
         <QuickAction icon="people-outline" label="Customers" onPress={() => navigation.navigate('Customers')} cardWidth={cardW} />
       </View>
 
@@ -199,7 +199,7 @@ export function EmployeeHomeScreen({ navigation }: any) {
       {recentSales.length > 0 && (
         <>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Recent Sales</Text>
+            <Text style={styles.sectionTitle}>Recent sales</Text>
             <TouchableOpacity onPress={() => navigation.navigate('History', { filterByEmployee: true })}>
               <Text style={styles.seeAll}>See all</Text>
             </TouchableOpacity>
@@ -240,7 +240,7 @@ export function EmployeeHomeScreen({ navigation }: any) {
       {stats.lowStockCount > 0 && (
         <TouchableOpacity style={styles.alertCard} onPress={() => navigation.navigate('Products')} activeOpacity={0.8}>
           <View style={styles.alertIcon}>
-            <Ionicons name="warning-outline" size={18} color="#d97706" />
+            <Ionicons name="warning-outline" size={18} color="#D97F06" />
           </View>
           <View style={styles.alertInfo}>
             <Text style={styles.alertTitle}>{stats.lowStockCount} Low Stock Items</Text>
@@ -319,7 +319,7 @@ const styles = StyleSheet.create({
   newSaleBtn: {
     flexDirection: 'row', alignItems: 'center',
     backgroundColor: colorTokens.brandPrimary,
-    borderRadius: 16, paddingVertical: 18, paddingHorizontal: 20,
+    borderRadius: 6, paddingVertical: 18, paddingHorizontal: 20,
     marginBottom: 20,
     shadowColor: colorTokens.brandPrimary, shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 10, elevation: 6,
@@ -336,11 +336,11 @@ const styles = StyleSheet.create({
   statCard: {
     flex: 1, minWidth: 90,
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 14, borderWidth: 1, borderColor: colorTokens.borderDefault,
+    borderRadius: 6, borderWidth: 1, borderColor: colorTokens.borderDefault,
     paddingVertical: 14, paddingHorizontal: 12,
   },
   statIconShell: {
-    width: 30, height: 30, borderRadius: 8,
+    width: 30, height: 30, borderRadius: 4,
     alignItems: 'center', justifyContent: 'center', marginBottom: 8,
   },
   statValue: {
@@ -365,12 +365,12 @@ const styles = StyleSheet.create({
   },
   quickCard: {
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 14, borderWidth: 1, borderColor: colorTokens.borderDefault,
+    borderRadius: 6, borderWidth: 1, borderColor: colorTokens.borderDefault,
     paddingVertical: 14, paddingHorizontal: 12,
     alignItems: 'center', gap: 6,
   },
   quickIconShell: {
-    width: 42, height: 42, borderRadius: 12, backgroundColor: '#eaf2ff',
+    width: 42, height: 42, borderRadius: 6, backgroundColor: '#F2F1EE',
     alignItems: 'center', justifyContent: 'center',
   },
   quickLabel: {
@@ -381,11 +381,11 @@ const styles = StyleSheet.create({
   saleRow: {
     flexDirection: 'row', alignItems: 'center',
     backgroundColor: colorTokens.panelSurface,
-    borderRadius: 12, borderWidth: 1, borderColor: colorTokens.borderDefault,
+    borderRadius: 6, borderWidth: 1, borderColor: colorTokens.borderDefault,
     paddingHorizontal: 14, paddingVertical: 12, marginBottom: 8,
   },
   saleIconShell: {
-    width: 34, height: 34, borderRadius: 10, backgroundColor: '#eaf2ff',
+    width: 34, height: 34, borderRadius: 5, backgroundColor: '#F2F1EE',
     alignItems: 'center', justifyContent: 'center', marginRight: 12,
   },
   saleInfo: { flex: 1 },
@@ -413,15 +413,15 @@ const styles = StyleSheet.create({
   // Alert
   alertCard: {
     flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#fffbeb', borderRadius: 12,
-    borderWidth: 1, borderColor: '#fde68a',
+    backgroundColor: '#FDF5E6', borderRadius: 6,
+    borderWidth: 1, borderColor: '#EFB451',
     paddingHorizontal: 14, paddingVertical: 12, marginTop: 8,
   },
   alertIcon: {
-    width: 34, height: 34, borderRadius: 10, backgroundColor: '#fef3c7',
+    width: 34, height: 34, borderRadius: 5, backgroundColor: '#FDF5E6',
     alignItems: 'center', justifyContent: 'center', marginRight: 12,
   },
   alertInfo: { flex: 1 },
-  alertTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: '#92400e' },
-  alertSub: { fontSize: 11, color: '#b45309', marginTop: 2 },
+  alertTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: '#8F5207' },
+  alertSub: { fontSize: 11, color: '#8F5207', marginTop: 2 },
 });

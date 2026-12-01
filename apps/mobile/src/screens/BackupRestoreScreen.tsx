@@ -224,7 +224,7 @@ export function BackupRestoreScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.header}>
-        <Ionicons name="save-outline" size={40} color="#0b6ef9" />
+        <Ionicons name="save-outline" size={40} color="#151513" />
         <Text style={styles.title}>Backup & Restore</Text>
         <Text style={styles.subtitle}>
           Protect your business data by creating regular backups
@@ -233,19 +233,19 @@ export function BackupRestoreScreen() {
 
       {dbInfo && (
         <View style={styles.infoCard}>
-          <Text style={styles.infoCardTitle}>Database Status</Text>
+          <Text style={styles.infoCardTitle}>Database status</Text>
           <View style={styles.infoRow}>
-            <Ionicons name="server-outline" size={20} color="#64748b" />
-            <Text style={styles.infoLabel}>Database Size</Text>
+            <Ionicons name="server-outline" size={20} color="#75726C" />
+            <Text style={styles.infoLabel}>Database size</Text>
             <Text style={styles.infoValue}>{dbInfo.size}</Text>
           </View>
           <View style={styles.infoRow}>
-            <Ionicons name="time-outline" size={20} color="#64748b" />
-            <Text style={styles.infoLabel}>Last Modified</Text>
+            <Ionicons name="time-outline" size={20} color="#75726C" />
+            <Text style={styles.infoLabel}>Last modified</Text>
             <Text style={styles.infoValue}>{dbInfo.lastModified}</Text>
           </View>
           <View style={styles.infoRow}>
-            <Ionicons name="grid-outline" size={20} color="#64748b" />
+            <Ionicons name="grid-outline" size={20} color="#75726C" />
             <Text style={styles.infoLabel}>Tables</Text>
             <Text style={styles.infoValue}>{dbInfo.tableCount}</Text>
           </View>
@@ -253,7 +253,7 @@ export function BackupRestoreScreen() {
       )}
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Backup Options</Text>
+        <Text style={styles.sectionTitle}>Backup options</Text>
 
         <TouchableOpacity
           style={[styles.actionCard, !isOwner && styles.actionCardDisabled]}
@@ -263,19 +263,19 @@ export function BackupRestoreScreen() {
         >
           <View style={styles.actionCardLeft}>
             <View style={[styles.iconCircle, styles.iconCircleBlue]}>
-              <Ionicons name="cloud-upload-outline" size={28} color="#0b6ef9" />
+              <Ionicons name="cloud-upload-outline" size={28} color="#151513" />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.actionCardTitle}>Create Backup</Text>
+              <Text style={styles.actionCardTitle}>Create backup</Text>
               <Text style={styles.actionCardDesc}>
                 Export your complete database to a file
               </Text>
             </View>
           </View>
           {loading ? (
-            <ActivityIndicator size="small" color="#0b6ef9" />
+            <ActivityIndicator size="small" color="#151513" />
           ) : (
-            <Ionicons name="chevron-forward" size={24} color="#94a3b8" />
+            <Ionicons name="chevron-forward" size={24} color="#A3A09A" />
           )}
         </TouchableOpacity>
 
@@ -287,7 +287,7 @@ export function BackupRestoreScreen() {
         >
           <View style={styles.actionCardLeft}>
             <View style={[styles.iconCircle, styles.iconCircleOrange]}>
-              <Ionicons name="cloud-download-outline" size={28} color="#f97316" />
+              <Ionicons name="cloud-download-outline" size={28} color="#D97F06" />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.actionCardTitle}>Restore from Backup</Text>
@@ -297,17 +297,17 @@ export function BackupRestoreScreen() {
             </View>
           </View>
           {loading ? (
-            <ActivityIndicator size="small" color="#f97316" />
+            <ActivityIndicator size="small" color="#D97F06" />
           ) : (
-            <Ionicons name="chevron-forward" size={24} color="#94a3b8" />
+            <Ionicons name="chevron-forward" size={24} color="#A3A09A" />
           )}
         </TouchableOpacity>
       </View>
 
       <View style={styles.warningCard}>
-        <Ionicons name="information-circle" size={24} color="#f59e0b" />
+        <Ionicons name="information-circle" size={24} color="#D97F06" />
         <View style={{ flex: 1 }}>
-          <Text style={styles.warningTitle}>Important Notes</Text>
+          <Text style={styles.warningTitle}>Important notes</Text>
           <Text style={styles.warningText}>
             • Create backups regularly to protect against data loss{'\n'}
             • Store backups securely (cloud storage, external drive){'\n'}
@@ -320,7 +320,7 @@ export function BackupRestoreScreen() {
 
       {!isOwner && (
         <View style={styles.permissionBanner}>
-          <Ionicons name="lock-closed" size={20} color="#64748b" />
+          <Ionicons name="lock-closed" size={20} color="#75726C" />
           <Text style={styles.permissionText}>
             You need owner permissions to manage backups
           </Text>
@@ -331,82 +331,82 @@ export function BackupRestoreScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
   content: { padding: 20 },
   header: { alignItems: 'center', marginBottom: 24 },
-  title: { fontSize: 24, fontWeight: '700', color: '#0f172a', marginTop: 12 },
-  subtitle: { fontSize: 14, color: '#64748b', textAlign: 'center', marginTop: 6, maxWidth: '85%', alignSelf: 'center' },
+  title: { fontSize: 24, fontWeight: '700', color: '#151513', marginTop: 12 },
+  subtitle: { fontSize: 14, color: '#75726C', textAlign: 'center', marginTop: 6, maxWidth: '85%', alignSelf: 'center' },
   infoCard: {
     backgroundColor: '#fff',
-    borderRadius: 16,
+    borderRadius: 6,
     padding: 20,
     marginBottom: 24,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#E1DFDA',
   },
-  infoCardTitle: { fontSize: 16, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
+  infoCardTitle: { fontSize: 16, fontWeight: '700', color: '#151513', marginBottom: 16 },
   infoRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 10,
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
+    borderTopColor: '#F2F1EE',
     gap: 12,
   },
-  infoLabel: { flex: 1, fontSize: 14, color: '#64748b', fontWeight: '500' },
-  infoValue: { fontSize: 14, color: '#0f172a', fontWeight: '600' },
+  infoLabel: { flex: 1, fontSize: 14, color: '#75726C', fontWeight: '500' },
+  infoValue: { fontSize: 14, color: '#151513', fontWeight: '600' },
   section: { marginBottom: 24 },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#151513',
     marginBottom: 16,
   },
   actionCard: {
     backgroundColor: '#fff',
-    borderRadius: 16,
+    borderRadius: 6,
     padding: 18,
     marginBottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#E1DFDA',
   },
   actionCardDisabled: { opacity: 0.5 },
   actionCardLeft: { flexDirection: 'row', alignItems: 'center', gap: 16, flex: 1 },
   iconCircle: {
     width: 56,
     height: 56,
-    borderRadius: 28,
+    borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  iconCircleBlue: { backgroundColor: '#eff6ff' },
+  iconCircleBlue: { backgroundColor: '#F2F1EE' },
   iconCircleOrange: { backgroundColor: '#fff7ed' },
-  actionCardTitle: { fontSize: 16, fontWeight: '600', color: '#0f172a', marginBottom: 4 },
-  actionCardDesc: { fontSize: 13, color: '#64748b' },
+  actionCardTitle: { fontSize: 16, fontWeight: '600', color: '#151513', marginBottom: 4 },
+  actionCardDesc: { fontSize: 13, color: '#75726C' },
   warningCard: {
-    backgroundColor: '#fffbeb',
-    borderRadius: 16,
+    backgroundColor: '#FDF5E6',
+    borderRadius: 6,
     padding: 16,
     flexDirection: 'row',
     gap: 12,
     borderWidth: 1,
-    borderColor: '#fef3c7',
+    borderColor: '#FDF5E6',
     marginBottom: 20,
   },
-  warningTitle: { fontSize: 14, fontWeight: '700', color: '#92400e', marginBottom: 6 },
-  warningText: { fontSize: 13, color: '#92400e', lineHeight: 20 },
+  warningTitle: { fontSize: 14, fontWeight: '700', color: '#8F5207', marginBottom: 6 },
+  warningText: { fontSize: 13, color: '#8F5207', lineHeight: 20 },
   permissionBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     padding: 16,
-    backgroundColor: '#f1f5f9',
-    borderRadius: 12,
+    backgroundColor: '#F2F1EE',
+    borderRadius: 6,
     marginTop: 8,
   },
-  permissionText: { fontSize: 13, fontWeight: '600', color: '#64748b' },
+  permissionText: { fontSize: 13, fontWeight: '600', color: '#75726C' },
 });

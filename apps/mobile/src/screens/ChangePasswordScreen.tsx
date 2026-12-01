@@ -50,7 +50,7 @@ export function ChangePasswordScreen({ navigation }: any) {
       contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}
     >
       <View style={styles.card}>
-        <Text style={styles.heading}>Change Password</Text>
+        <Text style={styles.heading}>Change password</Text>
 
         {sent ? (
           <View style={styles.successArea}>
@@ -97,7 +97,7 @@ export function ChangePasswordScreen({ navigation }: any) {
               {loading ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Text style={styles.buttonText}>Send Reset Link</Text>
+                <Text style={styles.buttonText}>Send reset link</Text>
               )}
             </TouchableOpacity>
           </>
@@ -108,44 +108,44 @@ export function ChangePasswordScreen({ navigation }: any) {
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1, backgroundColor: '#f0f4fa' },
+  scroll: { flex: 1, backgroundColor: '#F2F1EE' },
   container: { padding: 16, paddingTop: 8 },
   containerTablet: { paddingHorizontal: 40, maxWidth: 600, alignSelf: 'center', width: '100%' },
   card: {
-    backgroundColor: '#fff', borderRadius: 20, padding: 24,
+    backgroundColor: '#fff', borderRadius: 8, padding: 24,
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
   },
-  heading: { fontSize: 20, fontWeight: '700', color: '#0c1220', marginBottom: 8 },
-  description: { fontSize: 14, color: '#6b7280', lineHeight: 20, marginBottom: 16 },
+  heading: { fontSize: 20, fontWeight: '700', color: '#151513', marginBottom: 8 },
+  description: { fontSize: 14, color: '#75726C', lineHeight: 20, marginBottom: 16 },
   infoBox: {
-    backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e5e7eb',
-    borderRadius: 12, padding: 14, marginBottom: 4,
+    backgroundColor: '#F2F1EE', borderWidth: 1, borderColor: '#E1DFDA',
+    borderRadius: 6, padding: 14, marginBottom: 4,
   },
-  infoLabel: { fontSize: 12, color: '#6b7280', fontWeight: '600', marginBottom: 4 },
-  infoValue: { fontSize: 15, color: '#0c1220', fontWeight: '600' },
+  infoLabel: { fontSize: 12, color: '#75726C', fontWeight: '600', marginBottom: 4 },
+  infoValue: { fontSize: 15, color: '#151513', fontWeight: '600' },
   errorBanner: {
-    backgroundColor: '#fef2f2', borderRadius: 12, padding: 12,
-    marginTop: 12, borderWidth: 1, borderColor: '#fecaca',
+    backgroundColor: '#FBEFEC', borderRadius: 6, padding: 12,
+    marginTop: 12, borderWidth: 1, borderColor: '#EBB2A5',
   },
-  errorText: { color: '#dc2626', fontSize: 13, textAlign: 'center', fontWeight: '500' },
+  errorText: { color: '#B23A24', fontSize: 13, textAlign: 'center', fontWeight: '500' },
   button: {
-    backgroundColor: '#0b6ef9', borderRadius: 14, paddingVertical: 16,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 16,
     alignItems: 'center', marginTop: 20,
   },
   buttonDisabled: { opacity: 0.5 },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   successArea: { alignItems: 'center', paddingVertical: 12 },
   successIcon: {
-    width: 48, height: 48, borderRadius: 24, backgroundColor: '#dcfce7',
+    width: 48, height: 48, borderRadius: 10, backgroundColor: '#EDF4EC',
     justifyContent: 'center', alignItems: 'center', marginBottom: 16,
   },
-  successCheck: { fontSize: 24, color: '#16a34a', fontWeight: '700' },
-  successTitle: { fontSize: 18, fontWeight: '700', color: '#0c1220', marginBottom: 8 },
-  successBody: { fontSize: 14, color: '#6b7280', textAlign: 'center', lineHeight: 20, marginBottom: 20 },
+  successCheck: { fontSize: 24, color: '#2F6529', fontWeight: '700' },
+  successTitle: { fontSize: 18, fontWeight: '700', color: '#151513', marginBottom: 8 },
+  successBody: { fontSize: 14, color: '#75726C', textAlign: 'center', lineHeight: 20, marginBottom: 20 },
   doneBtn: {
-    borderWidth: 1.5, borderColor: '#0b6ef9', borderRadius: 14,
+    borderWidth: 1.5, borderColor: '#151513', borderRadius: 6,
     paddingVertical: 14, paddingHorizontal: 32, alignItems: 'center',
   },
-  doneBtnText: { color: '#0b6ef9', fontSize: 15, fontWeight: '600' },
+  doneBtnText: { color: '#151513', fontSize: 15, fontWeight: '600' },
 });

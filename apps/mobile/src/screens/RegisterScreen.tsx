@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
+import { PasswordInput } from '../components/PasswordInput';
 
 export function RegisterScreen({ navigation }: any) {
   const { register, isLoading } = useAuth();
@@ -57,31 +58,31 @@ export function RegisterScreen({ navigation }: any) {
             </TouchableOpacity>
 
             <View style={styles.headerArea}>
-              <Text style={styles.title}>Create Account</Text>
+              <Text style={styles.title}>Create account</Text>
               <Text style={styles.subtitle}>Set up your business on AutoStock</Text>
             </View>
 
             {/* Form */}
             <View style={styles.form}>
-              <Text style={styles.sectionLabel}>Business Info</Text>
+              <Text style={styles.sectionLabel}>Business info</Text>
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Business Name *</Text>
                 <TextInput
                   style={styles.input}
                   placeholder="e.g. Ade Auto Parts"
-                  placeholderTextColor="#9ca3af"
+                  placeholderTextColor="#A3A09A"
                   value={businessName}
                   onChangeText={setBusinessName}
                 />
               </View>
 
-              <Text style={[styles.sectionLabel, { marginTop: 20 }]}>Personal Info</Text>
+              <Text style={[styles.sectionLabel, { marginTop: 20 }]}>Personal info</Text>
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Full Name *</Text>
                 <TextInput
                   style={styles.input}
                   placeholder="Your full name"
-                  placeholderTextColor="#9ca3af"
+                  placeholderTextColor="#A3A09A"
                   value={fullName}
                   onChangeText={setFullName}
                 />
@@ -93,7 +94,7 @@ export function RegisterScreen({ navigation }: any) {
                   <TextInput
                     style={styles.input}
                     placeholder="email@example.com"
-                    placeholderTextColor="#9ca3af"
+                    placeholderTextColor="#A3A09A"
                     value={email}
                     onChangeText={setEmail}
                     autoCapitalize="none"
@@ -105,7 +106,7 @@ export function RegisterScreen({ navigation }: any) {
                   <TextInput
                     style={styles.input}
                     placeholder="08012345678"
-                    placeholderTextColor="#9ca3af"
+                    placeholderTextColor="#A3A09A"
                     value={phone}
                     onChangeText={setPhone}
                     keyboardType="phone-pad"
@@ -117,24 +118,22 @@ export function RegisterScreen({ navigation }: any) {
               <View style={isTablet ? styles.rowTablet : undefined}>
                 <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
                   <Text style={styles.label}>Password *</Text>
-                  <TextInput
+                  <PasswordInput
                     style={styles.input}
                     placeholder="Min. 6 characters"
-                    placeholderTextColor="#9ca3af"
+                    placeholderTextColor="#A3A09A"
                     value={password}
                     onChangeText={setPassword}
-                    secureTextEntry
                   />
                 </View>
                 <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
                   <Text style={styles.label}>Confirm Password *</Text>
-                  <TextInput
+                  <PasswordInput
                     style={styles.input}
                     placeholder="Re-enter password"
-                    placeholderTextColor="#9ca3af"
+                    placeholderTextColor="#A3A09A"
                     value={confirmPassword}
                     onChangeText={setConfirmPassword}
-                    secureTextEntry
                   />
                 </View>
               </View>
@@ -148,7 +147,7 @@ export function RegisterScreen({ navigation }: any) {
                 {isLoading ? (
                   <ActivityIndicator color="#fff" />
                 ) : (
-                  <Text style={styles.buttonText}>Create Account</Text>
+                  <Text style={styles.buttonText}>Create account</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -160,37 +159,37 @@ export function RegisterScreen({ navigation }: any) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#f0f4fa' },
+  safe: { flex: 1, backgroundColor: '#F2F1EE' },
   container: { flexGrow: 1, justifyContent: 'center', padding: 20 },
   containerTablet: { alignItems: 'center' },
   card: {
-    backgroundColor: '#ffffff', borderRadius: 20, padding: 24,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 4 },
+    backgroundColor: '#ffffff', borderRadius: 8, padding: 24,
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08, shadowRadius: 20, elevation: 4,
   },
   cardTablet: { width: '92%', maxWidth: 560, alignSelf: 'center', padding: 36 },
   backBtn: { marginBottom: 8 },
-  backText: { color: '#0b6ef9', fontSize: 15, fontWeight: '600' },
+  backText: { color: '#151513', fontSize: 15, fontWeight: '600' },
   headerArea: { marginBottom: 20 },
-  title: { fontSize: 26, fontWeight: '800', color: '#0c1220', letterSpacing: -0.5 },
-  subtitle: { fontSize: 14, color: '#6b7280', marginTop: 4 },
+  title: { fontSize: 26, fontWeight: '800', color: '#151513', letterSpacing: -0.5 },
+  subtitle: { fontSize: 14, color: '#75726C', marginTop: 4 },
   form: {},
   sectionLabel: {
-    fontSize: 11, fontWeight: '700', color: '#0b6ef9', letterSpacing: 1,
+    fontSize: 11, fontWeight: '700', color: '#151513', letterSpacing: 1,
     textTransform: 'uppercase', marginBottom: 8,
   },
   inputGroup: { marginBottom: 12 },
-  label: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
+  label: { fontSize: 13, fontWeight: '600', color: '#3D3B37', marginBottom: 6 },
   input: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', backgroundColor: '#f9fafb',
-    borderRadius: 14, paddingHorizontal: 16, paddingVertical: 13, fontSize: 15,
-    color: '#0c1220',
+    borderWidth: 1.5, borderColor: '#E1DFDA', backgroundColor: '#F2F1EE',
+    borderRadius: 6, paddingHorizontal: 16, paddingVertical: 13, fontSize: 15,
+    color: '#151513',
   },
   rowTablet: { flexDirection: 'row', gap: 12 },
   button: {
-    backgroundColor: '#0b6ef9', borderRadius: 14, paddingVertical: 16,
+    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 16,
     alignItems: 'center', marginTop: 20,
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 8, elevation: 4,
   },
   buttonDisabled: { opacity: 0.7 },

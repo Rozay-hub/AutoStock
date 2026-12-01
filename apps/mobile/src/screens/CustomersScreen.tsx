@@ -350,10 +350,10 @@ export function CustomersScreen({ navigation, route }: any) {
           value={search}
           onChangeText={setSearch}
           placeholder="Search name, phone, business"
-          placeholderTextColor="#94a3b8"
+          placeholderTextColor="#A3A09A"
         />
         <TouchableOpacity style={styles.addBtn} onPress={openCreate}>
-          <Text style={styles.addBtnText}>Add Customer</Text>
+          <Text style={styles.addBtnText}>Add customer</Text>
         </TouchableOpacity>
       </View>
 
@@ -368,7 +368,7 @@ export function CustomersScreen({ navigation, route }: any) {
           <Text style={styles.customerMeta}>Phone: {row.phone || '-'}</Text>
           <Text style={styles.customerMeta}>Business: {row.business_name || '-'}</Text>
           <Text style={styles.customerMeta}>Credit limit: ₦{Number(row.credit_limit || 0).toLocaleString()}</Text>
-          <Text style={[styles.customerMeta, Number(row.credit_balance || 0) > 0 && { color: '#b91c1c', fontWeight: '700' }]}>
+          <Text style={[styles.customerMeta, Number(row.credit_balance || 0) > 0 && { color: '#97301D', fontWeight: '700' }]}>
             Balance: ₦{Number(row.credit_balance || 0).toLocaleString()}
           </Text>
           <Text style={styles.customerMeta}>Ledger entries: {row.ledger_entries}</Text>
@@ -387,7 +387,7 @@ export function CustomersScreen({ navigation, route }: any) {
               style={[styles.actionBtn, row.is_blocked === 1 ? styles.unblockBtn : styles.blockBtn]}
               onPress={() => toggleBlocked(row)}
             >
-              <Text style={[styles.actionBtnText, { color: row.is_blocked === 1 ? '#0f766e' : '#b91c1c' }]}>
+              <Text style={[styles.actionBtnText, { color: row.is_blocked === 1 ? '#0f766e' : '#97301D' }]}>
                 {row.is_blocked === 1 ? 'Unblock' : 'Block'}
               </Text>
             </TouchableOpacity>
@@ -501,7 +501,7 @@ export function CustomersScreen({ navigation, route }: any) {
                 <Text style={styles.cancelBtnText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.saveBtn} onPress={recordPayment}>
-                <Text style={styles.saveBtnText}>Save Payment</Text>
+                <Text style={styles.saveBtnText}>Save payment</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -512,14 +512,14 @@ export function CustomersScreen({ navigation, route }: any) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#eef3fb' },
-  title: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  subtitle: { color: '#64748b', marginTop: 4, marginBottom: 12 },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
+  title: { fontSize: 24, fontWeight: '800', color: '#151513' },
+  subtitle: { color: '#75726C', marginTop: 4, marginBottom: 12 },
   filterChip: {
-    backgroundColor: '#eff6ff',
-    borderRadius: 12,
+    backgroundColor: '#F2F1EE',
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: '#CBC8C1',
     paddingHorizontal: 10,
     paddingVertical: 8,
     marginBottom: 10,
@@ -528,42 +528,42 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   filterChipText: { color: '#1e3a8a', fontSize: 12, fontWeight: '600', flex: 1 },
-  filterChipClear: { marginLeft: 10, backgroundColor: '#dbeafe', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
-  filterChipClearText: { color: '#1d4ed8', fontSize: 12, fontWeight: '700' },
-  card: { backgroundColor: '#fff', borderRadius: 14, padding: 12, marginBottom: 12 },
-  customerCard: { backgroundColor: '#fff', borderRadius: 14, padding: 12, marginBottom: 10 },
+  filterChipClear: { marginLeft: 10, backgroundColor: '#F2F1EE', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4 },
+  filterChipClearText: { color: '#151513', fontSize: 12, fontWeight: '700' },
+  card: { backgroundColor: '#fff', borderRadius: 6, padding: 12, marginBottom: 12 },
+  customerCard: { backgroundColor: '#fff', borderRadius: 6, padding: 12, marginBottom: 10 },
   customerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  customerName: { fontSize: 16, fontWeight: '800', color: '#0f172a' },
+  customerName: { fontSize: 16, fontWeight: '800', color: '#151513' },
   statusBadge: { fontSize: 11, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
-  statusActive: { backgroundColor: '#dcfce7', color: '#166534' },
-  statusBlocked: { backgroundColor: '#fee2e2', color: '#b91c1c' },
-  customerMeta: { marginTop: 4, fontSize: 13, color: '#334155' },
+  statusActive: { backgroundColor: '#EDF4EC', color: '#166534' },
+  statusBlocked: { backgroundColor: '#FBEFEC', color: '#97301D' },
+  customerMeta: { marginTop: 4, fontSize: 13, color: '#3D3B37' },
   actionsRow: { marginTop: 10, flexDirection: 'row', gap: 8 },
-  actionBtn: { backgroundColor: '#e2e8f0', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
-  actionBtnText: { color: '#0f172a', fontWeight: '700', fontSize: 12 },
+  actionBtn: { backgroundColor: '#E1DFDA', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 8 },
+  actionBtnText: { color: '#151513', fontWeight: '700', fontSize: 12 },
   paymentMethodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
-  paymentMethodChip: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#f8fafc' },
-  paymentMethodChipActive: { borderColor: '#0b6ef9', backgroundColor: '#eaf2ff' },
-  paymentMethodChipText: { color: '#334155', fontSize: 12, fontWeight: '600' },
-  paymentMethodChipTextActive: { color: '#0b6ef9' },
-  paymentHint: { marginTop: -6, marginBottom: 10, color: '#64748b', fontSize: 12 },
-  blockBtn: { backgroundColor: '#fee2e2' },
+  paymentMethodChip: { borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#F2F1EE' },
+  paymentMethodChipActive: { borderColor: '#151513', backgroundColor: '#F2F1EE' },
+  paymentMethodChipText: { color: '#3D3B37', fontSize: 12, fontWeight: '600' },
+  paymentMethodChipTextActive: { color: '#151513' },
+  paymentHint: { marginTop: -6, marginBottom: 10, color: '#75726C', fontSize: 12 },
+  blockBtn: { backgroundColor: '#FBEFEC' },
   unblockBtn: { backgroundColor: '#ccfbf1' },
-  input: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 10, color: '#0f172a', marginBottom: 10 },
-  addBtn: { backgroundColor: '#0b6ef9', borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
+  input: { borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 10, color: '#151513', marginBottom: 10 },
+  addBtn: { backgroundColor: '#151513', borderRadius: 5, paddingVertical: 10, alignItems: 'center' },
   addBtnText: { color: '#fff', fontWeight: '700' },
-  emptyText: { color: '#64748b', textAlign: 'center', paddingVertical: 8 },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'center', padding: 16 },
-  modalBody: { backgroundColor: '#fff', borderRadius: 16, padding: 14, maxWidth: 520, width: '100%', alignSelf: 'center' },
-  modalTitle: { fontSize: 18, fontWeight: '800', color: '#0f172a', marginBottom: 10 },
+  emptyText: { color: '#75726C', textAlign: 'center', paddingVertical: 8 },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(21,21,19,0.4)', justifyContent: 'center', padding: 16 },
+  modalBody: { backgroundColor: '#fff', borderRadius: 6, padding: 14, maxWidth: 520, width: '100%', alignSelf: 'center' },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: '#151513', marginBottom: 10 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 4 },
-  cancelBtn: { backgroundColor: '#e2e8f0', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
-  cancelBtnText: { color: '#0f172a', fontWeight: '700' },
-  saveBtn: { backgroundColor: '#0b6ef9', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, alignItems: 'center' },
+  cancelBtn: { backgroundColor: '#E1DFDA', borderRadius: 5, paddingHorizontal: 14, paddingVertical: 10 },
+  cancelBtnText: { color: '#151513', fontWeight: '700' },
+  saveBtn: { backgroundColor: '#151513', borderRadius: 5, paddingHorizontal: 14, paddingVertical: 10, alignItems: 'center' },
   saveBtnText: { color: '#fff', fontWeight: '700' },
-  ledgerItem: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, padding: 10, marginBottom: 8 },
-  ledgerType: { fontSize: 13, fontWeight: '800', color: '#0f172a' },
-  ledgerMeta: { marginTop: 2, color: '#334155', fontSize: 12 },
-  ledgerLink: { marginTop: 4, color: '#2563eb', fontSize: 12, fontWeight: '700' },
-  ledgerNote: { marginTop: 4, color: '#64748b', fontSize: 12 },
+  ledgerItem: { borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 5, padding: 10, marginBottom: 8 },
+  ledgerType: { fontSize: 13, fontWeight: '800', color: '#151513' },
+  ledgerMeta: { marginTop: 2, color: '#3D3B37', fontSize: 12 },
+  ledgerLink: { marginTop: 4, color: '#151513', fontSize: 12, fontWeight: '700' },
+  ledgerNote: { marginTop: 4, color: '#75726C', fontSize: 12 },
 });

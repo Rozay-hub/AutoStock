@@ -14,8 +14,8 @@ interface ModalProps {
 const sizeStyles = {
   sm: 'max-w-sm',
   md: 'max-w-md',
-  lg: 'max-w-lg',
-  xl: 'max-w-xl',
+  lg: 'max-w-2xl',
+  xl: 'max-w-4xl',
 }
 
 export function Modal({
@@ -60,7 +60,7 @@ export function Modal({
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       {/* Overlay */}
       <div
-        className="absolute inset-0 bg-black/50 transition-opacity"
+        className="absolute inset-0 bg-ink-600/40"
         onClick={closeOnOverlayClick ? onClose : undefined}
       />
 
@@ -68,10 +68,8 @@ export function Modal({
       <div
         ref={modalRef}
         className={`
-          relative bg-white rounded-xl shadow-xl
-          w-full mx-4 ${sizeStyles[size]}
-          max-h-[90vh] flex flex-col
-          animate-in fade-in zoom-in-95 duration-200
+          relative flex max-h-[88vh] w-full flex-col rounded-lg border border-border-strong
+          bg-surface-panel shadow-2xl mx-4 ${sizeStyles[size]}
         `}
         role="dialog"
         aria-modal="true"
@@ -79,29 +77,30 @@ export function Modal({
       >
         {/* Header */}
         {title && (
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-            <h2 id="modal-title" className="text-lg font-semibold text-gray-900">
+          <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-3.5">
+            <h2 id="modal-title" className="text-[15px] font-semibold text-ink-600">
               {title}
             </h2>
             <button
               onClick={onClose}
-              className="p-1 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100 transition-colors"
+              className="-mr-1 flex h-7 w-7 items-center justify-center rounded text-paper-500 hover:bg-paper-100 hover:text-ink-600"
+              aria-label="Close"
             >
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="square" strokeWidth={1.8} d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
           </div>
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-4">
+        <div className="flex-1 overflow-y-auto px-5 py-4">
           {children}
         </div>
 
         {/* Footer */}
         {footer && (
-          <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-gray-200">
+          <div className="flex items-center justify-end gap-2 border-t border-border bg-paper-50 px-5 py-3">
             {footer}
           </div>
         )}
@@ -155,7 +154,7 @@ export function ConfirmModal({
         </>
       }
     >
-      <p className="text-gray-600">{message}</p>
+      <p className="text-sm leading-relaxed text-paper-700">{message}</p>
     </Modal>
   )
 }

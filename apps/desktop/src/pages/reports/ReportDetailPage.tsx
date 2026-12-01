@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Button, Card, Input, Select } from '@/components/ui'
+import { Button, Card, Input, Notice, PageHeader, Select } from '@/components/ui'
 import { useAuthStore } from '@/store/authStore'
+import { formatNaira } from '@/lib/currency'
 import { query } from '@/lib/db'
 import {
   ensureReportCacheTables,
@@ -25,8 +26,8 @@ const PRESET_OPTIONS: Array<{ value: DatePreset; label: string }> = [
   { value: 'yesterday', label: 'Yesterday' },
   { value: 'last7', label: 'Last 7 days' },
   { value: 'last30', label: 'Last 30 days' },
-  { value: 'thisMonth', label: 'This Month' },
-  { value: 'lastMonth', label: 'Last Month' },
+  { value: 'thisMonth', label: 'This month' },
+  { value: 'lastMonth', label: 'Last month' },
   { value: 'custom', label: 'Custom' },
 ]
 
@@ -34,6 +35,8 @@ const CATEGORY_OPTIONS = [
   { value: '', label: 'All categories' },
   { value: 'main', label: 'Main' },
   { value: 'conrod', label: 'Conrod' },
+  { value: 'piston_ring', label: 'Piston Ring' },
+  { value: 'cylinder_liner', label: 'Cylinder Liner' },
   { value: 'other', label: 'Other' },
   { value: 'set', label: 'Set' },
 ]
@@ -151,7 +154,7 @@ export function ReportDetailPage() {
     if (cachedExact?.payload) {
       setPayload(cachedExact.payload)
       await saveFilterState(reportType, nextFilters)
-      setBanner(`Offline: showing last saved report from ${new Date(cachedExact.generatedAt).toLocaleString()}.`)
+      setBanner(`Offline: showing last saved report from ${new Date(cachedExact.generatedAt).toLocaleString('en-NG')}.`)
       return
     }
 
@@ -160,7 +163,7 @@ export function ReportDetailPage() {
       setPayload(cachedAny.payload)
       await saveFilterState(reportType, nextFilters)
       setBanner(
-        `Could not refresh with current filters. Offline: showing last saved report from ${new Date(cachedAny.generatedAt).toLocaleString()}.`,
+        `Could not refresh with current filters. Offline: showing last saved report from ${new Date(cachedAny.generatedAt).toLocaleString('en-NG')}.`,
       )
       return
     }
@@ -221,42 +224,41 @@ export function ReportDetailPage() {
       <Card>
         <p className="text-body text-danger-600">Invalid report type.</p>
         <Button className="mt-3" onClick={() => navigate('/reports')}>
-          Back to Reports Center
+          Back to reports
         </Button>
       </Card>
     )
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <button className="text-sm font-medium text-primary-600" onClick={() => navigate('/reports')}>
-            Back to Reports Center
+    <div className="mx-auto max-w-[1180px] space-y-5">
+      <PageHeader
+        className="!mb-0"
+        back={
+          <button className="text-paper-500 hover:text-ink-600" onClick={() => navigate('/reports')}>
+            ← Reports
           </button>
-          <h1 className="text-section text-text-primary">{report.name}</h1>
-          <p className="text-body text-slate-600">{report.description}</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => void loadReport(filters)} loading={loading}>
-            Refresh
-          </Button>
-          <Button variant="secondary" onClick={exportCsv} disabled={!payload}>
-            Export CSV
-          </Button>
-        </div>
-      </div>
+        }
+        title={report.name}
+        meta={report.description}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => void loadReport(filters)} loading={loading}>
+              Refresh
+            </Button>
+            <Button variant="secondary" onClick={exportCsv} disabled={!payload}>
+              Export CSV
+            </Button>
+          </>
+        }
+      />
 
-      {banner && (
-        <Card className="border-warning-500 bg-warning-50">
-          <p className="text-sm font-medium text-amber-700">{banner}</p>
-        </Card>
-      )}
+      {banner && <Notice tone="signal">{banner}</Notice>}
 
       <Card>
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-4">
           <Select
-            label="Date Range"
+            label="Date range"
             value={filters.preset}
             onChange={(event) => onPresetChange(event.target.value as DatePreset)}
             options={PRESET_OPTIONS}
@@ -274,7 +276,7 @@ export function ReportDetailPage() {
             onChange={(event) => setFilters((current) => ({ ...current, end: event.target.value, preset: 'custom' }))}
           />
           <Input
-            label="Dead Stock Days"
+            label="Dead stock days"
             type="number"
             min={1}
             value={String(filters.deadDays)}
@@ -321,20 +323,22 @@ export function ReportDetailPage() {
       </Card>
 
       {payload?.kpis && (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
-          {Object.entries(payload.kpis).map(([key, value]) => (
-            <Card key={key}>
-              <p className="text-meta uppercase tracking-[0.08em] text-slate-500">{humanizeKey(key)}</p>
-              <p className="mt-2 text-2xl font-semibold text-text-primary">{formatValue(value, key, currency)}</p>
-            </Card>
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3 xl:grid-cols-4">
+          {Object.entries(payload.kpis).map(([key, value], i) => (
+            <div key={key} className="bg-surface-panel px-5 py-4">
+              <p className="label">{humanizeKey(key)}</p>
+              <p className={`num mt-1.5 font-semibold tracking-[-0.02em] text-ink-600 ${i === 0 ? 'display text-[30px] leading-none' : 'text-xl'}`}>
+                {formatValue(value, key, currency)}
+              </p>
+            </div>
           ))}
         </div>
       )}
 
       {!payload && !loading && (
-        <Card>
-          <p className="text-body text-slate-600">No data available yet. Apply filters and refresh.</p>
-        </Card>
+        <div className="rounded-lg border border-dashed border-border-strong px-6 py-10 text-center text-sm text-paper-500">
+          This report runs on the server. Connect to the internet and press Refresh; after that it opens offline.
+        </div>
       )}
 
       {tableEntries.map(([tableName, rows]) => (
@@ -397,7 +401,7 @@ function ReportTable({
           <thead>
             <tr className="border-b border-border">
               {headers.map((header) => (
-                <th key={header} className="px-2 py-2 text-left text-xs uppercase tracking-[0.08em] text-slate-500">
+                <th key={header} className="label px-2 py-2 text-left">
                   {humanizeKey(header)}
                 </th>
               ))}
@@ -414,8 +418,8 @@ function ReportTable({
                       <td key={header} className="px-2 py-2 text-sm text-slate-700">
                         <div className="flex items-center gap-2">
                           <span>{formatValue(value, header, currency)}</span>
-                          <div className="h-2 w-24 rounded-full bg-slate-200">
-                            <div className="h-2 rounded-full bg-primary-600" style={{ width: `${width}%` }} />
+                          <div className="h-1.5 w-24 bg-paper-200">
+                            <div className="h-1.5 bg-amber-500" style={{ width: `${width}%` }} />
                           </div>
                         </div>
                       </td>
@@ -520,7 +524,7 @@ function humanizeKey(value: string): string {
 }
 
 function formatValue(value: any, key = '', currency = 'NGN'): string {
-  if (value === null || value === undefined || value === '') return '--'
+  if (value === null || value === undefined || value === '') return '—'
   if (key.toLowerCase() === 'sku') {
     return normalizeSku(String(value))
   }
@@ -529,14 +533,11 @@ function formatValue(value: any, key = '', currency = 'NGN'): string {
       return `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`
     }
     if (isCurrencyField(key)) {
-      return new Intl.NumberFormat('en-NG', {
-        style: 'currency',
-        currency,
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }).format(value)
+      return currency === 'NGN'
+        ? formatNaira(value)
+        : new Intl.NumberFormat('en-NG', { style: 'currency', currency, maximumFractionDigits: 2 }).format(value)
     }
-    return Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+    return Number.isInteger(value) ? value.toLocaleString('en-NG') : value.toLocaleString(undefined, { maximumFractionDigits: 2 })
   }
   return String(value)
 }

@@ -1,7 +1,8 @@
 import { useState } from 'react'
+import { AuthShell } from '@/components/layout/AuthShell'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
-import { Button, Input, Card } from '@/components/ui'
+import { Button, Input } from '@/components/ui'
 
 export function LoginPage() {
   const { login, isLoading, error, clearError } = useAuthStore()
@@ -66,23 +67,14 @@ export function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 p-4">
-      <div className="w-full max-w-md">
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-primary-600">AutoStock</h1>
-          <p className="text-gray-600 mt-2">Inventory & Sales Management</p>
-        </div>
-
-        <Card padding="lg">
-          <h2 className="text-xl font-semibold text-gray-900 mb-6">Sign In</h2>
+    <AuthShell title="Sign in" intro="Use the email or phone number you registered with.">
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <Input
-              label="Email or Phone"
+              label="Email or phone"
               name="emailOrPhone"
               type="text"
-              placeholder="Enter email or phone number"
+              placeholder="you@shop.ng or 0803…"
               value={formData.emailOrPhone}
               onChange={handleChange}
               error={formErrors.emailOrPhone}
@@ -93,7 +85,7 @@ export function LoginPage() {
               label="Password"
               name="password"
               type="password"
-              placeholder="Enter your password"
+              placeholder=""
               value={formData.password}
               onChange={handleChange}
               error={formErrors.password}
@@ -107,51 +99,50 @@ export function LoginPage() {
                 name="rememberMe"
                 checked={formData.rememberMe}
                 onChange={handleChange}
-                className="h-4 w-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500"
+                className="h-4 w-4"
               />
-              <label htmlFor="rememberMe" className="ml-2 text-sm text-gray-600">
-                Remember me
+              <label htmlFor="rememberMe" className="ml-2 text-[13px] text-paper-600">
+                Keep me signed in on this computer
               </label>
             </div>
 
             {sessionMessage && (
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
+              <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2.5">
                 <p className="text-sm text-amber-700">{sessionMessage}</p>
               </div>
             )}
 
             {error && (
-              <div className="p-3 bg-danger-50 border border-danger-200 rounded-lg">
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5">
                 <p className="text-sm text-danger-600">{error}</p>
               </div>
             )}
 
-            <Button type="submit" fullWidth loading={isLoading}>
-              Sign In
+            <Button type="submit" fullWidth size="lg" loading={isLoading}>
+              Sign in
             </Button>
           </form>
 
-          <div className="mt-4 text-center">
-            <Link to="/forgot-password" className="text-sm text-gray-500 hover:text-primary-600">
+          <div className="mt-4">
+            <Link to="/forgot-password" className="text-[13px] text-paper-500 hover:text-ink-600">
               Forgot password?
             </Link>
           </div>
 
-          <div className="mt-6 pt-6 border-t border-gray-200">
-            <p className="text-center text-sm text-gray-600">
-              Don't have an account?{' '}
-              <Link to="/signup" className="text-primary-600 hover:text-primary-700 font-medium">
-                Create Business Account
+          <div className="mt-8 border-t border-border pt-6">
+            <p className="text-sm text-paper-600">
+              New to AutoStock?{' '}
+              <Link to="/signup" className="font-medium text-ink-600 underline underline-offset-2 hover:text-black">
+                Set up your shop
               </Link>
             </p>
-            <p className="text-center text-sm text-gray-500 mt-2">
-              <Link to="/signup/employee" className="hover:text-gray-700">
-                Join as Employee (with invite code)
+            <p className="mt-2 text-sm text-paper-500">
+              Staff with an invite code?{' '}
+              <Link to="/signup/employee" className="font-medium text-ink-600 underline underline-offset-2 hover:text-black">
+                Join your shop
               </Link>
             </p>
           </div>
-        </Card>
-      </div>
-    </div>
+        </AuthShell>
   )
 }

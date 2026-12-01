@@ -159,8 +159,8 @@ export function SettingsScreen({ navigation }: any) {
             <Text style={styles.roleText}>{isOwner ? 'Owner' : 'Employee'}</Text>
           </View>
           <TouchableOpacity style={styles.editProfileBtn} onPress={openEditProfile} activeOpacity={0.7}>
-            <Ionicons name="pencil-outline" size={14} color="#0b6ef9" />
-            <Text style={styles.editProfileText}>Edit Profile</Text>
+            <Ionicons name="pencil-outline" size={14} color="#151513" />
+            <Text style={styles.editProfileText}>Edit profile</Text>
           </TouchableOpacity>
         </View>
 
@@ -179,7 +179,7 @@ export function SettingsScreen({ navigation }: any) {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>REFERENCE</Text>
           <View style={styles.card}>
-            <NavRow label="📖 Bearing Catalog" onPress={() => navigation.navigate('Catalog')} isLast />
+            <NavRow label="Bearing catalogue" onPress={() => navigation.navigate('Catalog')} isLast />
           </View>
         </View>
 
@@ -187,7 +187,7 @@ export function SettingsScreen({ navigation }: any) {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>SECURITY</Text>
           <View style={styles.card}>
-            <NavRow label="Change Password" onPress={() => navigation.navigate('ChangePassword')} isLast />
+            <NavRow label="Change password" onPress={() => navigation.navigate('ChangePassword')} isLast />
           </View>
         </View>
 
@@ -196,12 +196,12 @@ export function SettingsScreen({ navigation }: any) {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>MANAGEMENT</Text>
             <View style={styles.card}>
-              <NavRow label="Engine Types" onPress={() => navigation.navigate('EngineTypes')} />
+              <NavRow label="Engine types" onPress={() => navigation.navigate('EngineTypes')} />
               <NavRow label="Sets" onPress={() => navigation.navigate('Sets')} />
               <NavRow label="Reports" onPress={() => navigation.navigate('Reports')} />
               <NavRow label="Reconciliation" onPress={() => navigation.navigate('Reconciliation')} />
-              <NavRow label="Business Settings" onPress={() => navigation.navigate('BusinessSettings')} />
-              <NavRow label="Variant Labels" onPress={() => navigation.navigate('VariantLabels')} />
+              <NavRow label="Business settings" onPress={() => navigation.navigate('BusinessSettings')} />
+              <NavRow label="Variant labels" onPress={() => navigation.navigate('VariantLabels')} />
               <NavRow label="Employees" onPress={() => navigation.navigate('Employees')} />
               <NavRow label="Backup & Restore" onPress={() => navigation.navigate('BackupRestore')} />
               <TouchableOpacity
@@ -210,17 +210,17 @@ export function SettingsScreen({ navigation }: any) {
                 disabled={resettingInventory}
                 activeOpacity={0.6}
               >
-                <Text style={[styles.rowLabel, { color: '#ef4444', fontWeight: '500' }]}>
+                <Text style={[styles.rowLabel, { color: '#B23A24', fontWeight: '500' }]}>
                   {resettingInventory ? 'Resetting...' : 'Reset Inventory'}
                 </Text>
-                <Text style={{ fontSize: 14, color: '#9ca3af' }}>{'>'}</Text>
+                <Text style={{ fontSize: 14, color: '#A3A09A' }}>{'>'}</Text>
               </TouchableOpacity>
             </View>
           </View>
         )}
 
         <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7}>
-          <Text style={styles.logoutText}>Log Out</Text>
+          <Text style={styles.logoutText}>Log out</Text>
         </TouchableOpacity>
 
         <View style={{ height: 40 }} />
@@ -239,9 +239,9 @@ export function SettingsScreen({ navigation }: any) {
         >
           <View style={[styles.modalBody, isTablet && styles.modalBodyTablet]}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Edit Profile</Text>
+              <Text style={styles.modalTitle}>Edit profile</Text>
               <TouchableOpacity onPress={() => setEditModalVisible(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Ionicons name="close" size={22} color="#6b7280" />
+                <Ionicons name="close" size={22} color="#75726C" />
               </TouchableOpacity>
             </View>
 
@@ -252,7 +252,7 @@ export function SettingsScreen({ navigation }: any) {
                 value={editName}
                 onChangeText={setEditName}
                 placeholder="Your full name"
-                placeholderTextColor="#9ca3af"
+                placeholderTextColor="#A3A09A"
                 autoCorrect={false}
               />
             </View>
@@ -264,7 +264,7 @@ export function SettingsScreen({ navigation }: any) {
                 value={editEmail}
                 onChangeText={setEditEmail}
                 placeholder="email@example.com"
-                placeholderTextColor="#9ca3af"
+                placeholderTextColor="#A3A09A"
                 autoCapitalize="none"
                 keyboardType="email-address"
               />
@@ -277,7 +277,7 @@ export function SettingsScreen({ navigation }: any) {
                 value={editPhone}
                 onChangeText={setEditPhone}
                 placeholder="08012345678"
-                placeholderTextColor="#9ca3af"
+                placeholderTextColor="#A3A09A"
                 keyboardType="phone-pad"
               />
             </View>
@@ -316,88 +316,88 @@ function SettingRow({ label, value, isLast }: { label: string; value: string; is
 function NavRow({ label, onPress, isLast }: { label: string; onPress: () => void; isLast?: boolean }) {
   return (
     <TouchableOpacity style={[styles.row, !isLast && styles.rowBorder]} onPress={onPress} activeOpacity={0.6}>
-      <Text style={[styles.rowLabel, { color: '#0c1220', fontWeight: '500' }]}>{label}</Text>
-      <Text style={{ fontSize: 14, color: '#9ca3af' }}>{'>'}</Text>
+      <Text style={[styles.rowLabel, { color: '#151513', fontWeight: '500' }]}>{label}</Text>
+      <Text style={{ fontSize: 14, color: '#A3A09A' }}>{'>'}</Text>
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1, backgroundColor: '#f0f4fa' },
+  scroll: { flex: 1, backgroundColor: '#F2F1EE' },
   container: { padding: 16 },
   containerTablet: { paddingHorizontal: 40, maxWidth: 600, alignSelf: 'center', width: '100%' },
 
   // Profile card
   profileCard: {
-    backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center',
-    shadowColor: '#0b6ef9', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2,
+    backgroundColor: '#fff', borderRadius: 8, padding: 24, alignItems: 'center',
+    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2,
   },
   avatarLarge: {
-    width: 72, height: 72, borderRadius: 22, backgroundColor: '#eef4ff',
+    width: 72, height: 72, borderRadius: 8, backgroundColor: '#F2F1EE',
     justifyContent: 'center', alignItems: 'center', marginBottom: 12,
   },
-  avatarText: { fontSize: 28, fontWeight: '800', color: '#0b6ef9' },
-  profileName: { fontSize: 22, fontWeight: '800', color: '#0c1220' },
+  avatarText: { fontSize: 28, fontWeight: '800', color: '#151513' },
+  profileName: { fontSize: 22, fontWeight: '800', color: '#151513' },
   roleBadge: {
-    backgroundColor: '#f0f4fa', borderRadius: 20,
+    backgroundColor: '#F2F1EE', borderRadius: 8,
     paddingHorizontal: 14, paddingVertical: 5, marginTop: 8,
   },
-  roleText: { fontSize: 13, fontWeight: '600', color: '#374151' },
+  roleText: { fontSize: 13, fontWeight: '600', color: '#3D3B37' },
   editProfileBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
     marginTop: 14, paddingHorizontal: 14, paddingVertical: 7,
-    borderRadius: 20, borderWidth: 1.5, borderColor: '#0b6ef9',
+    borderRadius: 8, borderWidth: 1.5, borderColor: '#151513',
   },
-  editProfileText: { fontSize: 13, fontWeight: '600', color: '#0b6ef9' },
+  editProfileText: { fontSize: 13, fontWeight: '600', color: '#151513' },
 
   // Sections
   section: { marginTop: 20 },
-  sectionTitle: { fontSize: 11, fontWeight: '700', color: '#6b7280', letterSpacing: 1.2, marginBottom: 8, marginLeft: 4 },
+  sectionTitle: { fontSize: 11, fontWeight: '700', color: '#75726C', letterSpacing: 1.2, marginBottom: 8, marginLeft: 4 },
   card: {
-    backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden',
+    backgroundColor: '#fff', borderRadius: 6, overflow: 'hidden',
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
   },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 16 },
-  rowBorder: { borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
-  rowLabel: { fontSize: 14, color: '#6b7280', flex: 1 },
-  rowValue: { fontSize: 14, fontWeight: '600', color: '#0c1220', maxWidth: '65%', textAlign: 'right' },
+  rowBorder: { borderBottomWidth: 1, borderBottomColor: '#F2F1EE' },
+  rowLabel: { fontSize: 14, color: '#75726C', flex: 1 },
+  rowValue: { fontSize: 14, fontWeight: '600', color: '#151513', maxWidth: '65%', textAlign: 'right' },
 
   // Logout
   logoutBtn: {
-    backgroundColor: '#fff', borderRadius: 16, paddingVertical: 16, alignItems: 'center',
-    marginTop: 20, borderWidth: 1.5, borderColor: '#fecaca',
+    backgroundColor: '#fff', borderRadius: 6, paddingVertical: 16, alignItems: 'center',
+    marginTop: 20, borderWidth: 1.5, borderColor: '#EBB2A5',
   },
-  logoutText: { color: '#ef4444', fontWeight: '700', fontSize: 16 },
+  logoutText: { color: '#B23A24', fontWeight: '700', fontSize: 16 },
 
   // Edit modal
   modalOverlay: {
-    flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,6,23,0.45)',
+    flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(21,21,19,0.45)',
   },
   modalBody: {
     backgroundColor: '#fff',
     borderTopLeftRadius: 24, borderTopRightRadius: 24,
     padding: 24, paddingBottom: 36,
   },
-  modalBodyTablet: { maxWidth: 520, alignSelf: 'center', width: '100%', borderRadius: 20, marginBottom: 40 },
+  modalBodyTablet: { maxWidth: 520, alignSelf: 'center', width: '100%', borderRadius: 8, marginBottom: 40 },
   modalHeader: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20,
   },
-  modalTitle: { fontSize: 18, fontWeight: '800', color: '#0c1220' },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: '#151513' },
   fieldGroup: { marginBottom: 14 },
-  fieldLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
+  fieldLabel: { fontSize: 13, fontWeight: '600', color: '#3D3B37', marginBottom: 6 },
   fieldInput: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', backgroundColor: '#f9fafb',
-    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12,
-    fontSize: 15, color: '#0c1220',
+    borderWidth: 1.5, borderColor: '#E1DFDA', backgroundColor: '#F2F1EE',
+    borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12,
+    fontSize: 15, color: '#151513',
   },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
   cancelBtn: {
-    flex: 1, borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
+    flex: 1, borderWidth: 1.5, borderColor: '#E1DFDA', borderRadius: 6,
     paddingVertical: 13, alignItems: 'center',
   },
-  cancelBtnText: { fontSize: 15, fontWeight: '600', color: '#6b7280' },
+  cancelBtnText: { fontSize: 15, fontWeight: '600', color: '#75726C' },
   saveBtn: {
-    flex: 1, backgroundColor: '#0b6ef9', borderRadius: 12,
+    flex: 1, backgroundColor: '#151513', borderRadius: 6,
     paddingVertical: 13, alignItems: 'center',
   },
   saveBtnDisabled: { opacity: 0.6 },

@@ -1,7 +1,8 @@
 import { useState } from 'react'
+import { AuthShell } from '@/components/layout/AuthShell'
 import { Link } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
-import { Button, Input, Card } from '@/components/ui'
+import { Button, Input } from '@/components/ui'
 
 export function OwnerSignupPage() {
   const { ownerSignup, isLoading, error, clearError } = useAuthStore()
@@ -78,20 +79,11 @@ export function OwnerSignupPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 p-4">
-      <div className="w-full max-w-md">
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-primary-600">AutoStock</h1>
-          <p className="text-gray-600 mt-2">Create your business account</p>
-        </div>
-
-        <Card padding="lg">
-          <h2 className="text-xl font-semibold text-gray-900 mb-6">Business Registration</h2>
+    <AuthShell title="Set up your shop" intro="You'll be the owner. Staff join later with an invite code.">
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <Input
-              label="Business Name"
+              label="Business name"
               name="businessName"
               type="text"
               placeholder="Enter your business name"
@@ -101,7 +93,7 @@ export function OwnerSignupPage() {
             />
 
             <Input
-              label="Your Full Name"
+              label="Your full name"
               name="fullName"
               type="text"
               placeholder="Enter your full name"
@@ -111,7 +103,7 @@ export function OwnerSignupPage() {
             />
 
             <Input
-              label="Email Address"
+              label="Email address"
               name="email"
               type="email"
               placeholder="Enter email address"
@@ -122,7 +114,7 @@ export function OwnerSignupPage() {
             />
 
             <Input
-              label="Phone Number"
+              label="Phone number"
               name="phone"
               type="tel"
               placeholder="Enter phone number"
@@ -142,7 +134,7 @@ export function OwnerSignupPage() {
             />
 
             <Input
-              label="Confirm Password"
+              label="Confirm password"
               name="confirmPassword"
               type="password"
               placeholder="Confirm your password"
@@ -152,26 +144,24 @@ export function OwnerSignupPage() {
             />
 
             {error && (
-              <div className="p-3 bg-danger-50 border border-danger-200 rounded-lg">
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5">
                 <p className="text-sm text-danger-600">{error}</p>
               </div>
             )}
 
             <Button type="submit" fullWidth loading={isLoading}>
-              Create Account
+              Create account
             </Button>
           </form>
 
-          <div className="mt-6 pt-6 border-t border-gray-200">
-            <p className="text-center text-sm text-gray-600">
+          <div className="mt-8 border-t border-border pt-6">
+            <p className="text-sm text-paper-600">
               Already have an account?{' '}
-              <Link to="/login" className="text-primary-600 hover:text-primary-700 font-medium">
-                Sign In
+              <Link to="/login" className="font-medium text-ink-600 underline underline-offset-2 hover:text-black">
+                Sign in
               </Link>
             </p>
           </div>
-        </Card>
-      </div>
-    </div>
+        </AuthShell>
   )
 }

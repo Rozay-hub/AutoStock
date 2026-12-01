@@ -37,7 +37,7 @@ export function VariantMatrix({ rows, onChangeRow }: VariantMatrixProps) {
         <TextInput
           style={styles.bulkInput}
           placeholder="Same price for all"
-          placeholderTextColor="#9ca3af"
+          placeholderTextColor="#A3A09A"
           keyboardType="numeric"
           value={bulkPrice}
           onChangeText={setBulkPrice}
@@ -63,7 +63,7 @@ export function VariantMatrix({ rows, onChangeRow }: VariantMatrixProps) {
             <TextInput
               style={styles.input}
               placeholder="Base"
-              placeholderTextColor="#9ca3af"
+              placeholderTextColor="#A3A09A"
               keyboardType="numeric"
               value={row.priceOverrideDraft}
               onChangeText={(text) => onChangeRow(index, { priceOverrideDraft: text })}
@@ -71,7 +71,7 @@ export function VariantMatrix({ rows, onChangeRow }: VariantMatrixProps) {
             <TextInput
               style={styles.input}
               placeholder="0"
-              placeholderTextColor="#9ca3af"
+              placeholderTextColor="#A3A09A"
               keyboardType="numbers-and-punctuation"
               value={row.stockDeltaDraft}
               onChangeText={(text) => onChangeRow(index, { stockDeltaDraft: text })}
@@ -86,28 +86,28 @@ export function VariantMatrix({ rows, onChangeRow }: VariantMatrixProps) {
 
 const styles = StyleSheet.create({
   card: {
-    borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb',
+    borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 6, padding: 12, marginBottom: 8, backgroundColor: '#F2F1EE',
   },
-  title: { fontSize: 13, fontWeight: '700', color: '#0c1220' },
-  hint: { fontSize: 11, color: '#6b7280', marginTop: 2, marginBottom: 8 },
+  title: { fontSize: 13, fontWeight: '700', color: '#151513' },
+  hint: { fontSize: 11, color: '#75726C', marginTop: 2, marginBottom: 8 },
   bulkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
   bulkInput: {
-    flex: 1, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff',
-    borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, color: '#0c1220',
+    flex: 1, borderWidth: 1, borderColor: '#CBC8C1', backgroundColor: '#fff',
+    borderRadius: 5, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, color: '#151513',
   },
   bulkBtn: {
-    borderWidth: 1, borderColor: '#bfdbfe', backgroundColor: '#eff6ff',
-    borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9,
+    borderWidth: 1, borderColor: '#CBC8C1', backgroundColor: '#F2F1EE',
+    borderRadius: 5, paddingHorizontal: 10, paddingVertical: 9,
   },
-  bulkBtnText: { fontSize: 12, fontWeight: '700', color: '#2563eb' },
+  bulkBtnText: { fontSize: 12, fontWeight: '700', color: '#151513' },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6, paddingHorizontal: 2 },
-  headerCell: { fontSize: 11, fontWeight: '600', color: '#6b7280' },
+  headerCell: { fontSize: 11, fontWeight: '600', color: '#75726C' },
   row: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 },
-  label: { width: 46, fontSize: 13, fontWeight: '700', color: '#374151' },
+  label: { width: 46, fontSize: 13, fontWeight: '700', color: '#3D3B37' },
   input: {
-    flex: 1, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff',
-    borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, color: '#0c1220',
+    flex: 1, borderWidth: 1, borderColor: '#CBC8C1', backgroundColor: '#fff',
+    borderRadius: 5, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, color: '#151513',
   },
-  stock: { fontSize: 12, color: '#6b7280', width: 48, textAlign: 'right', fontWeight: '600' },
-  stockNegative: { color: '#dc2626' },
+  stock: { fontSize: 12, color: '#75726C', width: 48, textAlign: 'right', fontWeight: '600' },
+  stockNegative: { color: '#B23A24' },
 });

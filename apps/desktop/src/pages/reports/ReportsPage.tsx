@@ -135,6 +135,8 @@ export function ReportsPage() {
            CASE
              WHEN p.type = 'main' THEN 'Main Bearing'
              WHEN p.type = 'conrod' THEN 'Conrod Bearing'
+             WHEN p.type = 'piston_ring' THEN 'Piston Ring'
+             WHEN p.type = 'cylinder_liner' THEN 'Cylinder Liner'
              ELSE 'Other'
            END AS category_group,
            COALESCE(pv.quantity, 0) AS current_qty,
@@ -301,7 +303,7 @@ export function ReportsPage() {
     <div className="h-full min-h-0 space-y-6 overflow-y-auto">
       <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
         <div>
-          <h1 className="text-section text-text-primary">Inventory Valuation</h1>
+          <h1 className="text-section text-text-primary">Inventory valuation</h1>
           <p className="text-body text-slate-600">
             Variant-level valuation with asset and negative stock impact analytics.
           </p>
@@ -316,13 +318,13 @@ export function ReportsPage() {
       <Card>
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1fr_1fr_auto_auto]">
           <Input
-            label="Date From"
+            label="Date from"
             type="date"
             value={normalizedRange.fromText}
             onChange={(event) => setDateFrom(event.target.value)}
           />
           <Input
-            label="Date To"
+            label="Date to"
             type="date"
             value={normalizedRange.toText}
             onChange={(event) => setDateTo(event.target.value)}
@@ -341,7 +343,7 @@ export function ReportsPage() {
               onClick={() => setGroupMode('engine')}
               className={`px-4 py-3 text-sm font-medium ${groupMode === 'engine' ? 'bg-primary-600 text-white' : 'bg-white text-slate-700'}`}
             >
-              Engine Type
+              Engine type
             </button>
             <button
               type="button"
@@ -372,15 +374,15 @@ export function ReportsPage() {
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
           <Card className="min-h-[420px]">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-section text-text-primary">Stock Asset Distribution</h2>
+              <h2 className="text-section text-text-primary">Stock asset distribution</h2>
               <div className="flex items-center gap-3 text-meta text-slate-600">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2.5 w-2.5 rounded-full bg-primary-600" />
-                  Asset Value
+                  Asset value
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2.5 w-2.5 rounded-full bg-danger-500" />
-                  Negative Impact
+                  Negative impact
                 </span>
               </div>
             </div>
@@ -440,7 +442,7 @@ export function ReportsPage() {
 
           <div className="space-y-4">
             <Card>
-              <p className="text-meta uppercase tracking-[0.08em] text-slate-500">Net Asset Value</p>
+              <p className="text-meta uppercase tracking-[0.08em] text-slate-500">Net asset value</p>
               <p className="mt-2 text-total text-text-primary">{formatNaira(currentSummary.netAssetValue)}</p>
               <p className={`mt-2 text-sm font-semibold ${changePercent >= 0 ? 'text-success-600' : 'text-danger-600'}`}>
                 {changePercent >= 0 ? '+' : ''}{changePercent.toFixed(2)}% vs previous period
@@ -448,7 +450,7 @@ export function ReportsPage() {
             </Card>
 
             <Card className="border-danger-200">
-              <p className="text-meta uppercase tracking-[0.08em] text-slate-500">Negative Stock Impact</p>
+              <p className="text-meta uppercase tracking-[0.08em] text-slate-500">Negative stock impact</p>
               <p className="mt-2 text-total text-danger-600">{formatNaira(currentSummary.negativeImpact)}</p>
               <p className="mt-2 text-sm font-medium text-slate-700">
                 {currentSummary.oversoldItems} oversold variant{currentSummary.oversoldItems === 1 ? '' : 's'}
@@ -468,15 +470,15 @@ export function ReportsPage() {
 
       {!loading && (
         <Card>
-          <h3 className="text-section text-text-primary">Grouped Valuation Rows</h3>
+          <h3 className="text-section text-text-primary">Grouped valuation rows</h3>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border">
                   <th className="px-2 py-2 text-left text-meta text-slate-500">{groupMode === 'engine' ? 'Engine Type' : 'Category'}</th>
-                  <th className="px-2 py-2 text-right text-meta text-slate-500">Asset Value</th>
-                  <th className="px-2 py-2 text-right text-meta text-slate-500">Negative Impact</th>
-                  <th className="px-2 py-2 text-right text-meta text-slate-500">Net Asset</th>
+                  <th className="px-2 py-2 text-right text-meta text-slate-500">Asset value</th>
+                  <th className="px-2 py-2 text-right text-meta text-slate-500">Negative impact</th>
+                  <th className="px-2 py-2 text-right text-meta text-slate-500">Net asset</th>
                 </tr>
               </thead>
               <tbody>
@@ -495,36 +497,36 @@ export function ReportsPage() {
       )}
 
       <div ref={pdfSummaryRef} className="fixed -left-[9999px] top-0 w-[880px] bg-white p-6">
-        <h1 style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>Inventory Valuation Summary</h1>
-        <p style={{ fontSize: 12, color: '#475569', marginBottom: 14 }}>
+        <h1 style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>Inventory valuation summary</h1>
+        <p style={{ fontSize: 12, color: '#57544f', marginBottom: 14 }}>
           {normalizedRange.fromText} to {normalizedRange.toText} | Grouping: {groupMode === 'engine' ? 'Engine Type' : 'Category'}
         </p>
         <div style={{ display: 'flex', gap: 12, marginBottom: 14 }}>
-          <div style={{ border: '1px solid #E2E8F0', borderRadius: 10, padding: 12, flex: 1 }}>
-            <p style={{ margin: 0, fontSize: 11, color: '#64748B' }}>Net Asset Value</p>
+          <div style={{ border: '1px solid #e1dfda', borderRadius: 10, padding: 12, flex: 1 }}>
+            <p style={{ margin: 0, fontSize: 11, color: '#75726c' }}>Net asset value</p>
             <p style={{ margin: '6px 0 0', fontSize: 18, fontWeight: 700 }}>{formatNaira(currentSummary.netAssetValue)}</p>
           </div>
-          <div style={{ border: '1px solid #E2E8F0', borderRadius: 10, padding: 12, flex: 1 }}>
-            <p style={{ margin: 0, fontSize: 11, color: '#64748B' }}>Negative Stock Impact</p>
-            <p style={{ margin: '6px 0 0', fontSize: 18, fontWeight: 700, color: '#EF4444' }}>{formatNaira(currentSummary.negativeImpact)}</p>
+          <div style={{ border: '1px solid #e1dfda', borderRadius: 10, padding: 12, flex: 1 }}>
+            <p style={{ margin: 0, fontSize: 11, color: '#75726c' }}>Negative stock impact</p>
+            <p style={{ margin: '6px 0 0', fontSize: 18, fontWeight: 700, color: '#b23a24' }}>{formatNaira(currentSummary.negativeImpact)}</p>
           </div>
         </div>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr>
-              <th style={{ textAlign: 'left', padding: '8px 10px', borderBottom: '1px solid #E2E8F0', fontSize: 11 }}>Group</th>
-              <th style={{ textAlign: 'right', padding: '8px 10px', borderBottom: '1px solid #E2E8F0', fontSize: 11 }}>Asset</th>
-              <th style={{ textAlign: 'right', padding: '8px 10px', borderBottom: '1px solid #E2E8F0', fontSize: 11 }}>Negative</th>
-              <th style={{ textAlign: 'right', padding: '8px 10px', borderBottom: '1px solid #E2E8F0', fontSize: 11 }}>Net</th>
+              <th style={{ textAlign: 'left', padding: '8px 10px', borderBottom: '1px solid #e1dfda', fontSize: 11 }}>Group</th>
+              <th style={{ textAlign: 'right', padding: '8px 10px', borderBottom: '1px solid #e1dfda', fontSize: 11 }}>Asset</th>
+              <th style={{ textAlign: 'right', padding: '8px 10px', borderBottom: '1px solid #e1dfda', fontSize: 11 }}>Negative</th>
+              <th style={{ textAlign: 'right', padding: '8px 10px', borderBottom: '1px solid #e1dfda', fontSize: 11 }}>Net</th>
             </tr>
           </thead>
           <tbody>
             {currentSummary.rows.slice(0, 20).map((row) => (
               <tr key={`pdf-${row.key}`}>
-                <td style={{ padding: '8px 10px', borderBottom: '1px solid #F1F5F9', fontSize: 12 }}>{row.key}</td>
-                <td style={{ padding: '8px 10px', borderBottom: '1px solid #F1F5F9', fontSize: 12, textAlign: 'right' }}>{formatNaira(row.assetValue)}</td>
-                <td style={{ padding: '8px 10px', borderBottom: '1px solid #F1F5F9', fontSize: 12, textAlign: 'right' }}>{formatNaira(row.negativeImpact)}</td>
-                <td style={{ padding: '8px 10px', borderBottom: '1px solid #F1F5F9', fontSize: 12, textAlign: 'right' }}>{formatNaira(row.netAssetValue)}</td>
+                <td style={{ padding: '8px 10px', borderBottom: '1px solid #f2f1ee', fontSize: 12 }}>{row.key}</td>
+                <td style={{ padding: '8px 10px', borderBottom: '1px solid #f2f1ee', fontSize: 12, textAlign: 'right' }}>{formatNaira(row.assetValue)}</td>
+                <td style={{ padding: '8px 10px', borderBottom: '1px solid #f2f1ee', fontSize: 12, textAlign: 'right' }}>{formatNaira(row.negativeImpact)}</td>
+                <td style={{ padding: '8px 10px', borderBottom: '1px solid #f2f1ee', fontSize: 12, textAlign: 'right' }}>{formatNaira(row.netAssetValue)}</td>
               </tr>
             ))}
           </tbody>

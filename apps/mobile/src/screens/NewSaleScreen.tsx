@@ -13,6 +13,7 @@ import { formatNaira } from '../lib/currency';
 import { emitSaleCreated, emitInventoryMovement, emitCustomerCreated } from '../lib/sync-events';
 import { getSyncStatus } from '../lib/sync-engine';
 import { colorTokens, typographyTokens } from '../theme/tokens';
+import { PasswordInput } from '../components/PasswordInput';
 
 interface Product {
   id: string;
@@ -212,8 +213,14 @@ export function NewSaleScreen({ navigation }: any) {
     ).catch(() => {});
   }, [businessId, cart, customerName, paymentMethod, search]);
 
-  const filteredProducts = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
-  const filteredSets = sets.filter((s) => s.name.toLowerCase().includes(search.toLowerCase()));
+  // Every word typed must appear in the name: "1kz main" finds "Toyota 1KZ-TE main bearing".
+  const searchTokens = search.toLowerCase().replace(/[-_/]/g, '').split(/\s+/).filter(Boolean);
+  const matchesSearch = (text: string) => {
+    const hay = text.toLowerCase().replace(/[-_/]/g, '');
+    return searchTokens.every((token) => hay.includes(token));
+  };
+  const filteredProducts = products.filter((p) => matchesSearch(`${p.name} ${(p as any).engine_name || ''}`));
+  const filteredSets = sets.filter((s) => matchesSearch(`${s.name} ${(s as any).engine_name || ''}`));
   const customerSuggestions = useMemo(() => {
     const q = customerName.trim().toLowerCase();
     if (!q) return [] as Customer[];
@@ -966,7 +973,7 @@ export function NewSaleScreen({ navigation }: any) {
           <Ionicons name="search-outline" size={18} color={colorTokens.textMuted} style={styles.searchIconEl} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Find product or set…"
+            placeholder="Search engine or part, e.g. 1kz main"
             placeholderTextColor={colorTokens.textDim}
             value={search}
             onChangeText={setSearch}
@@ -981,13 +988,13 @@ export function NewSaleScreen({ navigation }: any) {
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Products</Text>
+          <Text style={styles.sectionTitle}>Parts</Text>
           <Text style={styles.sectionCount}>{filteredProducts.length}</Text>
         </View>
         <View style={styles.grid}>
           {filteredProducts.length === 0 && (
             <View style={styles.emptyGrid}>
-              <Text style={styles.emptyGridText}>{search ? 'No products match your search' : 'No products available'}</Text>
+              <Text style={styles.emptyGridText}>{search ? 'Nothing matches. Try fewer words.' : 'No parts yet.'}</Text>
             </View>
           )}
           {filteredProducts.map((product) => {
@@ -1000,11 +1007,12 @@ export function NewSaleScreen({ navigation }: any) {
                 onPress={() => openProductPicker(product)}
                 disabled={isZeroStock}
               >
-                <View style={styles.cardHeaderRow}>
+                <View style={{ flex: 1, paddingRight: 12 }}>
                   <Text style={styles.cardName} numberOfLines={2}>{product.name}</Text>
-                  {isLowStock && <Text style={styles.lowStockBadge}>Low</Text>}
+                  <Text style={[styles.cardMeta, isLowStock && { color: '#8F5207', fontWeight: '700' }]}>
+                    {isZeroStock ? 'Sold out' : `${product.quantity} in stock`}
+                  </Text>
                 </View>
-                <Text style={styles.cardMeta}>Qty: {product.quantity}</Text>
                 <Text style={styles.cardPrice}>{formatNaira(product.price)}</Text>
               </TouchableOpacity>
             );
@@ -1034,11 +1042,12 @@ export function NewSaleScreen({ navigation }: any) {
                     onPress={() => openSetPicker(setItem)}
                     disabled={isZeroStock}
                   >
-                    <View style={styles.cardHeaderRow}>
+                    <View style={{ flex: 1, paddingRight: 12 }}>
                       <Text style={styles.cardName} numberOfLines={2}>{setItem.name}</Text>
-                      {isLowStock && <Text style={styles.lowStockBadge}>Low</Text>}
+                      <Text style={[styles.cardMeta, isLowStock && { color: '#8F5207', fontWeight: '700' }]}>
+                        {isZeroStock ? 'Short of parts' : `Can make ${availableEstimate}`}
+                      </Text>
                     </View>
-                    <Text style={styles.cardMeta}>Avail: {isZeroStock ? 0 : availableEstimate}</Text>
                     <Text style={styles.cardPrice}>{formatNaira(setItem.price)}</Text>
                   </TouchableOpacity>
                 );
@@ -1050,7 +1059,7 @@ export function NewSaleScreen({ navigation }: any) {
 
       <View style={[styles.cart, keyboardOffset > 0 && cartLiftStyle]}>
         <View style={styles.cartTitleRow}>
-          <Text style={styles.cartTitle}>Cart</Text>
+          <Text style={styles.cartTitle}>Ticket</Text>
           {cart.length > 0 && (
             <View style={styles.cartBadge}>
               <Text style={styles.cartBadgeText}>{cart.length}</Text>
@@ -1058,7 +1067,7 @@ export function NewSaleScreen({ navigation }: any) {
           )}
         </View>
         {cart.length === 0 && (
-          <Text style={styles.cartEmpty}>Tap a product above to add it</Text>
+          <Text style={styles.cartEmpty}>Search for a part, then tap it to pick the size</Text>
         )}
         <ScrollView style={[styles.cartList, cart.length === 0 && { maxHeight: 0 }]} keyboardShouldPersistTaps="handled">
           {cart.map((item) => (
@@ -1173,13 +1182,13 @@ export function NewSaleScreen({ navigation }: any) {
         </View>
         {exceedsCreditThreshold && (
           <View style={styles.creditWarningBox}>
-            <Text style={styles.creditWarningTitle}>Credit threshold exceeded</Text>
+            <Text style={styles.creditWarningTitle}>Over this customer's credit limit</Text>
             <Text style={styles.creditWarningMeta}>
               Limit {formatNaira(customerLimit)} | Debt {formatNaira(customerDebt)} | Projected {formatNaira(projectedDebt)}
             </Text>
             {!creditOverrideGranted && (
               <TouchableOpacity style={styles.creditOverrideBtn} onPress={() => setCreditPinModalVisible(true)}>
-                <Text style={styles.creditOverrideBtnText}>Admin PIN Override</Text>
+                <Text style={styles.creditOverrideBtnText}>Owner PIN to allow</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -1204,18 +1213,17 @@ export function NewSaleScreen({ navigation }: any) {
       <Modal visible={creditPinModalVisible} transparent animationType="fade" onRequestClose={() => setCreditPinModalVisible(false)}>
         <View style={styles.pinModalOverlay}>
           <View style={[styles.pinModalBody, isTablet && styles.pinModalBodyTablet]}>
-            <Text style={styles.pinModalTitle}>Admin PIN Override</Text>
+            <Text style={styles.pinModalTitle}>Owner PIN to allow</Text>
             <Text style={styles.pinModalMeta}>
               Enter admin PIN to continue this credit sale.
             </Text>
-            <TextInput
+            <PasswordInput
               style={styles.pinInput}
               value={creditPinInput}
               onChangeText={(text) => setCreditPinInput(text.replace(/[^0-9]/g, '').slice(0, 4))}
               placeholder="4-digit PIN"
               placeholderTextColor={colorTokens.textDim}
               keyboardType="numeric"
-              secureTextEntry
               maxLength={4}
             />
             <View style={styles.pinActions}>
@@ -1245,7 +1253,7 @@ export function NewSaleScreen({ navigation }: any) {
             <Text style={styles.modalTitle}>
               {pickerMode === 'product' ? selectedProduct?.name : selectedSet?.name}
             </Text>
-            <Text style={styles.modalSubtitle}>Select size</Text>
+            <Text style={styles.modalSubtitle}>Size</Text>
 
             <View style={styles.pillsWrap}>
               {(pickerMode === 'product' ? productVariantOptions : setVariantOptions).map((option: any) => {
@@ -1283,7 +1291,7 @@ export function NewSaleScreen({ navigation }: any) {
                   );
                 })}
                 {selectedSetVariant.available <= 0 && (
-                  <Text style={styles.warningText}>Warning: insufficient stock (oversell allowed).</Text>
+                  <Text style={styles.warningText}>Not enough of every part in stock. The sale will still go through.</Text>
                 )}
               </View>
             ) : null}
@@ -1339,7 +1347,7 @@ export function NewSaleScreen({ navigation }: any) {
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.modalAdd} onPress={addPickedItem}>
-                <Text style={styles.modalAddText}>Add To Sale</Text>
+                <Text style={styles.modalAddText}>Add to ticket</Text>
               </TouchableOpacity>
             </View>
             </ScrollView>
@@ -1367,7 +1375,7 @@ const styles = StyleSheet.create({
   },
   searchRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
-    borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 12,
+    borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 6,
     paddingHorizontal: 12, backgroundColor: '#f9fbff',
   },
   searchIconEl: { marginTop: 1 },
@@ -1381,27 +1389,30 @@ const styles = StyleSheet.create({
     backgroundColor: colorTokens.panelSurface, borderWidth: 1, borderColor: colorTokens.borderSubtle,
     paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999,
   },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
+  grid: {
+    backgroundColor: colorTokens.panelSurface,
+    borderRadius: 6, borderWidth: 1, borderColor: colorTokens.borderSubtle,
+    marginBottom: 4, overflow: 'hidden',
+  },
   emptyGrid: { width: '100%', paddingVertical: 20, alignItems: 'center' },
   emptyGridText: { fontSize: typographyTokens.body, color: colorTokens.textMuted, fontStyle: 'italic' },
   card: {
-    width: '48%',
-    backgroundColor: colorTokens.panelSurface,
-    borderRadius: 14, padding: 12,
-    borderWidth: 1, borderColor: colorTokens.borderSubtle,
-    minHeight: 90,
+    flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: 14, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: colorTokens.borderSubtle,
+    minHeight: 60,
   },
-  cardSet: { borderStyle: 'dashed' },
+  cardSet: {},
   cardHeaderRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 2 },
-  cardName: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary, flex: 1, paddingRight: 4 },
-  cardMeta: { marginTop: 4, fontSize: typographyTokens.meta, color: colorTokens.textMuted },
-  cardPrice: { marginTop: 6, fontSize: 14, color: colorTokens.brandPrimary, fontWeight: '800' },
+  cardName: { fontSize: typographyTokens.body, fontWeight: '600', color: colorTokens.textPrimary },
+  cardMeta: { marginTop: 3, fontSize: typographyTokens.meta, color: colorTokens.textMuted, fontVariant: ['tabular-nums'] },
+  cardPrice: { fontSize: 15, color: colorTokens.textPrimary, fontWeight: '700', fontVariant: ['tabular-nums'] },
   lowStockBadge: {
-    borderRadius: 999, backgroundColor: '#fffbeb', color: colorTokens.warning,
+    borderRadius: 999, backgroundColor: '#FDF5E6', color: colorTokens.warning,
     paddingHorizontal: 6, paddingVertical: 2,
     fontSize: 10, fontWeight: '700',
   },
-  cardLowStock: { borderColor: colorTokens.warning },
+  cardLowStock: {},
   cardDisabled: { opacity: 0.45 },
   cart: {
     position: 'absolute', left: 0, right: 0, bottom: 0,
@@ -1418,8 +1429,8 @@ const styles = StyleSheet.create({
   cartBadgeText: { fontSize: 11, fontWeight: '800', color: '#fff' },
   cartEmpty: { fontSize: typographyTokens.meta, color: colorTokens.textDim, marginBottom: 8 },
   cartList: { maxHeight: 160 },
-  cartRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingVertical: 8, borderRadius: 8 },
-  cartRowOversell: { backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', paddingHorizontal: 6 },
+  cartRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#F2F1EE', paddingVertical: 8, borderRadius: 4 },
+  cartRowOversell: { backgroundColor: '#FDF5E6', borderWidth: 1, borderColor: '#EFB451', paddingHorizontal: 6 },
   flex1: { flex: 1 },
   cartItemName: { fontSize: 13, fontWeight: '700', color: colorTokens.textPrimary },
   cartItemMeta: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
@@ -1433,55 +1444,55 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colorTokens.textPrimary,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#E1DFDA',
     borderRadius: 6,
     paddingVertical: 2,
     paddingHorizontal: 6,
     backgroundColor: colorTokens.panelSurface
   },
-  priceInputActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eff6ff' },
+  priceInputActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#F2F1EE' },
   priceQtyX: { fontSize: 11, color: colorTokens.textMuted, fontWeight: '600' },
   priceQtyValue: { fontSize: 12, fontWeight: '700', color: colorTokens.textPrimary },
-  oversellText: { marginTop: 2, fontSize: typographyTokens.meta, color: '#b45309', fontWeight: '700' },
+  oversellText: { marginTop: 2, fontSize: typographyTokens.meta, color: '#8F5207', fontWeight: '700' },
   qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  qtyBtn: { width: 26, height: 26, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', alignItems: 'center', justifyContent: 'center' },
-  qtyInput: { width: 52, textAlign: 'center', fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: colorTokens.panelSurface },
-  qtyInputActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eff6ff' },
-  customerInput: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginTop: 8 },
-  customerSuggestions: { marginTop: 6, borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 10, backgroundColor: colorTokens.panelSurface, overflow: 'hidden' },
-  customerSuggestionItem: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eef2f7' },
+  qtyBtn: { width: 26, height: 26, borderRadius: 4, borderWidth: 1, borderColor: '#CBC8C1', alignItems: 'center', justifyContent: 'center' },
+  qtyInput: { width: 52, textAlign: 'center', fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary, borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 4, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: colorTokens.panelSurface },
+  qtyInputActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#F2F1EE' },
+  customerInput: { borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 8, marginTop: 8 },
+  customerSuggestions: { marginTop: 6, borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 5, backgroundColor: colorTokens.panelSurface, overflow: 'hidden' },
+  customerSuggestionItem: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#F2F1EE' },
   customerSuggestionName: { fontSize: 13, fontWeight: '700', color: colorTokens.textPrimary },
   customerSuggestionMeta: { fontSize: 11, color: colorTokens.textMuted, marginTop: 2 },
   paymentMethodsRow: { marginTop: 8, marginBottom: 8, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  paymentMethodChip: { borderWidth: 1, borderColor: '#dbe3ef', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: colorTokens.panelSurface },
-  paymentMethodChipActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#eaf2ff' },
-  paymentMethodChipText: { fontSize: 12, color: '#475569', fontWeight: '600' },
+  paymentMethodChip: { borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: colorTokens.panelSurface },
+  paymentMethodChipActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#F2F1EE' },
+  paymentMethodChipText: { fontSize: 12, color: '#57544F', fontWeight: '600' },
   paymentMethodChipTextActive: { color: colorTokens.brandPrimary },
-  creditWarningBox: { marginBottom: 6, borderWidth: 1, borderColor: colorTokens.danger, backgroundColor: '#fef2f2', borderRadius: 10, padding: 10 },
+  creditWarningBox: { marginBottom: 6, borderWidth: 1, borderColor: colorTokens.danger, backgroundColor: '#FBEFEC', borderRadius: 5, padding: 10 },
   creditWarningTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.danger },
-  creditWarningMeta: { fontSize: 12, color: '#b91c1c', marginTop: 3 },
-  creditOverrideBtn: { marginTop: 8, backgroundColor: colorTokens.danger, borderRadius: 8, paddingVertical: 8, alignItems: 'center' },
+  creditWarningMeta: { fontSize: 12, color: '#97301D', marginTop: 3 },
+  creditOverrideBtn: { marginTop: 8, backgroundColor: colorTokens.danger, borderRadius: 4, paddingVertical: 8, alignItems: 'center' },
   creditOverrideBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   footer: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   totalLabel: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
   totalValue: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary },
   totalValueDanger: { color: colorTokens.danger },
-  completeBtn: { backgroundColor: colorTokens.brandPrimary, borderRadius: 12, minHeight: 44, paddingVertical: 12, paddingHorizontal: 18 },
-  completeBtnDisabled: { backgroundColor: '#94a3b8' },
+  completeBtn: { backgroundColor: colorTokens.brandPrimary, borderRadius: 6, minHeight: 44, paddingVertical: 12, paddingHorizontal: 18 },
+  completeBtnDisabled: { backgroundColor: '#A3A09A' },
   completeBtnText: { color: '#fff', fontSize: typographyTokens.body, fontWeight: '800' },
-  pinModalOverlay: { flex: 1, backgroundColor: 'rgba(2,6,23,0.5)', alignItems: 'center', justifyContent: 'center', padding: 20 },
-  pinModalBody: { width: '100%', borderRadius: 16, backgroundColor: colorTokens.panelSurface, padding: 16 },
+  pinModalOverlay: { flex: 1, backgroundColor: 'rgba(21,21,19,0.5)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  pinModalBody: { width: '100%', borderRadius: 6, backgroundColor: colorTokens.panelSurface, padding: 16 },
   pinModalBodyTablet: { maxWidth: 520 },
   pinModalTitle: { fontSize: typographyTokens.heading, fontWeight: '700', color: colorTokens.textPrimary },
   pinModalMeta: { fontSize: typographyTokens.meta, color: colorTokens.textMuted, marginTop: 6 },
-  pinInput: { marginTop: 12, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: typographyTokens.body, color: colorTokens.textPrimary },
+  pinInput: { marginTop: 12, borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 5, paddingHorizontal: 12, paddingVertical: 10, fontSize: typographyTokens.body, color: colorTokens.textPrimary },
   pinActions: { marginTop: 14, flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
-  pinCancel: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
-  pinCancelText: { fontSize: 12, fontWeight: '700', color: '#475569' },
-  pinConfirm: { backgroundColor: colorTokens.brandPrimary, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  pinCancel: { borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 4, paddingHorizontal: 12, paddingVertical: 8 },
+  pinCancelText: { fontSize: 12, fontWeight: '700', color: '#57544F' },
+  pinConfirm: { backgroundColor: colorTokens.brandPrimary, borderRadius: 4, paddingHorizontal: 12, paddingVertical: 8 },
   pinConfirmDisabled: { opacity: 0.5 },
   pinConfirmText: { fontSize: 12, fontWeight: '700', color: '#fff' },
-  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,6,23,0.45)' },
+  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(21,21,19,0.45)' },
   modalBody: {
     backgroundColor: colorTokens.panelSurface,
     borderTopLeftRadius: 24,
@@ -1494,37 +1505,37 @@ const styles = StyleSheet.create({
   modalBodyTablet: { maxWidth: 560 },
   modalContent: { paddingBottom: 12 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: colorTokens.textPrimary },
-  modalSubtitle: { marginTop: 10, fontSize: 11, color: '#475569', fontWeight: '700', letterSpacing: 0.8 },
+  modalSubtitle: { marginTop: 10, fontSize: 11, color: '#57544F', fontWeight: '700', letterSpacing: 0.8 },
   pillsWrap: { marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   pill: {
     minHeight: 60,
     minWidth: 120,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: 14,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    backgroundColor: '#f8fafc',
+    borderColor: '#CBC8C1',
+    backgroundColor: '#F2F1EE',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  pillActive: { borderWidth: 2, borderColor: colorTokens.brandPrimary, backgroundColor: '#eaf2ff' },
+  pillActive: { borderWidth: 2, borderColor: colorTokens.brandPrimary, backgroundColor: '#F2F1EE' },
   pillMuted: { opacity: 0.55 },
-  pillText: { fontSize: 14, color: '#334155', fontWeight: '700' },
+  pillText: { fontSize: 14, color: '#3D3B37', fontWeight: '700' },
   pillTextActive: { color: colorTokens.brandPrimary },
   pillStock: { fontSize: 11, color: colorTokens.textMuted, fontWeight: '500', marginTop: 2 },
   pillStockActive: { color: colorTokens.brandPrimary },
-  setSummary: { marginTop: 10, borderRadius: 12, backgroundColor: '#f8fafc', padding: 10 },
-  setSummaryRow: { fontSize: 13, color: '#334155', marginBottom: 4 },
-  warningText: { marginTop: 4, color: '#b45309', fontSize: 12, fontWeight: '700' },
+  setSummary: { marginTop: 10, borderRadius: 6, backgroundColor: '#F2F1EE', padding: 10 },
+  setSummaryRow: { fontSize: 13, color: '#3D3B37', marginBottom: 4 },
+  warningText: { marginTop: 4, color: '#8F5207', fontSize: 12, fontWeight: '700' },
   qtyPicker: { marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 14 },
-  qtyPill: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
+  qtyPill: { width: 44, height: 44, borderRadius: 6, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
   qtyPillText: { fontSize: 22, fontWeight: '700', color: colorTokens.brandPrimary },
   qtyValue: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary },
   qtyValueInput: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary, textAlign: 'center', minWidth: 50, borderBottomWidth: 2, borderBottomColor: colorTokens.brandPrimary, paddingVertical: 2 },
   modalActions: { marginTop: 16, flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
-  modalCancel: { flex: 1, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 12, alignItems: 'center', paddingVertical: 12 },
-  modalCancelText: { color: '#475569', fontWeight: '700' },
-  modalAdd: { flex: 1, backgroundColor: colorTokens.brandPrimary, borderRadius: 12, alignItems: 'center', paddingVertical: 12 },
+  modalCancel: { flex: 1, borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 6, alignItems: 'center', paddingVertical: 12 },
+  modalCancelText: { color: '#57544F', fontWeight: '700' },
+  modalAdd: { flex: 1, backgroundColor: colorTokens.brandPrimary, borderRadius: 6, alignItems: 'center', paddingVertical: 12 },
   modalAddText: { color: '#fff', fontWeight: '800' },
 });

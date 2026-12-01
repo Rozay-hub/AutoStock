@@ -1,0 +1,8 @@
+{
+  "name": "autostock-local-backend",
+  "private": true,
+  "description": "Runs a throwaway Postgres + the AutoStock API on this computer for testing. Never touches production.",
+  "dependencies": {
+    "embedded-postgres": "17.12.0-beta.19"
+  }
+}

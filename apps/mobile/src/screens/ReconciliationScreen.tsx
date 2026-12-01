@@ -274,7 +274,7 @@ export function ReconciliationScreen() {
       <View style={[styles.header, { paddingTop: 12 }]}>
         <Text style={styles.headerIcon}>STK</Text>
         <View style={styles.flex1}>
-          <Text style={styles.headerTitle}>Stock Reconciliation</Text>
+          <Text style={styles.headerTitle}>Stock reconciliation</Text>
           <Text style={styles.headerSub}>Fix negative variant stock items</Text>
         </View>
         <View style={styles.countBadge}>
@@ -349,7 +349,7 @@ export function ReconciliationScreen() {
                 onPress={() => openModal(item, 'set_actual')}
                 activeOpacity={0.7}
               >
-                <Text style={styles.actionChipText}>Set Count</Text>
+                <Text style={styles.actionChipText}>Set count</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.actionChip}
@@ -397,15 +397,15 @@ export function ReconciliationScreen() {
                   <Text style={[styles.stockInfoValue, stockQtyTone(selected?.quantity ?? 0)]}>
                     {selected?.quantity}
                   </Text>
-                  <Text style={styles.stockInfoLabel}>Current Stock</Text>
+                  <Text style={styles.stockInfoLabel}>Current stock</Text>
                 </View>
                 <View style={styles.stockInfoItem}>
                   <Text style={styles.stockInfoValue}>{formatNaira(selected?.cost_price ?? 0)}</Text>
-                  <Text style={styles.stockInfoLabel}>Cost Price</Text>
+                  <Text style={styles.stockInfoLabel}>Cost price</Text>
                 </View>
                 <View style={styles.stockInfoItem}>
                   <Text style={styles.stockInfoValue}>{formatNaira(selected?.price ?? 0)}</Text>
-                  <Text style={styles.stockInfoLabel}>Sell Price</Text>
+                  <Text style={styles.stockInfoLabel}>Sell price</Text>
                 </View>
               </View>
             </View>
@@ -418,7 +418,7 @@ export function ReconciliationScreen() {
                 activeOpacity={0.7}
               >
                 <Text style={[styles.modeBtnText, adjustMode === 'set_actual' && styles.modeBtnTextActive]}>
-                  Set Actual Count
+                  Set actual count
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -441,7 +441,7 @@ export function ReconciliationScreen() {
               <TextInput
                 style={styles.modalInput}
                 placeholder={adjustMode === 'set_actual' ? 'e.g. 10' : 'e.g. 5 or -3'}
-                placeholderTextColor="#9ca3af"
+                placeholderTextColor="#A3A09A"
                 value={inputValue}
                 onChangeText={setInputValue}
                 keyboardType={adjustMode === 'set_actual' ? 'numeric' : 'numbers-and-punctuation'}
@@ -481,7 +481,7 @@ export function ReconciliationScreen() {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, isTablet && styles.modalTablet]}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Conflict Resolution</Text>
+              <Text style={styles.modalTitle}>Conflict resolution</Text>
               <TouchableOpacity onPress={() => setSelectedConflict(null)}>
                 <Text style={styles.modalClose}>X</Text>
               </TouchableOpacity>
@@ -527,51 +527,51 @@ const styles = StyleSheet.create({
   flex1: { flex: 1 },
   tabletColumnWrap: { gap: 12 },
   cardTablet: { flex: 1 },
-  stockQtyDanger: { color: '#ef4444' },
-  stockQtyNeutral: { color: '#6b7280' },
+  stockQtyDanger: { color: '#B23A24' },
+  stockQtyNeutral: { color: '#75726C' },
 
   // Header
   header: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
     backgroundColor: '#fff', paddingHorizontal: 24, paddingBottom: 16,
-    borderBottomWidth: 1, borderBottomColor: '#e5e7eb',
+    borderBottomWidth: 1, borderBottomColor: '#E1DFDA',
   },
   headerIcon: { fontSize: 28 },
-  headerTitle: { fontSize: 18, fontWeight: '800', color: '#0c1220' },
-  headerSub: { fontSize: 12, color: '#6b7280', marginTop: 1 },
+  headerTitle: { fontSize: 18, fontWeight: '800', color: '#151513' },
+  headerSub: { fontSize: 12, color: '#75726C', marginTop: 1 },
   countBadge: {
-    backgroundColor: '#fef2f2', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4,
+    backgroundColor: '#FBEFEC', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 4,
   },
-  countBadgeText: { fontSize: 16, fontWeight: '800', color: '#ef4444' },
+  countBadgeText: { fontSize: 16, fontWeight: '800', color: '#B23A24' },
   conflictBox: {
     marginHorizontal: 12,
     marginTop: 12,
     padding: 12,
-    borderRadius: 12,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#fde68a',
-    backgroundColor: '#fffbeb',
+    borderColor: '#EFB451',
+    backgroundColor: '#FDF5E6',
     gap: 6,
   },
-  conflictTitle: { fontSize: 14, fontWeight: '700', color: '#92400e' },
-  conflictMeta: { fontSize: 12, color: '#b45309' },
+  conflictTitle: { fontSize: 14, fontWeight: '700', color: '#8F5207' },
+  conflictMeta: { fontSize: 12, color: '#8F5207' },
   conflictRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: '#ffffff',
-    borderRadius: 8,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: '#fde68a',
+    borderColor: '#EFB451',
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  conflictName: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0c1220', marginRight: 8 },
-  conflictValues: { fontSize: 12, color: '#6b7280', fontWeight: '600' },
+  conflictName: { flex: 1, fontSize: 13, fontWeight: '600', color: '#151513', marginRight: 8 },
+  conflictValues: { fontSize: 12, color: '#75726C', fontWeight: '600' },
 
   // Cards
   card: {
-    backgroundColor: '#fff', borderRadius: 14, overflow: 'hidden',
+    backgroundColor: '#fff', borderRadius: 6, overflow: 'hidden',
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
   },
   cardTop: {
@@ -579,122 +579,122 @@ const styles = StyleSheet.create({
   },
   cardLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12 },
   productIconBg: {
-    width: 44, height: 44, borderRadius: 12, backgroundColor: '#f0f4fa',
+    width: 44, height: 44, borderRadius: 6, backgroundColor: '#F2F1EE',
     justifyContent: 'center', alignItems: 'center',
   },
   productIcon: { fontSize: 20 },
-  productName: { fontSize: 15, fontWeight: '700', color: '#0c1220' },
+  productName: { fontSize: 15, fontWeight: '700', color: '#151513' },
   engineBadge: {
-    backgroundColor: '#f0f4fa', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+    backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
     alignSelf: 'flex-start', marginTop: 3,
   },
   engineBadgeWithGap: {
-    backgroundColor: '#f0f4fa', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+    backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
     alignSelf: 'flex-start', marginTop: 3, marginBottom: 10,
   },
-  engineText: { fontSize: 11, color: '#6b7280', fontWeight: '500' },
+  engineText: { fontSize: 11, color: '#75726C', fontWeight: '500' },
   priceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  price: { fontSize: 14, fontWeight: '700', color: '#0b6ef9' },
-  costPrice: { fontSize: 11, color: '#9ca3af' },
+  price: { fontSize: 14, fontWeight: '700', color: '#151513' },
+  costPrice: { fontSize: 11, color: '#A3A09A' },
 
   // Stock area
   stockArea: { alignItems: 'center', paddingLeft: 12, minWidth: 60 },
   stockQty: { fontSize: 22, fontWeight: '800' },
-  stockLabel: { fontSize: 10, color: '#6b7280', fontWeight: '500' },
+  stockLabel: { fontSize: 10, color: '#75726C', fontWeight: '500' },
   negBadge: {
-    backgroundColor: '#fef2f2', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1, marginTop: 3,
+    backgroundColor: '#FBEFEC', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1, marginTop: 3,
   },
-  negBadgeText: { fontSize: 9, fontWeight: '800', color: '#ef4444' },
+  negBadgeText: { fontSize: 9, fontWeight: '800', color: '#B23A24' },
   zeroBadge: {
-    backgroundColor: '#f3f4f6', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1, marginTop: 3,
+    backgroundColor: '#F2F1EE', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1, marginTop: 3,
   },
-  zeroBadgeText: { fontSize: 9, fontWeight: '800', color: '#6b7280' },
+  zeroBadgeText: { fontSize: 9, fontWeight: '800', color: '#75726C' },
 
   // Card bottom actions
   cardBottom: {
     flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingVertical: 10,
-    backgroundColor: '#f9fafb', borderTopWidth: 1, borderTopColor: '#f3f4f6',
+    backgroundColor: '#F2F1EE', borderTopWidth: 1, borderTopColor: '#F2F1EE',
   },
   actionChip: {
-    backgroundColor: '#fff', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5,
-    borderWidth: 1, borderColor: '#e5e7eb',
+    backgroundColor: '#fff', borderRadius: 4, paddingHorizontal: 10, paddingVertical: 5,
+    borderWidth: 1, borderColor: '#E1DFDA',
     minHeight: 44,
     justifyContent: 'center',
   },
-  actionChipText: { fontSize: 12, color: '#0c1220', fontWeight: '600' },
+  actionChipText: { fontSize: 12, color: '#151513', fontWeight: '600' },
 
   // Empty state
   emptyContainer: { alignItems: 'center', padding: 48 },
   emptyIcon: { fontSize: 48, marginBottom: 12 },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0c1220' },
-  emptySub: { fontSize: 13, color: '#6b7280', marginTop: 4 },
+  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#151513' },
+  emptySub: { fontSize: 13, color: '#75726C', marginTop: 4 },
 
   // Modal
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
-  modalContent: { backgroundColor: '#fff', borderRadius: 20, padding: 24 },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(21,21,19,0.4)', justifyContent: 'center', padding: 20 },
+  modalContent: { backgroundColor: '#fff', borderRadius: 8, padding: 24 },
   modalTablet: { alignSelf: 'center', width: '92%', maxWidth: 500 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-  modalTitle: { fontSize: 20, fontWeight: '800', color: '#0c1220' },
-  modalClose: { fontSize: 20, color: '#9ca3af', padding: 4 },
+  modalTitle: { fontSize: 20, fontWeight: '800', color: '#151513' },
+  modalClose: { fontSize: 20, color: '#A3A09A', padding: 4 },
 
   // Stock info in modal
   stockInfo: {
-    backgroundColor: '#f0f4fa', borderRadius: 14, padding: 16, marginBottom: 16,
+    backgroundColor: '#F2F1EE', borderRadius: 6, padding: 16, marginBottom: 16,
   },
-  stockInfoName: { fontSize: 16, fontWeight: '700', color: '#0c1220', marginBottom: 8 },
+  stockInfoName: { fontSize: 16, fontWeight: '700', color: '#151513', marginBottom: 8 },
   stockInfoRow: { flexDirection: 'row', gap: 12 },
   stockInfoItem: { flex: 1, alignItems: 'center' },
-  stockInfoValue: { fontSize: 16, fontWeight: '700', color: '#0c1220' },
-  stockInfoLabel: { fontSize: 11, color: '#6b7280', marginTop: 2 },
+  stockInfoValue: { fontSize: 16, fontWeight: '700', color: '#151513' },
+  stockInfoLabel: { fontSize: 11, color: '#75726C', marginTop: 2 },
 
   // Mode toggle
   modeToggle: { flexDirection: 'row', gap: 8, marginBottom: 16 },
   modeBtn: {
-    flex: 1, borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
-    paddingVertical: 10, alignItems: 'center', backgroundColor: '#f9fafb',
+    flex: 1, borderWidth: 1.5, borderColor: '#E1DFDA', borderRadius: 6,
+    paddingVertical: 10, alignItems: 'center', backgroundColor: '#F2F1EE',
   },
-  modeBtnActive: { borderColor: '#0b6ef9', backgroundColor: '#eef4ff' },
-  modeBtnText: { fontSize: 13, fontWeight: '600', color: '#6b7280' },
-  modeBtnTextActive: { color: '#0b6ef9' },
+  modeBtnActive: { borderColor: '#151513', backgroundColor: '#F2F1EE' },
+  modeBtnText: { fontSize: 13, fontWeight: '600', color: '#75726C' },
+  modeBtnTextActive: { color: '#151513' },
 
   // Input
   inputGroup: { marginBottom: 14 },
-  inputLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6 },
+  inputLabel: { fontSize: 13, fontWeight: '600', color: '#3D3B37', marginBottom: 6 },
   modalInput: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', backgroundColor: '#f9fafb',
-    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: '#0c1220',
+    borderWidth: 1.5, borderColor: '#E1DFDA', backgroundColor: '#F2F1EE',
+    borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: '#151513',
   },
   previewRow: {
     flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8,
-    backgroundColor: '#f0fdf4', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6,
+    backgroundColor: '#EDF4EC', borderRadius: 4, paddingHorizontal: 10, paddingVertical: 6,
   },
-  previewLabel: { fontSize: 12, color: '#6b7280', fontWeight: '500' },
-  previewValue: { fontSize: 14, fontWeight: '700', color: '#059669' },
+  previewLabel: { fontSize: 12, color: '#75726C', fontWeight: '500' },
+  previewValue: { fontSize: 14, fontWeight: '700', color: '#2F6529' },
   conflictSplit: { flexDirection: 'row', gap: 10, marginTop: 10, marginBottom: 10 },
   conflictPane: {
     flex: 1,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 10,
+    borderColor: '#E1DFDA',
+    borderRadius: 5,
     paddingVertical: 10,
     paddingHorizontal: 10,
-    backgroundColor: '#f9fafb',
+    backgroundColor: '#F2F1EE',
     alignItems: 'center',
   },
-  conflictPaneLabel: { fontSize: 11, color: '#6b7280', fontWeight: '600' },
-  conflictPaneMeta: { fontSize: 11, color: '#94a3b8', marginTop: 2 },
-  conflictPaneValue: { fontSize: 18, fontWeight: '800', color: '#0c1220', marginTop: 2 },
+  conflictPaneLabel: { fontSize: 11, color: '#75726C', fontWeight: '600' },
+  conflictPaneMeta: { fontSize: 11, color: '#A3A09A', marginTop: 2 },
+  conflictPaneValue: { fontSize: 18, fontWeight: '800', color: '#151513', marginTop: 2 },
 
   // Modal actions
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 8 },
   cancelBtn: {
-    borderWidth: 1.5, borderColor: '#e5e7eb', borderRadius: 12,
+    borderWidth: 1.5, borderColor: '#E1DFDA', borderRadius: 6,
     paddingVertical: 12, paddingHorizontal: 20,
   },
-  cancelBtnText: { color: '#6b7280', fontWeight: '600', fontSize: 14 },
+  cancelBtnText: { color: '#75726C', fontWeight: '600', fontSize: 14 },
   confirmBtn: {
-    backgroundColor: '#059669', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 24,
-    shadowColor: '#059669', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+    backgroundColor: '#2F6529', borderRadius: 6, paddingVertical: 12, paddingHorizontal: 24,
+    shadowColor: '#2F6529', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
   },
   confirmBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
 });

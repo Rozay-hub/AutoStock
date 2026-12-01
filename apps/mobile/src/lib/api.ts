@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 
-const DEFAULT_API_URL = 'https://autostockapi-production.up.railway.app';
+const DEFAULT_API_URL = 'https://autostock-api-izz7.onrender.com';
 
 function normalizeApiUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();

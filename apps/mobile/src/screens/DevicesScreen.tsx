@@ -166,7 +166,7 @@ export function DevicesScreen() {
             <Ionicons
               name={isCurrentDevice ? 'phone-portrait' : 'tablet-portrait-outline'}
               size={24}
-              color={isRevoked ? '#94a3b8' : '#0b6ef9'}
+              color={isRevoked ? '#A3A09A' : '#151513'}
             />
           </View>
           <View style={styles.deviceInfo}>
@@ -176,7 +176,7 @@ export function DevicesScreen() {
               </Text>
               {isCurrentDevice && (
                 <View style={styles.currentBadge}>
-                  <Text style={styles.currentBadgeText}>This Device</Text>
+                  <Text style={styles.currentBadgeText}>This device</Text>
                 </View>
               )}
               {isRevoked && (
@@ -191,12 +191,12 @@ export function DevicesScreen() {
 
         <View style={styles.deviceMeta}>
           <View style={styles.metaItem}>
-            <Ionicons name="time-outline" size={16} color="#64748b" />
-            <Text style={styles.metaLabel}>Last Seen</Text>
+            <Ionicons name="time-outline" size={16} color="#75726C" />
+            <Text style={styles.metaLabel}>Last seen</Text>
             <Text style={styles.metaValue}>{formatDate(item.last_seen_at)}</Text>
           </View>
           <View style={styles.metaItem}>
-            <Ionicons name="calendar-outline" size={16} color="#64748b" />
+            <Ionicons name="calendar-outline" size={16} color="#75726C" />
             <Text style={styles.metaLabel}>Registered</Text>
             <Text style={styles.metaValue}>{formatDate(item.created_at)}</Text>
           </View>
@@ -209,16 +209,16 @@ export function DevicesScreen() {
                 style={[styles.actionButton, styles.restoreButton]}
                 onPress={() => handleUnrevokeDevice(item)}
               >
-                <Ionicons name="checkmark-circle-outline" size={18} color="#22c55e" />
-                <Text style={styles.restoreButtonText}>Restore Access</Text>
+                <Ionicons name="checkmark-circle-outline" size={18} color="#2F6529" />
+                <Text style={styles.restoreButtonText}>Restore access</Text>
               </TouchableOpacity>
             ) : (
               <TouchableOpacity
                 style={[styles.actionButton, styles.revokeButton]}
                 onPress={() => handleRevokeDevice(item)}
               >
-                <Ionicons name="ban-outline" size={18} color="#ef4444" />
-                <Text style={styles.revokeButtonText}>Revoke Access</Text>
+                <Ionicons name="ban-outline" size={18} color="#B23A24" />
+                <Text style={styles.revokeButtonText}>Revoke access</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -230,8 +230,8 @@ export function DevicesScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Ionicons name="hardware-chip-outline" size={40} color="#0b6ef9" />
-        <Text style={styles.title}>Registered Devices</Text>
+        <Ionicons name="hardware-chip-outline" size={40} color="#151513" />
+        <Text style={styles.title}>Registered devices</Text>
         <Text style={styles.subtitle}>
           Manage devices that can access your business data
         </Text>
@@ -240,7 +240,7 @@ export function DevicesScreen() {
       <View style={styles.statsCard}>
         <View style={styles.statItem}>
           <Text style={styles.statValue}>{devices.length}</Text>
-          <Text style={styles.statLabel}>Total Devices</Text>
+          <Text style={styles.statLabel}>Total devices</Text>
         </View>
         <View style={styles.statDivider} />
         <View style={styles.statItem}>
@@ -266,7 +266,7 @@ export function DevicesScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Ionicons name="hardware-chip-outline" size={64} color="#cbd5e1" />
+            <Ionicons name="hardware-chip-outline" size={64} color="#CBC8C1" />
             <Text style={styles.emptyText}>No devices registered</Text>
           </View>
         }
@@ -274,7 +274,7 @@ export function DevicesScreen() {
 
       {!isOwner && (
         <View style={styles.permissionBanner}>
-          <Ionicons name="information-circle" size={20} color="#64748b" />
+          <Ionicons name="information-circle" size={20} color="#75726C" />
           <Text style={styles.permissionText}>
             Only owners can revoke or restore device access
           </Text>
@@ -285,88 +285,88 @@ export function DevicesScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
+  container: { flex: 1, backgroundColor: '#F2F1EE' },
   header: {
     alignItems: 'center',
     padding: 20,
     backgroundColor: '#fff',
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: '#E1DFDA',
   },
-  title: { fontSize: 24, fontWeight: '700', color: '#0f172a', marginTop: 12 },
-  subtitle: { fontSize: 14, color: '#64748b', textAlign: 'center', marginTop: 6, maxWidth: 280 },
+  title: { fontSize: 24, fontWeight: '700', color: '#151513', marginTop: 12 },
+  subtitle: { fontSize: 14, color: '#75726C', textAlign: 'center', marginTop: 6, maxWidth: 280 },
   statsCard: {
     flexDirection: 'row',
     backgroundColor: '#fff',
     marginHorizontal: 16,
     marginTop: 16,
-    borderRadius: 16,
+    borderRadius: 6,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#E1DFDA',
   },
   statItem: { flex: 1, alignItems: 'center' },
-  statValue: { fontSize: 28, fontWeight: '700', color: '#0f172a' },
-  statLabel: { fontSize: 12, color: '#64748b', marginTop: 4, fontWeight: '500' },
-  statDivider: { width: 1, backgroundColor: '#e2e8f0', marginHorizontal: 8 },
+  statValue: { fontSize: 28, fontWeight: '700', color: '#151513' },
+  statLabel: { fontSize: 12, color: '#75726C', marginTop: 4, fontWeight: '500' },
+  statDivider: { width: 1, backgroundColor: '#E1DFDA', marginHorizontal: 8 },
   list: { padding: 16, paddingTop: 8 },
   deviceCard: {
     backgroundColor: '#fff',
-    borderRadius: 16,
+    borderRadius: 6,
     padding: 16,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#E1DFDA',
   },
-  currentDeviceCard: { borderColor: '#0b6ef9', borderWidth: 2, backgroundColor: '#eff6ff' },
-  revokedDeviceCard: { opacity: 0.7, borderColor: '#cbd5e1' },
+  currentDeviceCard: { borderColor: '#151513', borderWidth: 2, backgroundColor: '#F2F1EE' },
+  revokedDeviceCard: { opacity: 0.7, borderColor: '#CBC8C1' },
   deviceHeader: { flexDirection: 'row', gap: 12, marginBottom: 12 },
   deviceIcon: {
     width: 48,
     height: 48,
-    borderRadius: 24,
-    backgroundColor: '#f1f5f9',
+    borderRadius: 10,
+    backgroundColor: '#F2F1EE',
     justifyContent: 'center',
     alignItems: 'center',
   },
   deviceInfo: { flex: 1 },
   deviceTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
-  deviceName: { fontSize: 16, fontWeight: '600', color: '#0f172a' },
-  revokedText: { color: '#94a3b8' },
-  currentBadge: { backgroundColor: '#0b6ef9', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
+  deviceName: { fontSize: 16, fontWeight: '600', color: '#151513' },
+  revokedText: { color: '#A3A09A' },
+  currentBadge: { backgroundColor: '#151513', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
   currentBadgeText: { fontSize: 11, fontWeight: '700', color: '#fff', textTransform: 'uppercase' },
-  revokedBadge: { backgroundColor: '#fee2e2', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
-  revokedBadgeText: { fontSize: 11, fontWeight: '700', color: '#991b1b', textTransform: 'uppercase' },
-  deviceId: { fontSize: 12, color: '#64748b', fontFamily: 'monospace' },
+  revokedBadge: { backgroundColor: '#FBEFEC', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
+  revokedBadgeText: { fontSize: 11, fontWeight: '700', color: '#97301D', textTransform: 'uppercase' },
+  deviceId: { fontSize: 12, color: '#75726C', fontFamily: 'monospace' },
   deviceMeta: { gap: 8, marginBottom: 12 },
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  metaLabel: { flex: 1, fontSize: 13, color: '#64748b', fontWeight: '500' },
-  metaValue: { fontSize: 13, color: '#0f172a', fontWeight: '600' },
-  deviceActions: { borderTopWidth: 1, borderTopColor: '#f1f5f9', paddingTop: 12 },
+  metaLabel: { flex: 1, fontSize: 13, color: '#75726C', fontWeight: '500' },
+  metaValue: { fontSize: 13, color: '#151513', fontWeight: '600' },
+  deviceActions: { borderTopWidth: 1, borderTopColor: '#F2F1EE', paddingTop: 12 },
   actionButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 5,
   },
-  revokeButton: { backgroundColor: '#fee2e2' },
-  revokeButtonText: { fontSize: 14, fontWeight: '600', color: '#ef4444' },
-  restoreButton: { backgroundColor: '#dcfce7' },
-  restoreButtonText: { fontSize: 14, fontWeight: '600', color: '#22c55e' },
+  revokeButton: { backgroundColor: '#FBEFEC' },
+  revokeButtonText: { fontSize: 14, fontWeight: '600', color: '#B23A24' },
+  restoreButton: { backgroundColor: '#EDF4EC' },
+  restoreButtonText: { fontSize: 14, fontWeight: '600', color: '#2F6529' },
   emptyContainer: { alignItems: 'center', padding: 48 },
-  emptyText: { fontSize: 16, color: '#94a3b8', marginTop: 12 },
+  emptyText: { fontSize: 16, color: '#A3A09A', marginTop: 12 },
   permissionBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     padding: 16,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#F2F1EE',
     marginHorizontal: 16,
     marginBottom: 16,
-    borderRadius: 12,
+    borderRadius: 6,
   },
-  permissionText: { fontSize: 13, fontWeight: '600', color: '#64748b' },
+  permissionText: { fontSize: 13, fontWeight: '600', color: '#75726C' },
 });

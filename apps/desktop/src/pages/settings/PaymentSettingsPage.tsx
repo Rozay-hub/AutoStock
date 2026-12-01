@@ -92,32 +92,32 @@ export function PaymentSettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Payment Details</h1>
-        <p className="text-gray-500">Bank details shown on invoices</p>
+        <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Payment details</h1>
+        <p className="mt-1 text-[13px] text-paper-500">The bank account printed on receipts, for customers paying by transfer.</p>
       </div>
 
       <Card>
         <form onSubmit={handleSubmit} className="space-y-4 max-w-lg">
           <Input
-            label="Bank Name"
+            label="Bank name"
             value={formData.bank_name}
             onChange={(e) => setFormData((prev) => ({ ...prev, bank_name: e.target.value }))}
             placeholder="e.g., First Bank"
           />
           <Input
-            label="Account Name"
+            label="Account name"
             value={formData.account_name}
             onChange={(e) => setFormData((prev) => ({ ...prev, account_name: e.target.value }))}
             placeholder="Account holder name"
           />
           <Input
-            label="Account Number"
+            label="Account number"
             value={formData.account_number}
             onChange={(e) => setFormData((prev) => ({ ...prev, account_number: e.target.value }))}
             placeholder="10-digit account number"
           />
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Additional Notes</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Additional notes</label>
             <textarea
               value={formData.notes}
               onChange={(e) => setFormData((prev) => ({ ...prev, notes: e.target.value }))}
@@ -127,7 +127,7 @@ export function PaymentSettingsPage() {
             />
           </div>
           <Button type="submit" loading={saving} disabled={!isDirty}>
-            Save Changes
+            Save changes
           </Button>
           {saveMessage && (
             <p className="text-sm text-gray-600">{saveMessage}</p>

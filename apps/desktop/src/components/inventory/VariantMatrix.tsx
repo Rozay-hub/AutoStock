@@ -27,14 +27,14 @@ export function VariantMatrix({ rows, mode, onChangeRow }: VariantMatrixProps) {
 
   return (
     <div className="rounded-lg border border-gray-200 p-3 space-y-3">
-      <p className="text-sm font-semibold text-gray-800">Variants</p>
+      <p className="text-sm font-semibold text-gray-800">Sizes</p>
       <p className="text-xs text-gray-500">
-        Leave price blank to use the base price. Stock change is added to (or subtracted from) current stock — it does not overwrite it.
+        Leave a price empty to use the main price. The change column adds to the stock already there; it does not replace it.
       </p>
 
       <div className="flex items-end gap-2">
         <div className="flex-1">
-          <label className="mb-1 block text-xs font-medium text-gray-600">Same price for all variants</label>
+          <label className="mb-1 block text-xs font-medium text-gray-600">One price for every size</label>
           <input
             className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             type="number"
@@ -50,15 +50,15 @@ export function VariantMatrix({ rows, mode, onChangeRow }: VariantMatrixProps) {
           onClick={applyBulkPrice}
           className="shrink-0 rounded-lg border border-primary-300 bg-primary-50 px-3 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-100 transition-colors whitespace-nowrap"
         >
-          Apply to all
+          Apply
         </button>
       </div>
 
       <div className="grid grid-cols-[64px_1fr_1fr_72px] gap-2 text-xs font-medium text-gray-500 px-1">
-        <span>Variant</span>
-        <span>Price override</span>
-        <span>Stock change</span>
-        <span className="text-right">On hand</span>
+        <span>Size</span>
+        <span>Own price</span>
+        <span>Add / remove</span>
+        <span className="text-right">Now</span>
       </div>
 
       <div className="space-y-2">
@@ -75,7 +75,7 @@ export function VariantMatrix({ rows, mode, onChangeRow }: VariantMatrixProps) {
                 step="0.01"
                 value={row.priceOverrideDraft}
                 onChange={(e) => onChangeRow(index, { priceOverrideDraft: e.target.value })}
-                placeholder="Use base"
+                placeholder="Main price"
               />
               <input
                 className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"

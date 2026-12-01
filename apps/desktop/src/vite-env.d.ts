@@ -68,6 +68,7 @@ interface Window {
         setLowBandwidthMode: (enabled: boolean) => Promise<{ success: boolean; error?: string }>
         retryEvent: (eventId: string) => Promise<{ success: boolean; error?: string }>
         resolveConflict: (caseId: string, resolutionChoice: 'keep_local' | 'keep_server' | 'merge') => Promise<{ success: boolean; error?: string }>
+        discardEvent: (eventId: string) => Promise<{ success: boolean; error?: string }>
         onStatusChanged: (callback: (data: any) => void) => void
         removeStatusListener: () => void
         onSessionInvalidated: (callback: (data: any) => void) => void
@@ -81,6 +82,7 @@ interface Window {
       getCached: () => Promise<{ success: boolean; data?: any; error?: string }>
       restoreSession: () => Promise<{ success: boolean; data?: { restored: boolean }; error?: string }>
       logout: () => Promise<{ success: boolean; error?: string }>
+      adminResetEmployeePassword: (params: { userId: string; newPassword: string }) => Promise<{ success: boolean; data?: any; error?: string }>
     }
     invites: {
       generateOnline: () => Promise<{ success: boolean; data?: any; error?: string }>

@@ -15,17 +15,17 @@ interface EnginePickerModalProps {
 type Tab = 'catalog' | 'manual';
 
 const colors = {
-  primary: '#2563eb',
-  primaryLight: '#eff6ff',
-  primaryBorder: '#bfdbfe',
-  text: '#0f172a',
-  textSub: '#64748b',
-  textMuted: '#94a3b8',
+  primary: '#151513',
+  primaryLight: '#F2F1EE',
+  primaryBorder: '#CBC8C1',
+  text: '#151513',
+  textSub: '#75726C',
+  textMuted: '#A3A09A',
   surface: '#ffffff',
-  bg: '#f8fafc',
-  border: '#e2e8f0',
-  success: '#16a34a',
-  successLight: '#f0fdf4',
+  bg: '#F2F1EE',
+  border: '#E1DFDA',
+  success: '#2F6529',
+  successLight: '#EDF4EC',
 };
 
 export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [] }: EnginePickerModalProps) {
@@ -78,7 +78,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
           <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
             <Text style={styles.closeBtnText}>✕</Text>
           </TouchableOpacity>
-          <Text style={styles.title}>Add Engine Type</Text>
+          <Text style={styles.title}>Add engine type</Text>
           <View style={{ width: 32 }} />
         </View>
 
@@ -89,7 +89,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
             onPress={() => setTab('catalog')}
           >
             <Text style={[styles.tabText, tab === 'catalog' && styles.tabTextActive]}>
-              📖 From Catalog
+              From catalogue
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -97,7 +97,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
             onPress={() => setTab('manual')}
           >
             <Text style={[styles.tabText, tab === 'manual' && styles.tabTextActive]}>
-              ✏️ Enter Manually
+              Type it in
             </Text>
           </TouchableOpacity>
         </View>
@@ -108,7 +108,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
             style={styles.manualContainer}
           >
             <View style={styles.manualContent}>
-              <Text style={styles.manualLabel}>Engine Type Name</Text>
+              <Text style={styles.manualLabel}>Engine type name</Text>
               <TextInput
                 style={styles.manualInput}
                 value={manualName}
@@ -126,7 +126,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
                 onPress={handleManualAdd}
                 disabled={!manualName.trim()}
               >
-                <Text style={styles.manualBtnText}>Add Engine Type</Text>
+                <Text style={styles.manualBtnText}>Add engine type</Text>
               </TouchableOpacity>
             </View>
           </KeyboardAvoidingView>
@@ -231,25 +231,25 @@ const styles = StyleSheet.create({
   closeBtnText: { fontSize: 18, color: colors.textSub },
   title: { fontSize: 17, fontWeight: '700', color: colors.text },
   tabBar: { flexDirection: 'row', backgroundColor: colors.surface, padding: 8, gap: 6, borderBottomWidth: 1, borderBottomColor: colors.border },
-  tab: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center', backgroundColor: 'transparent' },
+  tab: { flex: 1, paddingVertical: 8, borderRadius: 4, alignItems: 'center', backgroundColor: 'transparent' },
   tabActive: { backgroundColor: colors.primaryLight },
   tabText: { fontSize: 13, fontWeight: '600', color: colors.textSub },
   tabTextActive: { color: colors.primary },
   manualContainer: { flex: 1 },
   manualContent: { padding: 20, gap: 10 },
   manualLabel: { fontSize: 14, fontWeight: '600', color: colors.text },
-  manualInput: { borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, color: colors.text, backgroundColor: colors.surface },
+  manualInput: { borderWidth: 1.5, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, color: colors.text, backgroundColor: colors.surface },
   manualHint: { fontSize: 12, color: colors.textMuted, lineHeight: 17 },
-  manualBtn: { backgroundColor: colors.primary, borderRadius: 12, padding: 16, alignItems: 'center', marginTop: 8 },
+  manualBtn: { backgroundColor: colors.primary, borderRadius: 6, padding: 16, alignItems: 'center', marginTop: 8 },
   manualBtnDisabled: { opacity: 0.4 },
   manualBtnText: { fontSize: 15, fontWeight: '700', color: '#fff' },
   searchRow: { flexDirection: 'row', gap: 8, padding: 12, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  searchInput: { flex: 1, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, color: colors.text },
-  mfrBtn: { backgroundColor: colors.primaryLight, borderWidth: 1, borderColor: colors.primaryBorder, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9, justifyContent: 'center', maxWidth: 90 },
+  searchInput: { flex: 1, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, borderRadius: 5, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, color: colors.text },
+  mfrBtn: { backgroundColor: colors.primaryLight, borderWidth: 1, borderColor: colors.primaryBorder, borderRadius: 5, paddingHorizontal: 10, paddingVertical: 9, justifyContent: 'center', maxWidth: 90 },
   mfrBtnText: { fontSize: 12, color: colors.primary, fontWeight: '700' },
   countLabel: { fontSize: 11, color: colors.textMuted, paddingHorizontal: 16, paddingVertical: 8 },
   list: { paddingHorizontal: 12, paddingBottom: 24, gap: 6 },
-  row: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 10, padding: 13, borderWidth: 1, borderColor: colors.border, gap: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 5, padding: 13, borderWidth: 1, borderColor: colors.border, gap: 10 },
   rowAdded: { opacity: 0.5, backgroundColor: colors.bg },
   rowLeft: { flex: 1 },
   rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
@@ -263,12 +263,12 @@ const styles = StyleSheet.create({
   addBadgeText: { fontSize: 12, color: colors.primary, fontWeight: '700' },
   addedBadge: { backgroundColor: colors.successLight, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
   addedBadgeText: { fontSize: 12, color: colors.success, fontWeight: '700' },
-  pickerOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
+  pickerOverlay: { flex: 1, backgroundColor: 'rgba(21,21,19,0.4)', justifyContent: 'flex-end' },
   pickerSheet: { backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
   pickerTitle: { fontSize: 17, fontWeight: '700', color: colors.text, marginBottom: 12 },
   pickerOption: { paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: colors.border },
   pickerOptionText: { fontSize: 15, color: colors.text },
   pickerOptionActive: { color: colors.primary, fontWeight: '700' },
-  pickerClose: { marginTop: 12, backgroundColor: colors.bg, borderRadius: 10, padding: 14, alignItems: 'center' },
+  pickerClose: { marginTop: 12, backgroundColor: colors.bg, borderRadius: 5, padding: 14, alignItems: 'center' },
   pickerCloseText: { fontSize: 15, fontWeight: '600', color: colors.textSub },
 });

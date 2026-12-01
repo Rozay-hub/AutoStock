@@ -27,13 +27,13 @@ export async function exportCurrentViewPdf(defaultPath?: string): Promise<string
 function buildInvoiceHtml(content: string, title: string) {
   const styles = `
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 24px; background: #ffffff; color: #0f172a; font-family: 'Space Grotesk', 'Inter', Arial, sans-serif; }
-    .print-container { background: #ffffff !important; border: 1px solid #e2e8f0; border-radius: 16px; padding: 24px; }
+    body { margin: 0; padding: 24px; background: #ffffff; color: #151513; font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif; font-variant-numeric: tabular-nums; }
+    .print-container { background: #ffffff !important; border: 1px solid #e1dfda; border-radius: 4px; padding: 24px; }
     table { width: 100%; border-collapse: collapse; }
-    thead { background: #f8fafc; }
+    thead { background: #f7f6f3; }
     th, td { padding: 10px 12px; text-align: left; }
-    th { font-size: 12px; color: #475569; text-transform: uppercase; letter-spacing: 0.08em; }
-    td { font-size: 14px; color: #0f172a; }
+    th { font-size: 12px; color: #57544f; text-transform: uppercase; letter-spacing: 0.08em; }
+    td { font-size: 14px; color: #151513; }
   `
   return `<!DOCTYPE html>
     <html>
