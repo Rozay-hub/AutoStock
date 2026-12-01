@@ -64,7 +64,7 @@ export function ForgotPasswordPage() {
                   label="Email or Phone"
                   value={emailOrPhone}
                   onChange={(e) => { setEmailOrPhone(e.target.value); setError(null) }}
-                  placeholder="Enter email or phone number"
+                  placeholder="you@shop.ng or 0803…" autoComplete="username" spellCheck={false}
                 />
 
                 {error && (

@@ -401,7 +401,7 @@ function ReportTable({
           <thead>
             <tr className="border-b border-border">
               {headers.map((header) => (
-                <th key={header} className="label px-2 py-2 text-left">
+                <th key={header} className="col-head px-2 py-2 text-left">
                   {humanizeKey(header)}
                 </th>
               ))}

@@ -492,7 +492,7 @@ export function ReconciliationPage() {
             min="0"
             value={actualCount}
             onChange={(e) => setActualCount(e.target.value)}
-            placeholder="Enter actual physical count"
+            placeholder="Count on the shelf…" inputMode="numeric"
             required
           />
           {actualCount && selectedProduct && (

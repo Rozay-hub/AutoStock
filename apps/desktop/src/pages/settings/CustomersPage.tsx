@@ -599,7 +599,7 @@ export function CustomersPage() {
             max={paymentOutstanding > 0 ? paymentOutstanding : undefined}
             value={paymentAmount}
             onChange={(e) => handlePaymentAmountChange(e.target.value)}
-            placeholder="Enter amount paid"
+            placeholder="e.g. 25,000…" inputMode="decimal"
             error={paymentError || undefined}
             hint={paymentOutstanding > 0 ? `Maximum allowed: ₦${paymentOutstanding.toLocaleString('en-NG')}` : undefined}
           />

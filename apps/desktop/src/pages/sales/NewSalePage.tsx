@@ -653,6 +653,28 @@ export function NewSalePage() {
       return searchTokens.every((token) => hay.includes(token))
     })
   }, [sets, searchTokens, engineFilter])
+  // The engine the counter is looking at: the one picked in the engine filter, or the only
+  // engine left once the search narrows to it ("1kz" -> 1KZ-TE). Drives the engine sheet.
+  const focusEngine = useMemo(() => {
+    if (engineFilter) return engineFilter
+    if (searchTokens.length === 0 || filteredProducts.length === 0) return ''
+    const names = new Set(filteredProducts.map((p) => p.engine_name || ''))
+    return names.size === 1 ? Array.from(names)[0] : ''
+  }, [engineFilter, searchTokens, filteredProducts])
+  const engineSheet = useMemo(() => {
+    if (!focusEngine) return null
+    const parts = products.filter((p) => p.engine_name === focusEngine)
+    let onShelf = 0
+    let soldOut = 0
+    for (const part of parts) {
+      for (const v of productVariantMap[part.id] || []) {
+        if (Number(v.quantity || 0) > 0) onShelf += 1
+        else soldOut += 1
+      }
+    }
+    const engineSets = (sets as SetWithStock[]).filter((setRow: any) => setRow.engine_name === focusEngine)
+    return { parts: parts.length, onShelf, soldOut, sets: engineSets }
+  }, [focusEngine, products, productVariantMap, sets])
   const selectedCustomer = customerName.trim()
     ? customers.find((c) => c.name.toLowerCase() === customerName.trim().toLowerCase()) || null
     : null
@@ -1220,6 +1242,46 @@ export function NewSalePage() {
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8">
+          {catalogTab === 'parts' && engineSheet && (
+            <section aria-label={`${focusEngine} at a glance`} className="mb-2 flex flex-wrap items-end justify-between gap-x-8 gap-y-3 border-b-2 border-ink-600 pb-4 pt-1">
+              <div>
+                <p className="font-mono text-[26px] font-semibold leading-none tracking-tight text-ink-600">{focusEngine}</p>
+                <p className="mt-2 text-[13px] text-paper-600">
+                  <span className="num font-semibold text-ink-600">{engineSheet.parts}</span> {engineSheet.parts === 1 ? 'part' : 'parts'}
+                  <span className="mx-2 text-paper-300">/</span>
+                  <span className="num font-semibold text-ink-600">{engineSheet.onShelf}</span> {engineSheet.onShelf === 1 ? 'size' : 'sizes'} on the shelf
+                  {engineSheet.soldOut > 0 && (
+                    <>
+                      <span className="mx-2 text-paper-300">/</span>
+                      <span className="num font-semibold text-amber-700">{engineSheet.soldOut}</span> sold out
+                    </>
+                  )}
+                </p>
+              </div>
+              {engineSheet.sets.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {engineSheet.sets.map((setRow: any) => {
+                    const canMake = setRow.available_stock ?? 0
+                    return (
+                      <div key={setRow.id} className="flex items-center gap-3 rounded-md border border-border-strong bg-surface-panel py-1.5 pl-3 pr-1.5">
+                        <div className="leading-tight">
+                          <p className="text-[13px] font-medium text-ink-600">{setRow.name}</p>
+                          <p className="text-[12px] text-paper-500">
+                            {canMake > 0 ? <>can make <span className="num font-semibold text-ink-600">{canMake}</span></> : 'a part is short'}
+                            <span className="mx-1.5 text-paper-300">·</span>
+                            <span className="num">{formatNaira(setRow.price)}</span>
+                          </p>
+                        </div>
+                        <Button size="sm" variant="secondary" disabled={canMake <= 0} onClick={() => addSetToCart(setRow)}>
+                          Add set
+                        </Button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+          )}
           {catalogTab === 'parts' ? (
             filteredProducts.length === 0 ? (
               <p className="py-16 text-center text-sm text-paper-500">
@@ -1242,7 +1304,7 @@ export function NewSalePage() {
                       <tr key={product.id} className={isOutOfStock ? 'opacity-50' : ''}>
                         <td className="!pl-0 align-top">
                           <p className="font-medium text-ink-600">{product.name}</p>
-                          {product.engine_name && <p className="mt-0.5 text-[12px] text-paper-500">{product.engine_name}</p>}
+                          {product.engine_name && !focusEngine && <p className="mt-0.5 text-[12px] text-paper-500">{product.engine_name}</p>}
                         </td>
                         <td className="py-2">
                           {sizes.length > 0 ? (

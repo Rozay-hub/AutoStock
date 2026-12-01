@@ -55,7 +55,7 @@ export function CatalogPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Bearing catalogue</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Parts catalogue</h1>
         <p className="text-sm text-slate-500 mt-1">{CATEGORY_SUBTITLE[category]}</p>
       </div>
 

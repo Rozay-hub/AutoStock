@@ -86,7 +86,7 @@ export function OwnerSignupPage() {
               label="Business name"
               name="businessName"
               type="text"
-              placeholder="Enter your business name"
+              placeholder="e.g. Ebube Motors…" autoComplete="organization"
               value={formData.businessName}
               onChange={handleChange}
               error={formErrors.businessName}
@@ -96,7 +96,7 @@ export function OwnerSignupPage() {
               label="Your full name"
               name="fullName"
               type="text"
-              placeholder="Enter your full name"
+              placeholder="e.g. Chinedu Okafor…" autoComplete="name"
               value={formData.fullName}
               onChange={handleChange}
               error={formErrors.fullName}
@@ -106,7 +106,7 @@ export function OwnerSignupPage() {
               label="Email address"
               name="email"
               type="email"
-              placeholder="Enter email address"
+              placeholder="you@shop.ng…" autoComplete="email" spellCheck={false}
               value={formData.email}
               onChange={handleChange}
               error={formErrors.email}
@@ -117,7 +117,7 @@ export function OwnerSignupPage() {
               label="Phone number"
               name="phone"
               type="tel"
-              placeholder="Enter phone number"
+              placeholder="0803 123 4567…" autoComplete="tel" inputMode="tel"
               value={formData.phone}
               onChange={handleChange}
               error={formErrors.phone}
@@ -127,7 +127,7 @@ export function OwnerSignupPage() {
               label="Password"
               name="password"
               type="password"
-              placeholder="Create a password"
+              placeholder="At least 6 characters…" autoComplete="new-password"
               value={formData.password}
               onChange={handleChange}
               error={formErrors.password}
@@ -137,7 +137,7 @@ export function OwnerSignupPage() {
               label="Confirm password"
               name="confirmPassword"
               type="password"
-              placeholder="Confirm your password"
+              placeholder="Type it again…" autoComplete="new-password"
               value={formData.confirmPassword}
               onChange={handleChange}
               error={formErrors.confirmPassword}

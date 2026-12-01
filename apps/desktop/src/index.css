@@ -152,7 +152,15 @@
   }
 
   /* Small caps label used above figures and table columns */
+  /* Field and figure captions: plain sentence case. Uppercase is kept for
+     table column heads only, where it helps the eye find the columns. */
   .label {
+    font-size: 12.5px;
+    line-height: 1.35;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .col-head {
     font-size: 11px;
     line-height: 1.3;
     font-weight: 600;
@@ -180,7 +188,7 @@
     @apply w-full border-collapse text-left;
   }
   .ledger thead th {
-    @apply label sticky top-0 z-[1] border-b px-3 py-2 text-left;
+    @apply col-head sticky top-0 z-[1] border-b px-3 py-2 text-left;
     border-color: var(--rule-strong);
     background: var(--panel);
   }

@@ -45,7 +45,7 @@ function NavItem({ to, label, badge, end }: NavItemProps) {
 function NavSection({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="mt-5 first:mt-0">
-      <p className="label mb-1 px-3 text-[10.5px] text-paper-400">{label}</p>
+      <p className="col-head mb-1 px-3 text-[10.5px] text-paper-400">{label}</p>
       <div className="space-y-px">{children}</div>
     </div>
   )
@@ -64,7 +64,7 @@ const SETTINGS_TABS: Array<{ to: string; label: string }> = [
 function SettingsTabs() {
   return (
     <div className="no-print -mx-8 mb-6 border-b border-border px-8">
-      <p className="label pt-1 text-paper-400">Settings</p>
+      <p className="col-head pt-1 text-paper-400">Settings</p>
       <nav className="-mb-px mt-2 flex gap-5 overflow-x-auto">
         {SETTINGS_TABS.map((tab) => (
           <NavLink
@@ -790,7 +790,7 @@ export function AppLayout() {
                   <NavItem to="/inventory/products" label="Parts" />
                   <NavItem to="/inventory/sets" label="Sets" />
                   <NavItem to="/inventory/engine-types" label="Engines" />
-                  <NavItem to="/catalog" label="Bearing catalogue" />
+                  <NavItem to="/catalog" label="Parts catalogue" />
                   <NavItem to="/reconciliation" label="Stock check" />
                 </NavSection>
                 <NavSection label="Admin">
@@ -802,7 +802,7 @@ export function AppLayout() {
                 <NavItem to="/sales/history" label="Sales" />
                 <NavItem to="/inventory/products" label="Check stock" />
                 <NavItem to="/inventory/sets" label="Sets" />
-                <NavItem to="/catalog" label="Bearing catalogue" />
+                <NavItem to="/catalog" label="Parts catalogue" />
               </NavSection>
             )}
           </nav>
