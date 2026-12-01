@@ -84,6 +84,84 @@ if (!singleInstanceLock) {
   app.quit()
 }
 
+// ---------------------------------------------------------------------------
+// Display zoom: the screens are laid out for a ~1440x900 window. On bigger
+// windows (large monitors, maximised on a high-resolution screen) everything is
+// scaled up together, like browser zoom, so text and buttons stay readable.
+// Ctrl/Cmd + and - nudge it further and Ctrl/Cmd 0 goes back to automatic;
+// that nudge is remembered between launches.
+// ---------------------------------------------------------------------------
+const DESIGN_WIDTH = 1440
+const DESIGN_HEIGHT = 900
+const MAX_AUTO_ZOOM = 1.75
+const STEP = 1.1
+
+function displayPrefsPath(): string {
+  return path.join(app.getPath('userData'), 'display.json')
+}
+
+function readZoomSteps(): number {
+  try {
+    const raw = JSON.parse(fs.readFileSync(displayPrefsPath(), 'utf-8'))
+    const steps = Number(raw?.zoomSteps)
+    return Number.isFinite(steps) ? Math.max(-4, Math.min(6, Math.round(steps))) : 0
+  } catch {
+    return 0
+  }
+}
+
+function writeZoomSteps(steps: number): void {
+  try {
+    fs.writeFileSync(displayPrefsPath(), JSON.stringify({ zoomSteps: steps }))
+  } catch (err) {
+    console.warn('[AutoStock] Could not save display zoom', err)
+  }
+}
+
+function autoZoomFor(width: number, height: number): number {
+  const fit = Math.min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT)
+  return Math.max(1, Math.min(MAX_AUTO_ZOOM, fit))
+}
+
+function setUpDisplayZoom(win: typeof BrowserWindow.prototype): void {
+  let steps = readZoomSteps()
+  let timer: NodeJS.Timeout | null = null
+
+  const apply = () => {
+    if (win.isDestroyed()) return
+    const [width, height] = win.getContentSize()
+    const factor = Math.round(autoZoomFor(width, height) * Math.pow(STEP, steps) * 100) / 100
+    win.webContents.setZoomFactor(Math.max(0.7, Math.min(2.5, factor)))
+  }
+  const applySoon = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(apply, 80)
+  }
+
+  win.webContents.on('did-finish-load', apply)
+  win.on('resize', applySoon)
+  win.on('maximize', applySoon)
+  win.on('unmaximize', applySoon)
+  win.on('enter-full-screen', applySoon)
+  win.on('leave-full-screen', applySoon)
+
+  win.webContents.on('before-input-event', (event: any, input: any) => {
+    if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return
+    const key = String(input.key)
+    let next = steps
+    if (key === '=' || key === '+') next = Math.min(6, steps + 1)
+    else if (key === '-' || key === '_') next = Math.max(-4, steps - 1)
+    else if (key === '0') next = 0
+    else return
+    event.preventDefault()
+    if (next !== steps) {
+      steps = next
+      writeZoomSteps(steps)
+    }
+    apply()
+  })
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -126,6 +204,8 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null
   })
+
+  setUpDisplayZoom(mainWindow)
 
   // Trigger sync on window focus
   mainWindow.on('focus', () => {
