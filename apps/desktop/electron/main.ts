@@ -186,7 +186,8 @@ function createWindow() {
     const devUrl = getRendererDevUrl()
     console.log(`[AutoStock] Loading renderer from ${devUrl}`)
     mainWindow.loadURL(devUrl)
-    mainWindow.webContents.openDevTools()
+    // Developer tools only when asked for: AUTOSTOCK_DEVTOOLS=1
+    if (process.env.AUTOSTOCK_DEVTOOLS === '1') mainWindow.webContents.openDevTools()
   } else {
     const distIndexPath = path.join(__dirname, '../dist/index.html')
     console.log(`[AutoStock] Loading renderer file ${distIndexPath}`)
