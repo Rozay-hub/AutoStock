@@ -27,6 +27,8 @@ export function NewSalePage() {
   const [sets, setSets] = useState<SetWithStock[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
   const [cart, setCart] = useState<CartItem[]>([])
+  // Esc clears the ticket; what it cleared is kept for a few seconds so it can be put back.
+  const [clearedTicket, setClearedTicket] = useState<CartItem[] | null>(null)
   const [customerName, setCustomerName] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('Cash')
   const [loading, setLoading] = useState(true)
@@ -1122,6 +1124,15 @@ export function NewSalePage() {
   }
 
   useEffect(() => {
+    if (!clearedTicket) return
+    const id = setTimeout(() => setClearedTicket(null), 8000)
+    return () => clearTimeout(id)
+  }, [clearedTicket])
+  useEffect(() => {
+    if (cart.length > 0) setClearedTicket(null)
+  }, [cart.length])
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const tag = target?.tagName?.toLowerCase() || ''
@@ -1136,24 +1147,39 @@ export function NewSalePage() {
 
       if (event.key === 'F12') {
         event.preventDefault()
-        if (!isTypingContext && cart.length > 0 && !requiresCreditOverride && !completing) {
+        if (cart.length > 0 && !requiresCreditOverride && !completing) {
+          // Works from inside a text box too (e.g. right after typing the customer's name).
+          if (isTypingContext) target?.blur()
           void completeSale()
         }
         return
       }
 
-      if (event.key === 'Escape') {
+      // Ctrl/Cmd+Z right after Esc puts the cleared ticket back.
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && clearedTicket && !isTypingContext) {
         event.preventDefault()
+        setCart(clearedTicket)
+        setClearedTicket(null)
+        return
+      }
+
+      if (event.key === 'Escape') {
         if (showProductVariantPicker) {
+          event.preventDefault()
           closeProductVariantPicker()
           return
         }
         if (showCreditPinModal) {
+          event.preventDefault()
           setShowCreditPinModal(false)
           setCreditOverridePin('')
           return
         }
+        // Any other pop-up handles its own Esc; it must not take the ticket with it.
+        if (document.querySelector('[role="dialog"]')) return
         if (cart.length > 0) {
+          event.preventDefault()
+          setClearedTicket(cart)
           setCart([])
         }
       }
@@ -1161,7 +1187,7 @@ export function NewSalePage() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cart.length, completing, requiresCreditOverride, showProductVariantPicker, showCreditPinModal])
+  }, [cart, clearedTicket, completing, requiresCreditOverride, showProductVariantPicker, showCreditPinModal])
 
   if (loading) {
     return (
@@ -1429,6 +1455,16 @@ export function NewSalePage() {
         <div className="min-h-0 flex-1 overflow-y-auto">
           {cart.length === 0 ? (
             <div className="px-5 py-12 text-center">
+              {clearedTicket && (
+                <div role="status" className="mx-auto mb-6 flex max-w-xs items-center justify-between gap-3 rounded-md border border-border-strong bg-surface-panel px-3 py-2 text-left">
+                  <span className="text-[13px] text-paper-700">
+                    Ticket cleared ({clearedTicket.length} {clearedTicket.length === 1 ? 'line' : 'lines'})
+                  </span>
+                  <Button size="xs" variant="secondary" onClick={() => { setCart(clearedTicket); setClearedTicket(null) }}>
+                    Undo
+                  </Button>
+                </div>
+              )}
               <p className="text-sm text-paper-500">Nothing on the ticket yet.</p>
               <p className="mt-1 text-[12px] text-paper-400">Search for a part, then click the size the customer wants.</p>
             </div>
