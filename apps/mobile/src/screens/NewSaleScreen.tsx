@@ -1115,7 +1115,7 @@ export function NewSaleScreen({ navigation }: any) {
                 )}
               </View>
               <View style={styles.qtyRow}>
-                <TouchableOpacity style={styles.qtyBtn} onPress={() => { setEditingCartQty((prev) => { const { [item.id]: _, ...rest } = prev; return rest; }); updateQty(item.id, -1); }}><Text>-</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.qtyBtn} hitSlop={{ top: 2, bottom: 2 }} accessibilityRole="button" onPress={() => { setEditingCartQty((prev) => { const { [item.id]: _, ...rest } = prev; return rest; }); updateQty(item.id, -1); }} accessibilityLabel="One less"><Text style={{ fontSize: 18 }}>−</Text></TouchableOpacity>
                 <TextInput
                   style={[styles.qtyInput, activeQtyInputId === item.id && styles.qtyInputActive]}
                   keyboardType="numeric"
@@ -1136,7 +1136,7 @@ export function NewSaleScreen({ navigation }: any) {
                   onSubmitEditing={() => commitCartQtyInput(item.id)}
                   onBlur={() => commitCartQtyInput(item.id)}
                 />
-                <TouchableOpacity style={styles.qtyBtn} onPress={() => { setEditingCartQty((prev) => { const { [item.id]: _, ...rest } = prev; return rest; }); updateQty(item.id, 1); }}><Text>+</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.qtyBtn} hitSlop={{ top: 2, bottom: 2 }} accessibilityRole="button" onPress={() => { setEditingCartQty((prev) => { const { [item.id]: _, ...rest } = prev; return rest; }); updateQty(item.id, 1); }} accessibilityLabel="One more"><Text style={{ fontSize: 18 }}>+</Text></TouchableOpacity>
               </View>
             </View>
           ))}
@@ -1455,7 +1455,7 @@ const styles = StyleSheet.create({
   priceQtyValue: { fontSize: 12, fontWeight: '700', color: colorTokens.textPrimary },
   oversellText: { marginTop: 2, fontSize: typographyTokens.meta, color: '#8F5207', fontWeight: '700' },
   qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  qtyBtn: { width: 26, height: 26, borderRadius: 4, borderWidth: 1, borderColor: '#CBC8C1', alignItems: 'center', justifyContent: 'center' },
+  qtyBtn: { width: 40, height: 40, borderRadius: 4, borderWidth: 1, borderColor: '#CBC8C1', alignItems: 'center', justifyContent: 'center' },
   qtyInput: { width: 52, textAlign: 'center', fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary, borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 4, paddingVertical: 4, paddingHorizontal: 6, backgroundColor: colorTokens.panelSurface },
   qtyInputActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#F2F1EE' },
   customerInput: { borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 8, marginTop: 8 },

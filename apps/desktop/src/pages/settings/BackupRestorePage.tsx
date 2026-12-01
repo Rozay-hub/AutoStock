@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Button, Card } from '@/components/ui'
+import { Button, Card, useConfirm } from '@/components/ui'
 
 export function BackupRestorePage() {
+  const [confirmDialog, confirm] = useConfirm()
   const [exporting, setExporting] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [lastMessage, setLastMessage] = useState<string>('')
@@ -24,10 +25,13 @@ export function BackupRestorePage() {
   }
 
   const restoreBackup = async () => {
-    const confirmed = window.confirm(
-      'Restore from backup? This replaces the current local database snapshot and preserves the backup sync state.'
-    )
-    if (!confirmed) return
+    const { ok } = await confirm({
+      title: 'Restore from a backup file?',
+      body: 'Everything on this computer is replaced with what is in the file you pick, and AutoStock restarts. Anything recorded on this computer after that backup was made is replaced too.',
+      confirmLabel: 'Choose backup file',
+      danger: true,
+    })
+    if (!ok) return
 
     setRestoring(true)
     setLastMessage('')
@@ -48,6 +52,7 @@ export function BackupRestorePage() {
 
   return (
     <div className="space-y-6">
+      {confirmDialog}
       <div>
         <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Backup</h1>
         <p className="mt-1 text-[13px] text-paper-500">Save a copy of everything on this computer, or restore from one.</p>
@@ -58,7 +63,7 @@ export function BackupRestorePage() {
           <div>
             <h2 className="text-lg font-semibold text-gray-900">Export backup</h2>
             <p className="text-sm text-gray-600">
-              Saves a full database snapshot to a file. Includes inventory, sales, ledger, and sync cursor/outbox state.
+              Saves everything on this computer to one file: parts and stock, sales, customers and what they owe.
             </p>
             <div className="mt-3">
               <Button onClick={() => void exportBackup()} loading={exporting}>Export backup file</Button>

@@ -413,11 +413,11 @@ export function ReportsPage() {
                         onMouseLeave={() => setHoverGroup((current) => (current === row.key ? null : current))}
                       >
                         <div
-                          className="absolute bottom-1/2 left-1/2 w-5 -translate-x-1/2 rounded-t bg-primary-600 transition-all"
+                          className="absolute bottom-1/2 left-1/2 w-5 -translate-x-1/2 rounded-t bg-primary-600 transition-[height] duration-200 ease-out"
                           style={{ height: `${Math.max(assetHeight, 2)}px` }}
                         />
                         <div
-                          className="absolute left-1/2 top-1/2 mt-[1px] w-5 -translate-x-1/2 rounded-b bg-danger-500 transition-all"
+                          className="absolute left-1/2 top-1/2 mt-[1px] w-5 -translate-x-1/2 rounded-b bg-danger-500 transition-[height] duration-200 ease-out"
                           style={{ height: `${Math.max(negativeHeight, row.negativeImpact > 0 ? 2 : 0)}px` }}
                         />
                         <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap text-meta text-slate-500">

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore, useIsOwner } from '@/store/authStore'
-import { Button } from '@/components/ui'
+import { Button, useConfirm } from '@/components/ui'
 
 function timeAgo(iso: string | null): string {
   if (!iso) return 'never'
@@ -146,6 +146,7 @@ interface InventoryDiagnostics {
 }
 
 function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: string) => Promise<void> | void }) {
+  const [confirmDialog, confirm] = useConfirm()
   const [status, setStatus] = useState<SyncStatus>({
     pendingCount: 0,
     failedCount: 0,
@@ -397,6 +398,7 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
 
   return (
     <>
+      {confirmDialog}
       <button
         onClick={() => setOpen(true)}
         className="group flex w-full items-center gap-2 rounded-[3px] px-3 py-2 text-left hover:bg-paper-200/50"
@@ -556,7 +558,13 @@ function SyncIndicator({ onSessionExpired }: { onSessionExpired: (reason?: strin
                       </button>
                       <button
                         onClick={async () => {
-                          if (confirm('Discard this event? It will not be synced to the server.')) {
+                          const { ok } = await confirm({
+                            title: 'Discard this change?',
+                            body: 'It is removed from this computer and never reaches the server or other devices. This cannot be undone.',
+                            confirmLabel: 'Discard',
+                            danger: true,
+                          })
+                          if (ok) {
                             await window.electronAPI.sync.discardEvent(row.event_id)
                             await refreshStatus()
                             await loadDetails()

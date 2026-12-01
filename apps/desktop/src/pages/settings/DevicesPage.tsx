@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, PageLoading } from '@/components/ui'
+import { Button, Card, useConfirm, PageLoading } from '@/components/ui'
 
 type DeviceRow = {
   device_id: string
@@ -15,6 +15,7 @@ type DeviceRow = {
 }
 
 export function DevicesPage() {
+  const [confirmDialog, confirm] = useConfirm()
   const [devices, setDevices] = useState<DeviceRow[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -48,9 +49,15 @@ export function DevicesPage() {
 
   const revokeDevice = async (device: DeviceRow) => {
     const label = device.device_name || device.user_name || device.device_id
-    const reason = window.prompt('Reason for revocation (optional):', '') || ''
-    const confirmed = window.confirm(`Revoke device "${label}"?`)
-    if (!confirmed) return
+    const { ok, value: reason } = await confirm({
+      title: `Sign out ${label} for good?`,
+      body: 'That device stops syncing and has to be set up again to use AutoStock. Anything it has not sent yet stays on it.',
+      confirmLabel: 'Revoke device',
+      danger: true,
+      inputLabel: 'Reason (optional)',
+      inputPlaceholder: 'e.g. phone stolen…',
+    })
+    if (!ok) return
 
     setWorkingId(device.device_id)
     try {
@@ -74,6 +81,7 @@ export function DevicesPage() {
 
   return (
     <div className="space-y-6">
+      {confirmDialog}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="display text-[28px] font-semibold leading-[1.1] text-ink-600">Devices</h1>

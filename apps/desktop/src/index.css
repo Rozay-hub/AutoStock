@@ -44,6 +44,14 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Even line lengths on headings, no one-word last lines in paragraphs. */
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+
   ::selection {
     background: #fbe8c2;
   }

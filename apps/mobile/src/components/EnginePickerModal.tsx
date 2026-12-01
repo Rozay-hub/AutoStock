@@ -227,7 +227,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  closeBtn: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  closeBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   closeBtnText: { fontSize: 18, color: colors.textSub },
   title: { fontSize: 17, fontWeight: '700', color: colors.text },
   tabBar: { flexDirection: 'row', backgroundColor: colors.surface, padding: 8, gap: 6, borderBottomWidth: 1, borderBottomColor: colors.border },

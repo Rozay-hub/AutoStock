@@ -1321,7 +1321,7 @@ export function NewSalePage() {
                                     disabled={empty}
                                     onClick={() => addVariantFromChip(product, variant)}
                                     title={empty ? `${variant.label} sold out` : `Add ${variant.label} (${qty} in stock)`}
-                                    className={`flex h-11 w-[58px] flex-col items-center justify-center rounded-md border text-center transition-[background-color,border-color,transform] duration-100 active:translate-y-px ${
+                                    className={`flex h-11 w-[58px] flex-col items-center justify-center rounded-md border text-center transition-[background-color,border-color,transform] duration-100 ease-out active:scale-[0.96] ${
                                       empty
                                         ? 'cursor-not-allowed border-dashed border-border-strong text-paper-400'
                                         : inTicket

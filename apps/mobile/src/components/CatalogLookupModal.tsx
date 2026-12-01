@@ -497,7 +497,7 @@ function CylinderLinerDetail({ entry, onConfirm }: { entry: CylinderLinerEntry; 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  headerBack: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  headerBack: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerBackText: { fontSize: 18, color: colors.textSub },
   headerTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
   tabRow: { flexDirection: 'row', gap: 4, padding: 8, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },

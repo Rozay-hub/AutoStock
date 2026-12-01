@@ -10,6 +10,8 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   fullWidth?: boolean
   /** Keyboard shortcut shown at the right edge, e.g. "F12" */
   shortcut?: string
+  /** Turn off the press-down scale (e.g. for buttons inside dense rows that move). */
+  noPress?: boolean
   children: React.ReactNode
 }
 
@@ -23,8 +25,9 @@ const variantStyles: Record<ButtonVariant, string> = {
 }
 
 const sizeStyles: Record<ButtonSize, string> = {
-  xs: 'h-7 px-2 text-xs gap-1.5',
-  sm: 'h-8 px-3 text-[13px] gap-1.5',
+  // xs/sm stay visually compact; the ::after strip extends the clickable area to 40px tall.
+  xs: "relative h-7 px-2 text-xs gap-1.5 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-['']",
+  sm: "relative h-8 px-3 text-[13px] gap-1.5 after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']",
   md: 'h-9 px-3.5 text-sm gap-2',
   lg: 'h-12 px-5 text-[15px] gap-2',
 }
@@ -35,6 +38,7 @@ export function Button({
   loading = false,
   fullWidth = false,
   shortcut,
+  noPress = false,
   disabled,
   className = '',
   children,
@@ -44,7 +48,7 @@ export function Button({
     <button
       className={`
         inline-flex select-none items-center justify-center whitespace-nowrap rounded-md font-medium
-        transition-[background-color,border-color,transform] duration-100 ease-out active:translate-y-px
+        transition-[background-color,border-color,transform] duration-100 ease-out ${noPress ? '' : 'active:scale-[0.96]'}
         disabled:cursor-not-allowed disabled:opacity-45
         ${variantStyles[variant]}
         ${sizeStyles[size]}
