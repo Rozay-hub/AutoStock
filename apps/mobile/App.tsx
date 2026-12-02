@@ -399,12 +399,27 @@ function RootNavigator() {
   return (
     <View style={{ flex: 1 }}>
       <Stack.Navigator
-      screenOptions={{
+      screenOptions={({ navigation }) => ({
         headerStyle: NAV_HEADER_STYLE,
         headerTitleStyle,
-        headerBackTitle: 'Back',
         headerTintColor: colorTokens.brandPrimary,
-      }}
+        // Our own back button. The system one drew as an empty bubble on newer iPhones,
+        // because the screen behind (the tabs) has no header to take its label from.
+        headerBackVisible: false,
+        headerLeft: () =>
+          navigation.canGoBack() ? (
+            <TouchableOpacity
+              onPress={() => navigation.goBack()}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+              style={styles.headerBack}
+            >
+              <Ionicons name="chevron-back" size={22} color={colorTokens.brandPrimary} />
+              <Text style={styles.headerBackText}>Back</Text>
+            </TouchableOpacity>
+          ) : null,
+      })}
     >
       {user ? (
         needsOnboarding ? (
@@ -482,6 +497,8 @@ const styles = StyleSheet.create({
     color: colorTokens.brandPrimary,
     marginBottom: 16,
   },
+  headerBack: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingRight: 8, marginLeft: Platform.OS === 'ios' ? -6 : 0 },
+  headerBackText: { fontSize: 16, color: colorTokens.brandPrimary, fontWeight: '500' },
   tabsShell: { flex: 1, backgroundColor: colorTokens.surfaceBg },
   tabsBody: { flex: 1 },
   syncTopBar: {
