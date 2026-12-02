@@ -474,14 +474,22 @@ export function ensureSchema(): void {
 
   // Backward-compatible migration for older installs where payment_details
   // was created without notes/timestamps.
-  ensurePaymentDetailsColumns();
-  ensureVariantSchema();
-  ensureCustomerSchema();
-  ensurePaymentsSchema();
-  ensureSalesStatusColumn();
-  ensureSyncV5Schema();
-  ensureSnapshotSchema();
-  ensureMigrationTracking();
+  // Each step is named in the error, so a start-up failure says which part broke.
+  const step = (name: string, fn: () => void) => {
+    try {
+      fn();
+    } catch (e: any) {
+      throw new Error(`Start-up step "${name}" failed: ${e?.message || e}`);
+    }
+  };
+  step('payment details', ensurePaymentDetailsColumns);
+  step('sizes', ensureVariantSchema);
+  step('customers', ensureCustomerSchema);
+  step('payments', ensurePaymentsSchema);
+  step('sale status', ensureSalesStatusColumn);
+  step('sync queue', ensureSyncV5Schema);
+  step('snapshots', ensureSnapshotSchema);
+  step('migrations', ensureMigrationTracking);
   if (!columnExists('businesses', 'allow_oversell')) {
     db.runSync('ALTER TABLE businesses ADD COLUMN allow_oversell INTEGER DEFAULT 0');
   }
@@ -510,7 +518,7 @@ export function ensureSchema(): void {
     db.runSync("INSERT OR IGNORE INTO sync_state (id, device_id, cursor, last_seq_sent) VALUES (1, ?, '', 0)", [deviceId]);
   }
 
-  backfillSaleItemCostsAndProfit();
+  step('sale costs', backfillSaleItemCostsAndProfit);
 }
 
 export function getSqliteVersion(): string {
@@ -749,68 +757,12 @@ function ensureCustomerSchema(): void {
   db.runSync('CREATE INDEX IF NOT EXISTS idx_customer_ledger_customer ON customer_ledger(customer_id)');
   db.runSync('CREATE INDEX IF NOT EXISTS idx_customer_ledger_ref ON customer_ledger(reference_type, reference_id)');
 
-  // Backfill missing customer rows from historical sales using customer_name.
-  db.runSync(
-    `INSERT OR IGNORE INTO customers
-      (id, business_id, name, phone, business_name, address, is_active, is_blocked, credit_limit, credit_balance, created_at, updated_at)
-     SELECT
-      lower(hex(randomblob(16))),
-      s.business_id,
-      TRIM(s.customer_name),
-      NULL,
-      NULL,
-      NULL,
-      1,
-      0,
-      0,
-      0,
-      COALESCE(s.created_at, CURRENT_TIMESTAMP),
-      CURRENT_TIMESTAMP
-     FROM sales s
-     WHERE s.customer_name IS NOT NULL
-       AND TRIM(s.customer_name) <> ''`
-  );
-
-  db.runSync(
-    `UPDATE sales
-     SET customer_id = (
-       SELECT c.id
-       FROM customers c
-       WHERE c.business_id = sales.business_id
-         AND LOWER(TRIM(c.name)) = LOWER(TRIM(sales.customer_name))
-       LIMIT 1
-     )
-     WHERE (customer_id IS NULL OR TRIM(customer_id) = '')
-       AND customer_name IS NOT NULL
-       AND TRIM(customer_name) <> ''`
-  );
-
-  // One-time dedupe: keep the oldest customer per normalized name per business.
-  const duplicateGroups = db.getAllSync<{ business_id: string; normalized_name: string; cnt: number }>(
-    `SELECT business_id, LOWER(TRIM(name)) AS normalized_name, COUNT(*) AS cnt
-     FROM customers
-     WHERE name IS NOT NULL AND TRIM(name) <> ''
-     GROUP BY business_id, LOWER(TRIM(name))
-     HAVING COUNT(*) > 1`
-  );
-
-  for (const group of duplicateGroups) {
-    const rows = db.getAllSync<{ id: string }>(
-      `SELECT id
-       FROM customers
-       WHERE business_id = ? AND LOWER(TRIM(name)) = ?
-       ORDER BY datetime(COALESCE(created_at, CURRENT_TIMESTAMP)) ASC, id ASC`,
-      [group.business_id, group.normalized_name]
-    );
-    const canonicalId = rows[0]?.id;
-    if (!canonicalId) continue;
-
-    for (const dup of rows.slice(1)) {
-      db.runSync('UPDATE sales SET customer_id = ? WHERE customer_id = ?', [canonicalId, dup.id]);
-      db.runSync('UPDATE customer_ledger SET customer_id = ? WHERE customer_id = ?', [canonicalId, dup.id]);
-      db.runSync('UPDATE payments SET customer_id = ? WHERE customer_id = ?', [canonicalId, dup.id]);
-      db.runSync('DELETE FROM customers WHERE id = ?', [dup.id]);
-    }
+  // Start-up tidy of customer rows. It must never stop the app opening, so it runs guarded:
+  // a failure here used to abort the whole start-up ("FOREIGN KEY constraint failed").
+  try {
+    repairCustomersFromSales();
+  } catch (e: any) {
+    console.warn('[DB] customer tidy skipped:', e?.message || e);
   }
 
   // Recompute customer balances from merged ledger history.
@@ -837,6 +789,91 @@ function ensureCustomerSchema(): void {
   );
 
   db.runSync('CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_business_name_norm ON customers(business_id, LOWER(TRIM(name)))');
+}
+
+const WALK_IN_NAMES = "('walk-in', 'walk in', 'walkin', 'walk-in customer')";
+
+// Gives older sales that only carry a customer name a customer row, and merges duplicate
+// customers. Rules that keep it safe with foreign keys on:
+// - only creates a customer when none with that name exists, once per name, never for walk-ins,
+//   and only for a business that exists locally;
+// - when merging duplicates, keeps the customer that other records already point to
+//   (ledger, payments, refunds), so customers synced from other devices keep their ids;
+// - repoints every table that references customers before deleting a duplicate.
+function repairCustomersFromSales(): void {
+  db.runSync(
+    `INSERT OR IGNORE INTO customers
+      (id, business_id, name, phone, business_name, address, is_active, is_blocked, credit_limit, credit_balance, created_at, updated_at)
+     SELECT
+      lower(hex(randomblob(16))), s.business_id, MIN(TRIM(s.customer_name)), NULL, NULL, NULL, 1, 0, 0, 0,
+      MIN(COALESCE(s.created_at, CURRENT_TIMESTAMP)), CURRENT_TIMESTAMP
+     FROM sales s
+     WHERE s.customer_name IS NOT NULL
+       AND TRIM(s.customer_name) <> ''
+       AND LOWER(TRIM(s.customer_name)) NOT IN ${WALK_IN_NAMES}
+       AND (s.customer_id IS NULL OR TRIM(s.customer_id) = '')
+       AND EXISTS (SELECT 1 FROM businesses b WHERE b.id = s.business_id)
+       AND NOT EXISTS (
+         SELECT 1 FROM customers c
+         WHERE c.business_id = s.business_id AND LOWER(TRIM(c.name)) = LOWER(TRIM(s.customer_name))
+       )
+     GROUP BY s.business_id, LOWER(TRIM(s.customer_name))`
+  );
+
+  db.runSync(
+    `UPDATE sales
+     SET customer_id = (
+       SELECT c.id
+       FROM customers c
+       WHERE c.business_id = sales.business_id
+         AND LOWER(TRIM(c.name)) = LOWER(TRIM(sales.customer_name))
+       LIMIT 1
+     )
+     WHERE (customer_id IS NULL OR TRIM(customer_id) = '')
+       AND customer_name IS NOT NULL
+       AND TRIM(customer_name) <> ''
+       AND LOWER(TRIM(customer_name)) NOT IN ${WALK_IN_NAMES}`
+  );
+
+  const duplicateGroups = db.getAllSync<{ business_id: string; normalized_name: string }>(
+    `SELECT business_id, LOWER(TRIM(name)) AS normalized_name
+     FROM customers
+     WHERE name IS NOT NULL AND TRIM(name) <> ''
+     GROUP BY business_id, LOWER(TRIM(name))
+     HAVING COUNT(*) > 1`
+  );
+
+  for (const group of duplicateGroups) {
+    const rows = db.getAllSync<{ id: string }>(
+      `SELECT c.id
+       FROM customers c
+       WHERE c.business_id = ? AND LOWER(TRIM(c.name)) = ?
+       ORDER BY
+         (EXISTS (SELECT 1 FROM customer_ledger cl WHERE cl.customer_id = c.id)
+          OR EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = c.id)
+          OR EXISTS (SELECT 1 FROM sale_returns r WHERE r.customer_id = c.id)) DESC,
+         (c.phone IS NOT NULL AND TRIM(c.phone) <> '') DESC,
+         datetime(COALESCE(c.created_at, CURRENT_TIMESTAMP)) ASC,
+         c.id ASC`,
+      [group.business_id, group.normalized_name]
+    );
+    const canonicalId = rows[0]?.id;
+    if (!canonicalId) continue;
+
+    for (const dup of rows.slice(1)) {
+      try {
+        db.withTransactionSync(() => {
+          db.runSync('UPDATE sales SET customer_id = ? WHERE customer_id = ?', [canonicalId, dup.id]);
+          db.runSync('UPDATE customer_ledger SET customer_id = ? WHERE customer_id = ?', [canonicalId, dup.id]);
+          db.runSync('UPDATE payments SET customer_id = ? WHERE customer_id = ?', [canonicalId, dup.id]);
+          db.runSync('UPDATE sale_returns SET customer_id = ? WHERE customer_id = ?', [canonicalId, dup.id]);
+          db.runSync('DELETE FROM customers WHERE id = ?', [dup.id]);
+        });
+      } catch (e: any) {
+        console.warn('[DB] could not merge duplicate customer', dup.id, e?.message || e);
+      }
+    }
+  }
 }
 
 function ensurePaymentsSchema(): void {

@@ -253,12 +253,10 @@ function MainTabs() {
   const tabBarStyle = [tabBarBaseStyle, { paddingBottom: Math.max(isPhoneLandscape ? 2 : 8, insets.bottom), paddingHorizontal: isPhoneLandscape ? 16 : 10 }];
 
   return (
-    <View style={styles.tabsShell}>
-      {topBarVariant ? (
-        <View style={{ paddingTop: insets.top }}>
-          <SyncTopBar status={syncStatus} variant={topBarVariant} />
-        </View>
-      ) : null}
+    // Every tab clears the phone's status bar (clock, battery) here, whether or not
+    // the sync bar is showing, including Home, which has no header of its own.
+    <View style={[styles.tabsShell, { paddingTop: insets.top }]}>
+      {topBarVariant ? <SyncTopBar status={syncStatus} variant={topBarVariant} /> : null}
       <View style={styles.tabsBody}>
         <Tab.Navigator
           screenOptions={({ navigation }) => ({
@@ -271,6 +269,7 @@ function MainTabs() {
             tabBarHideOnKeyboard: true,
             tabBarShowLabel: !isPhoneLandscape,
             headerStyle: NAV_HEADER_STYLE,
+            // The shell below already pads for the status bar, so headers don't add it again.
             headerStatusBarHeight: 0,
             headerTitleStyle,
             headerRight: () => (

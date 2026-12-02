@@ -2295,7 +2295,11 @@ function rebuildDashboardStatsFromReadModels(): void {
      SELECT
        COALESCE(s.created_by_name, 'Unknown') AS name,
        COUNT(*) AS sales_count,
-       COALESCE(SUM(s.total), 0) AS revenue
+       -- net of part refunds, so it matches the Sales list and the Takings report
+       COALESCE(SUM(s.total - COALESCE((
+         SELECT SUM(COALESCE(sr.total_refund, 0)) FROM sale_returns sr
+         WHERE sr.sale_id = s.id AND COALESCE(sr.return_type, 'refund') <> 'void'
+       ), 0)), 0) AS revenue
      FROM sales s
      LEFT JOIN void_sales vs ON vs.sale_id = s.id
      WHERE s.business_id = ?
