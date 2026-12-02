@@ -11,6 +11,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { query } from '../lib/db';
 import { colorTokens, typographyTokens } from '../theme/tokens';
+import { ReportCharts } from '../components/ReportCharts';
 import {
   fetchReportOnline,
   REPORT_CARDS,
@@ -341,6 +342,10 @@ export function ReportsScreen() {
             </View>
           ))}
         </View>
+      ) : null}
+
+      {selectedType ? (
+        <ReportCharts reportType={selectedType} payload={payload} start={filters.start} end={filters.end} />
       ) : null}
 
       {tableEntries.map(([name, rows]) => (
