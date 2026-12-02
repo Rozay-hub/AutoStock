@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
+import { isRunningLow, useLowStockThreshold } from '@/lib/stock'
 import { Button, Input, Modal, PageLoading, Segmented } from '@/components/ui'
 import { formatNaira } from '@/lib/currency'
 import { query, transaction, run } from '@/lib/db'
@@ -21,6 +22,7 @@ type VariantRow = {
 }
 
 export function NewSalePage() {
+  const lowStockThreshold = useLowStockThreshold()
   const { business, user, isOffline } = useAuthStore()
   const navigate = useNavigate()
   const [products, setProducts] = useState<Product[]>([])
@@ -1338,7 +1340,7 @@ export function NewSalePage() {
                               {sizes.map((variant) => {
                                 const qty = Number(variant.quantity || 0)
                                 const empty = qty <= 0
-                                const low = qty > 0 && qty <= 2
+                                const low = isRunningLow(qty, lowStockThreshold)
                                 const inTicket = cart.some((item) => item.variant_id === variant.variant_id)
                                 return (
                                   <button
@@ -1405,7 +1407,7 @@ export function NewSalePage() {
                         <p className="font-medium text-ink-600">{set.name}</p>
                         {set.engine_name && <p className="mt-0.5 text-[12px] text-paper-500">{set.engine_name}</p>}
                       </td>
-                      <td className={`fig ${available > 0 && available <= 2 ? 'font-semibold text-amber-600' : 'text-paper-600'}`}>{available}</td>
+                      <td className={`fig ${isRunningLow(available, lowStockThreshold) ? 'font-semibold text-amber-600' : 'text-paper-600'}`}>{available}</td>
                       <td className="fig font-medium text-ink-600">{formatNaira(set.price)}</td>
                       <td className="!pr-0 text-right">
                         <Button size="sm" variant="secondary" disabled={empty} onClick={() => addSetToCart(set)}>

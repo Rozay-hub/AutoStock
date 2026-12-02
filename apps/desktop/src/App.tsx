@@ -1,4 +1,5 @@
 import { Component, useEffect, useState } from 'react'
+import { BrandLockup } from '@/components/ui/BrandMark'
 import type { ErrorInfo, ReactNode } from 'react'
 import { BrowserRouter, HashRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
@@ -93,10 +94,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 function LoadingScreen() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-surface-base">
-      <div className="flex items-center gap-2.5">
-        <span className="flex h-7 w-7 animate-pulse items-center justify-center rounded-[3px] bg-ink-600 font-mono text-[13px] font-semibold text-amber-400">A</span>
-        <span className="display text-[19px] font-bold uppercase tracking-[0.03em] text-ink-600">AutoStock</span>
-      </div>
+      <BrandLockup size={26} className="animate-pulse" />
     </div>
   )
 }

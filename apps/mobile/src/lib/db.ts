@@ -491,6 +491,9 @@ export function ensureSchema(): void {
   if (!columnExists('businesses', 'backup_nag_snooze_until')) {
     db.runSync('ALTER TABLE businesses ADD COLUMN backup_nag_snooze_until TEXT');
   }
+  if (!columnExists('businesses', 'low_stock_threshold')) {
+    db.runSync('ALTER TABLE businesses ADD COLUMN low_stock_threshold INTEGER DEFAULT 2');
+  }
 
   // Local settings table for app-level preferences
   db.execSync(`
@@ -1327,4 +1330,18 @@ export function generateUUID(): string {
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
+}
+
+/** The shop's running-low level: a size with this many or fewer (but more than zero) is running low. */
+export function getLowStockThreshold(businessId: string | null | undefined): number {
+  if (!businessId) return 2;
+  const row = getOne<{ t: number | null }>('SELECT low_stock_threshold AS t FROM businesses WHERE id = ?', [businessId]);
+  const n = Number(row?.t);
+  return Number.isFinite(n) && n >= 1 ? Math.min(9999, Math.round(n)) : 2;
+}
+
+export function runningLowRange(threshold: number): string {
+  if (threshold <= 1) return '1 left';
+  if (threshold === 2) return '1 or 2 left';
+  return `${threshold} or fewer left`;
 }

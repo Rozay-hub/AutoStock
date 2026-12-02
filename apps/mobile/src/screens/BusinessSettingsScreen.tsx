@@ -3,7 +3,7 @@ import {
   View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, Switch, useWindowDimensions,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
-import { query, run, getOne } from '../lib/db';
+import { query, run, getOne, getLowStockThreshold, runningLowRange } from '../lib/db';
 import { emitBusinessUpdated, emitPaymentDetailsUpdated, emitSettingsUpdated } from '../lib/sync-events';
 
 interface BusinessData {
@@ -28,6 +28,8 @@ export function BusinessSettingsScreen() {
   const [payment, setPayment] = useState<PaymentDetailsData>({ bank_name: '', account_number: '', account_name: '' });
   const [saving, setSaving] = useState(false);
   const [allowOversell, setAllowOversell] = useState(false);
+  const [savedLowStock, setSavedLowStock] = useState(2);
+  const [lowStockDraft, setLowStockDraft] = useState('2');
   const [initialBusiness, setInitialBusiness] = useState<BusinessData>({ name: '', address_street: '', phone: '', email: '' });
   const [initialPayment, setInitialPayment] = useState<PaymentDetailsData>({ bank_name: '', account_number: '', account_name: '' });
 
@@ -41,6 +43,9 @@ export function BusinessSettingsScreen() {
     );
     if (biz) {
       setAllowOversell(biz.allow_oversell === 1);
+      const level = getLowStockThreshold(businessId);
+      setSavedLowStock(level);
+      setLowStockDraft(String(level));
     }
     if (biz) {
       const nextBusiness = {
@@ -270,6 +275,42 @@ export function BusinessSettingsScreen() {
             trackColor={{ false: '#CBC8C1', true: '#CBC8C1' }}
             thumbColor={allowOversell ? '#151513' : '#f4f3f4'}
           />
+        </View>
+      </View>
+
+      <Text style={styles.sectionTitle}>RUNNING LOW</Text>
+      <View style={styles.card}>
+        <View style={styles.fieldGroup}>
+          <Text style={styles.fieldLabel}>Running low at</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <TextInput
+              style={[styles.input, { width: 96, textAlign: 'right' }]}
+              value={lowStockDraft}
+              onChangeText={(t) => setLowStockDraft(t.replace(/[^0-9]/g, ''))}
+              keyboardType="number-pad"
+              maxLength={4}
+              accessibilityLabel="Running low at, pieces or fewer"
+            />
+            <Text style={{ fontSize: 14, color: '#57544F' }}>pieces or fewer</Text>
+          </View>
+          <Text style={{ fontSize: 12, color: '#75726C', marginTop: 6 }}>
+            A size with {runningLowRange(Number(lowStockDraft) >= 1 ? Number(lowStockDraft) : 2)} shows as running low on every device in the shop.
+          </Text>
+          <TouchableOpacity
+            style={[styles.saveBtn, { marginTop: 12 }, !(Number(lowStockDraft) >= 1 && Number(lowStockDraft) !== savedLowStock) && { opacity: 0.45 }]}
+            disabled={!(Number(lowStockDraft) >= 1 && Number(lowStockDraft) !== savedLowStock)}
+            onPress={() => {
+              if (!businessId) return;
+              const value = Math.round(Number(lowStockDraft));
+              run('UPDATE businesses SET low_stock_threshold = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [value, businessId]);
+              emitSettingsUpdated({ businessId, lowStockThreshold: value });
+              setSavedLowStock(value);
+              Alert.alert('Saved', `Sizes with ${runningLowRange(value)} now show as running low.`);
+            }}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.saveBtnText}>Save running-low level</Text>
+          </TouchableOpacity>
         </View>
       </View>
 

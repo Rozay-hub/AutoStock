@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { BrandLockup } from '@/components/ui/BrandMark'
 import { useNavigate } from 'react-router-dom'
 import { Button, Input } from '@/components/ui'
 import { EnginePickerModal } from '@/components/EnginePickerModal'
@@ -340,10 +341,7 @@ export function OnboardingWizard() {
   return (
     <div className="grid min-h-screen bg-surface-base lg:grid-cols-[280px_1fr]">
       <aside className="hidden border-r border-border bg-surface-nav px-6 py-8 lg:block">
-        <div className="flex items-center gap-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-[3px] bg-ink-600 font-mono text-[12px] font-semibold text-amber-400">A</span>
-          <span className="display text-[17px] font-bold uppercase tracking-[0.02em] text-ink-600">AutoStock</span>
-        </div>
+        <BrandLockup size={22} />
         <p className="mt-10 text-[13px] text-paper-500">Setting up {business?.name || 'your shop'}</p>
         <ol className="mt-3 space-y-1">
           {STEP_TITLES.map((title, i) => (

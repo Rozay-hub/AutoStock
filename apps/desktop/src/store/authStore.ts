@@ -44,31 +44,17 @@ async function upsertLocalUserAndBusiness(profile: any, businessNameHint?: strin
     [profile.id, profile.business_id, profile.full_name, profile.email, profile.phone, profile.id, profile.role, profile.id]
   )
 
+  // Create the business row if this computer has never seen it. Never REPLACE it: that
+  // deletes the row and silently resets settings such as allow_oversell, the
+  // running-low level and onboarding_complete back to their defaults.
   await run(
-    `INSERT OR REPLACE INTO businesses (id, name, address_street, address_city, address_state, phone, email, logo_path, created_at, updated_at)
-     VALUES (
-       ?,
-       COALESCE((SELECT name FROM businesses WHERE id = ?), ?),
-       (SELECT address_street FROM businesses WHERE id = ?),
-       (SELECT address_city FROM businesses WHERE id = ?),
-       (SELECT address_state FROM businesses WHERE id = ?),
-       COALESCE((SELECT phone FROM businesses WHERE id = ?), ?),
-       COALESCE((SELECT email FROM businesses WHERE id = ?), ?),
-       (SELECT logo_path FROM businesses WHERE id = ?),
-       COALESCE((SELECT created_at FROM businesses WHERE id = ?), CURRENT_TIMESTAMP),
-       CURRENT_TIMESTAMP
-     )`,
+    `INSERT OR IGNORE INTO businesses (id, name, phone, email, created_at, updated_at)
+     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
     [
       profile.business_id,
-      profile.business_id,
       businessNameHint || `${profile.full_name}'s Business`,
-      profile.business_id,
-      profile.business_id,
-      profile.business_id,
-      profile.business_id, profile.phone || null,
-      profile.business_id, profile.email || null,
-      profile.business_id,
-      profile.business_id,
+      profile.phone || null,
+      profile.email || null,
     ]
   )
 

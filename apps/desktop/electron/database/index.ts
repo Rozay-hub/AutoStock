@@ -311,6 +311,7 @@ function runMigrations(): void {
   applyMigrationIfNeeded('026_onboarding_settings', applyMigration026)
   applyMigrationIfNeeded('027_sync_outbox_reversals', applyMigration027)
   applyMigrationIfNeeded('028_widen_products_type_check', applyMigration028)
+  applyMigrationIfNeeded('029_low_stock_threshold', applyMigration029)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -1815,6 +1816,13 @@ function applyMigration027(): void {
 // a hard error here the way it did on mobile, but it's still real schema corruption —
 // hence the same safe ordering as the mobile fix, plus a foreign_key_check as a cheap
 // safety net that costs nothing even with enforcement off.
+function applyMigration029(): void {
+  if (!db) return
+  if (!columnExists('businesses', 'low_stock_threshold')) {
+    db.run('ALTER TABLE businesses ADD COLUMN low_stock_threshold INTEGER DEFAULT 2')
+  }
+}
+
 function applyMigration028(): void {
   if (!db) return
 

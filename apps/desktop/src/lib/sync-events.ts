@@ -590,11 +590,13 @@ export async function emitPaymentDetailsUpdated(params: {
 export async function emitSettingsUpdated(params: {
   businessId: string
   allowOversell?: boolean
+  lowStockThreshold?: number
   updatedAt?: string
 }): Promise<void> {
   await emitEvent('SETTINGS_UPDATED', {
     business_id: params.businessId,
     allow_oversell: params.allowOversell,
+    low_stock_threshold: params.lowStockThreshold,
     updated_at: params.updatedAt || new Date().toISOString(),
   })
 }

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform, useWindowDimensions,
+  ActivityIndicator, Alert, KeyboardAvoidingView, Platform, useWindowDimensions, Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
@@ -41,7 +41,7 @@ export function LoginScreen({ navigation }: any) {
             {/* Logo area */}
             <View style={styles.logoArea}>
               <View style={styles.logoBadge}>
-                <Text style={styles.logoIcon}>A</Text>
+                <Image source={require('../../assets/mark-white.png')} style={styles.logoMark} resizeMode="contain" accessibilityLabel="AutoStock" />
               </View>
               <Text style={styles.title}>AutoStock</Text>
               <Text style={styles.subtitle}>Stock, sales and credit for the parts counter</Text>
@@ -151,7 +151,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center', alignItems: 'center',
     marginBottom: 14,
   },
-  logoIcon: { fontSize: 20, fontWeight: '700', color: '#E39A25' },
+  logoMark: { width: 27, height: 24 },
   title: { fontSize: 26, fontWeight: '800', color: '#151513', letterSpacing: 0.5, textTransform: 'uppercase' },
   subtitle: { fontSize: 14, color: '#75726C', marginTop: 4 },
   errorBanner: {

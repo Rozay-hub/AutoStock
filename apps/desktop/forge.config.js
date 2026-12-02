@@ -4,6 +4,8 @@ const fs = require('fs');
 module.exports = {
   packagerConfig: {
     name: 'AutoStock',
+    // assets/icon.ico on Windows (the exe and taskbar); masters live in /brand
+    icon: path.join(__dirname, 'assets', 'icon'),
     asar: false,
     // npm workspaces hoist everything to the root node_modules, which the
     // packager's prune step can't follow (it fails on @autostock/core).
@@ -67,6 +69,7 @@ module.exports = {
         authors: 'AutoStock',
         description: 'AutoStock - Inventory & Sales Management',
         setupExe: 'AutoStock-Setup.exe',
+        setupIcon: path.join(__dirname, 'assets', 'icon.ico'),
       },
     },
   ],

@@ -8,7 +8,7 @@ import { VariantMatrix, type VariantMatrixRow } from '../components/VariantMatri
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
-import { query, run, generateUUID } from '../lib/db';
+import { query, run, generateUUID, getLowStockThreshold } from '../lib/db';
 import { formatNaira } from '../lib/currency';
 import { emitProductCreated, emitProductUpdated, emitInventoryMovement, emitProductVariantCreated, emitProductVariantUpdated } from '../lib/sync-events';
 import { syncNow } from '../lib/sync-engine';
@@ -37,6 +37,7 @@ const DEFAULT_VARIANT_LABELS: Array<{ label: string; numeric: number | null }> =
 
 export function ProductsScreen() {
   const { businessId, user } = useAuth();
+  const lowStockThreshold = getLowStockThreshold(businessId);
   const isOwner = user?.role === 'owner';
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState('');
@@ -280,7 +281,7 @@ export function ProductsScreen() {
   const getStockColor = (qty: number) => {
     if (qty < 0) return '#B23A24';
     if (qty === 0) return '#75726C';
-    if (qty <= 5) return '#D97F06';
+    if (qty <= lowStockThreshold) return '#D97F06';
     return '#2F6529';
   };
 
@@ -453,7 +454,7 @@ export function ProductsScreen() {
             <View style={styles.stockArea}>
               <Text style={[styles.stockQty, { color: getStockColor(item.quantity) }]}>{item.quantity}</Text>
               <Text style={styles.stockLabel}>in stock</Text>
-              {item.quantity <= 5 && item.quantity >= 0 && (
+              {item.quantity > 0 && item.quantity <= lowStockThreshold && (
                 <View style={styles.lowBadge}>
                   <Text style={styles.lowBadgeText}>LOW</Text>
                 </View>

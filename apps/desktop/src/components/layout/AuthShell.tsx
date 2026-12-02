@@ -1,4 +1,5 @@
 import React from 'react'
+import { BrandLockup } from '@/components/ui/BrandMark'
 
 /**
  * Sign-in / sign-up frame. Left: a dark counter-ledger panel that says what AutoStock does in plain words.
@@ -8,10 +9,7 @@ export function AuthShell({ title, intro, children }: { title: string; intro?: R
   return (
     <div className="grid min-h-screen bg-surface-panel lg:grid-cols-[minmax(380px,5fr)_7fr]">
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-ink-600 px-12 py-12 text-paper-200 lg:flex">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-7 w-7 items-center justify-center rounded-[3px] bg-amber-500 font-mono text-[13px] font-semibold text-ink-600">A</span>
-          <span className="display text-[19px] font-bold uppercase tracking-[0.03em] text-paper-50">AutoStock</span>
-        </div>
+        <BrandLockup size={26} tone="paper" />
 
         <div>
           <p className="display max-w-[15ch] text-[44px] font-semibold leading-[1.02] tracking-[-0.02em] text-paper-50">
@@ -32,10 +30,7 @@ export function AuthShell({ title, intro, children }: { title: string; intro?: R
 
       <main className="flex items-center px-6 py-12 sm:px-12 lg:px-20">
         <div className="w-full max-w-[400px]">
-          <div className="mb-8 flex items-center gap-2 lg:hidden">
-            <span className="flex h-6 w-6 items-center justify-center rounded-[3px] bg-ink-600 font-mono text-[12px] font-semibold text-amber-400">A</span>
-            <span className="display text-[17px] font-bold uppercase tracking-[0.02em] text-ink-600">AutoStock</span>
-          </div>
+          <BrandLockup size={22} className="mb-8 lg:hidden" />
           <h1 className="display text-[32px] font-semibold leading-[1.05] text-ink-600">{title}</h1>
           {intro && <p className="mt-2 text-[14px] leading-relaxed text-paper-600">{intro}</p>}
           <div className="mt-8">{children}</div>

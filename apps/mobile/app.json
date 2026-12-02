@@ -6,7 +6,9 @@
     "orientation": "default",
     "userInterfaceStyle": "light",
     "splash": {
-      "backgroundColor": "#0b6ef9"
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#151513"
     },
     "assetBundlePatterns": [
       "**/*"
@@ -17,7 +19,8 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0b6ef9"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#151513"
       },
       "package": "com.autostock.mobile",
       "resizeableActivity": true,
@@ -34,6 +37,7 @@
         "projectId": "6358f99a-33f3-41bb-850b-67d1269450bf"
       }
     },
-    "owner": "rozay523"
+    "owner": "rozay523",
+    "icon": "./assets/icon.png"
   }
 }

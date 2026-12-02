@@ -4850,6 +4850,13 @@ function applySettingsUpdated(p: any): void {
       [p.allow_oversell ? 1 : 0, p.updated_at || null, p.business_id]
     );
   }
+  const threshold = Number(p.low_stock_threshold);
+  if (p.low_stock_threshold !== undefined && Number.isFinite(threshold) && threshold >= 1) {
+    run(
+      'UPDATE businesses SET low_stock_threshold = ?, updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ?',
+      [Math.round(threshold), p.updated_at || null, p.business_id]
+    );
+  }
 }
 
 function applyEngineTypeCreated(p: any): void {

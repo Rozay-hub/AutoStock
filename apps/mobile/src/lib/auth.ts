@@ -112,7 +112,8 @@ export async function registerOwnerOnline(params: {
   const simpleHash = await hashPassword(params.password);
 
   // Create business + user locally
-  run('INSERT OR REPLACE INTO businesses (id, name) VALUES (?, ?)',
+  // Upsert, never REPLACE: REPLACE deletes the row and resets the shop's settings.
+  run('INSERT INTO businesses (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name',
     [data.user_profile.business_id, params.businessName]);
   ensureDefaultVariantLabelsForBusiness(data.user_profile.business_id);
   run('INSERT OR REPLACE INTO users (id, business_id, full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -168,7 +169,8 @@ export async function registerEmployeeOnline(params: {
 
   const simpleHash = await hashPassword(params.password);
 
-  run('INSERT OR REPLACE INTO businesses (id, name) VALUES (?, ?)',
+  // Upsert, never REPLACE: REPLACE deletes the row and resets the shop's settings.
+  run('INSERT INTO businesses (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name',
     [data.user_profile.business_id, data.business_name || 'My Business']);
   ensureDefaultVariantLabelsForBusiness(data.user_profile.business_id);
   run('INSERT OR REPLACE INTO users (id, business_id, full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?, ?, ?)',

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView,
-  Alert, KeyboardAvoidingView, Platform, ActivityIndicator, useWindowDimensions,
+  Alert, KeyboardAvoidingView, Platform, ActivityIndicator, useWindowDimensions, Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
@@ -252,7 +252,7 @@ export function OnboardingWizardScreen({ onComplete }: any) {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.brandRow}>
-            <View style={styles.brandMark}><Text style={styles.brandMarkText}>A</Text></View>
+            <Image source={require('../../assets/mark-ink.png')} style={styles.brandMarkImage} resizeMode="contain" accessibilityLabel="AutoStock" />
             <Text style={styles.brand}>AUTOSTOCK</Text>
           </View>
           {step > 0 && (
@@ -279,8 +279,7 @@ const styles = StyleSheet.create({
   scrollContent: { padding: 20, paddingBottom: 40 },
   scrollContentTablet: { alignItems: 'center', paddingHorizontal: 40 },
   brandRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 16 },
-  brandMark: { width: 22, height: 22, borderRadius: 3, backgroundColor: colorTokens.textPrimary, alignItems: 'center', justifyContent: 'center' },
-  brandMarkText: { color: '#E8A33A', fontWeight: '700', fontSize: 12 },
+  brandMarkImage: { width: 25, height: 22 },
   brand: { fontSize: 16, fontWeight: '700', letterSpacing: 0.5, color: colorTokens.textPrimary },
   card: { backgroundColor: '#fff', borderRadius: 4, padding: 20, borderWidth: 1, borderColor: colorTokens.borderDefault },
   cardTablet: { width: '100%', maxWidth: 600, alignSelf: 'center' },

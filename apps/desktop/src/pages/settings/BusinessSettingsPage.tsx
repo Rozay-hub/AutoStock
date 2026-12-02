@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { normalizeLowStockThreshold, runningLowRange } from '@/lib/stock'
 import { Button, Card, Input } from '@/components/ui'
 import { run, query } from '@/lib/db'
 import { useAuthStore } from '@/store/authStore'
@@ -27,6 +28,31 @@ export function BusinessSettingsPage() {
   const [saving, setSaving] = useState(false)
   const [allowOversell, setAllowOversell] = useState(false)
   const [oversellLoading, setOversellLoading] = useState(false)
+  const savedThreshold = normalizeLowStockThreshold(business?.low_stock_threshold)
+  const [lowStockDraft, setLowStockDraft] = useState(String(savedThreshold))
+  const [lowStockSaving, setLowStockSaving] = useState(false)
+  const [lowStockMessage, setLowStockMessage] = useState('')
+  useEffect(() => { setLowStockDraft(String(savedThreshold)) }, [savedThreshold])
+  const lowStockValue = Math.round(Number(lowStockDraft))
+  const lowStockValid = Number.isFinite(lowStockValue) && lowStockValue >= 1 && lowStockValue <= 9999
+  const lowStockChanged = lowStockValid && lowStockValue !== savedThreshold
+
+  const saveLowStockThreshold = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!business || !lowStockChanged) return
+    setLowStockSaving(true)
+    setLowStockMessage('')
+    try {
+      await run('UPDATE businesses SET low_stock_threshold = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [lowStockValue, business.id])
+      await emitSettingsUpdated({ businessId: business.id, lowStockThreshold: lowStockValue })
+      await refreshUser()
+      setLowStockMessage(`Saved. Sizes with ${runningLowRange(lowStockValue)} now show as running low.`)
+    } catch (err: any) {
+      setLowStockMessage(`Could not save: ${err?.message || 'unknown error'}`)
+    } finally {
+      setLowStockSaving(false)
+    }
+  }
   const isDirty = JSON.stringify(formData) !== JSON.stringify(initialData)
 
   useEffect(() => {
@@ -168,6 +194,39 @@ export function BusinessSettingsPage() {
             </span>
           </label>
         </div>
+      </Card>
+
+      <Card>
+        <form className="max-w-lg" onSubmit={saveLowStockThreshold}>
+          <h2 className="text-[15px] font-semibold text-ink-600">Running low</h2>
+          <p className="mt-1 text-sm text-gray-500">
+            When a size gets down to this many pieces, it shows under Running low on Today, in amber on the sale screen, and under the Low filter on Parts. Every device in the shop uses the same number.
+          </p>
+          <div className="mt-3 flex items-end gap-3">
+            <label className="block">
+              <span className="label">Running low at</span>
+              <div className="mt-1.5 flex items-center gap-2">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={9999}
+                  step={1}
+                  value={lowStockDraft}
+                  onChange={(e) => { setLowStockDraft(e.target.value); setLowStockMessage('') }}
+                  className="num h-9 w-24 rounded-md border border-border-strong bg-surface-panel px-3 text-[14px] text-ink-600"
+                  aria-describedby="low-stock-hint"
+                />
+                <span className="text-sm text-paper-600">pieces or fewer</span>
+              </div>
+            </label>
+            <Button type="submit" size="sm" disabled={!lowStockChanged} loading={lowStockSaving}>Save</Button>
+          </div>
+          <p id="low-stock-hint" className="mt-2 text-[12.5px] text-paper-500">
+            {lowStockValid ? `A size with ${runningLowRange(lowStockValue)} counts as running low. Sold-out sizes are listed separately.` : 'Enter a whole number from 1 up.'}
+          </p>
+          {lowStockMessage && <p className="mt-2 text-sm text-paper-700">{lowStockMessage}</p>}
+        </form>
       </Card>
 
     </div>

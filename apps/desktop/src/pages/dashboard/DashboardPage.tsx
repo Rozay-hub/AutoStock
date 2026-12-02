@@ -5,7 +5,7 @@ import { formatNaira, formatQuantity } from '@/lib/currency'
 import { query } from '@/lib/db'
 import { getDashboardStats } from '@/lib/read-model'
 import { useAuthStore } from '@/store/authStore'
-import type { Product } from '@/types'
+import { runningLowRange, useLowStockThreshold } from '@/lib/stock'
 
 export function DashboardPage() {
   const { business, user } = useAuthStore()
@@ -49,6 +49,7 @@ export function DashboardPage() {
   const [todayProfit, setTodayProfit] = useState(0)
   const [owedTotal, setOwedTotal] = useState(0)
   const [outOfStockSizes, setOutOfStockSizes] = useState(0)
+  const lowStockThreshold = useLowStockThreshold()
   const [runningLow, setRunningLow] = useState<Array<{ product_id: string; name: string; label: string; qty: number }>>([])
 
   const loadDashboardData = useCallback(async () => {
@@ -61,10 +62,10 @@ export function DashboardPage() {
            FROM product_variants v
            JOIN products p ON p.id = v.product_id
            WHERE v.business_id = ? AND COALESCE(v.is_active, 1) = 1 AND p.is_active = 1
-             AND ${sizeStock} BETWEEN 1 AND 2
+             AND ${sizeStock} BETWEEN 1 AND ?
            ORDER BY qty ASC, p.name ASC
            LIMIT 8`,
-          [business.id]
+          [business.id, lowStockThreshold]
         ).catch(() => []),
         query<{ count: number }>(
           `SELECT COUNT(*) AS count
@@ -84,21 +85,10 @@ export function DashboardPage() {
       setOutOfStockSizes(Number(outCount[0]?.count || 0))
       setOwedTotal(Number(owed[0]?.total || 0))
 
-      const [dashboardStats, lowStockRows, productCountRows, lowStockCountRows] = await Promise.all([
+      const [dashboardStats, productCountRows] = await Promise.all([
         getDashboardStats(business.id),
-        query<Product>(
-          `SELECT * FROM products
-           WHERE business_id = ? AND is_active = 1 AND quantity < 50
-           ORDER BY quantity ASC
-           LIMIT 10`,
-          [business.id]
-        ),
         query<{ count: number }>(
           `SELECT COUNT(*) as count FROM products WHERE business_id = ? AND is_active = 1`,
-          [business.id]
-        ),
-        query<{ count: number }>(
-          `SELECT COUNT(*) as count FROM products WHERE business_id = ? AND is_active = 1 AND quantity < 50`,
           [business.id]
         ),
       ])
@@ -130,11 +120,10 @@ export function DashboardPage() {
         avgOrderValue: monthSalesCount > 0 ? monthRevenue / monthSalesCount : 0,
         topProducts: dashboardStats.topProductsMonth || [],
       })
-      void lowStockRows
       setInventoryStats({
         totalStock: Number(dashboardStats.inventory?.totalQty ?? 0),
         productCount: productCountRows[0]?.count || 0,
-        lowStockCount: lowStockCountRows[0]?.count || 0,
+        lowStockCount: lowSizes.length,
       })
       setEmployeeBreakdown(dashboardStats.employeeBreakdown || [])
       setNegativeStockCount(Number(dashboardStats.inventory?.negativeVariants ?? 0))
@@ -153,7 +142,7 @@ export function DashboardPage() {
     } finally {
       setLoading(false)
     }
-  }, [business])
+  }, [business, lowStockThreshold])
 
   useEffect(() => {
     loadDashboardData()
@@ -309,9 +298,9 @@ export function DashboardPage() {
         </section>
 
         <section>
-          <SectionHeading title="Running low" meta="1 or 2 left" action={<Link to="/inventory/products" className="text-paper-600 hover:text-ink-600 hover:underline">All parts</Link>} />
+          <SectionHeading title="Running low" meta={runningLowRange(lowStockThreshold)} action={<Link to="/inventory/products" className="text-paper-600 hover:text-ink-600 hover:underline">All parts</Link>} />
           {runningLow.length === 0 ? (
-            <Empty>No sizes are down to their last two.</Empty>
+            <Empty>{lowStockThreshold <= 1 ? 'No sizes are down to their last one.' : `No sizes are down to ${lowStockThreshold} or fewer.`}</Empty>
           ) : (
             <table className="ledger">
               <thead>

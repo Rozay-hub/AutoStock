@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import * as SecureStore from 'expo-secure-store';
 import { useAuth } from '../context/AuthContext';
-import { query, transact, generateUUID, ensureProductVariantsForProduct } from '../lib/db';
+import { query, transact, generateUUID, ensureProductVariantsForProduct, getLowStockThreshold } from '../lib/db';
 import { getCustomerBalance, getStockOnHand } from '../lib/read-model';
 import { formatNaira } from '../lib/currency';
 import { emitSaleCreated, emitInventoryMovement, emitCustomerCreated } from '../lib/sync-events';
@@ -81,6 +81,7 @@ type PickerMode = 'product' | 'set';
 
 export function NewSaleScreen({ navigation }: any) {
   const { businessId, user, isOffline } = useAuth();
+  const lowStockThreshold = getLowStockThreshold(businessId);
   const isOwner = user?.role === 'owner';
   const [products, setProducts] = useState<Product[]>([]);
   const [sets, setSets] = useState<SetRow[]>([]);
@@ -1034,7 +1035,7 @@ export function NewSaleScreen({ navigation }: any) {
                   })
                 );
                 const isZeroStock = !Number.isFinite(availableEstimate) || availableEstimate <= 0;
-                const isLowStock = availableEstimate > 0 && availableEstimate <= 2;
+                const isLowStock = availableEstimate > 0 && availableEstimate <= lowStockThreshold;
                 return (
                   <TouchableOpacity
                     key={setItem.id}

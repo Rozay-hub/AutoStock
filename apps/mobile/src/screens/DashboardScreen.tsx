@@ -5,7 +5,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
-import { getOne } from '../lib/db';
+import { getOne, getLowStockThreshold } from '../lib/db';
 import { getDashboardStats } from '../lib/read-model';
 import { formatNaira } from '../lib/currency';
 import { syncNow, getSyncStatus, type SyncStatus } from '../lib/sync-engine';
@@ -39,7 +39,13 @@ export function DashboardScreen({ navigation }: any) {
     const pcRow = getOne<{ c: number }>('SELECT COUNT(*) as c FROM products WHERE business_id = ? AND is_active = 1', [businessId]);
     setProductCount(pcRow?.c ?? 0);
 
-    const lsRow = getOne<{ c: number }>('SELECT COUNT(*) as c FROM products WHERE business_id = ? AND is_active = 1 AND quantity < 50 AND quantity >= 0', [businessId]);
+    // Sizes (not whole parts) at or under the shop's running-low level, same rule as the desktop.
+    const lsRow = getOne<{ c: number }>(
+      `SELECT COUNT(*) as c FROM product_variants v JOIN products p ON p.id = v.product_id
+       WHERE v.business_id = ? AND COALESCE(v.is_active, 1) = 1 AND p.is_active = 1
+         AND COALESCE(v.quantity, 0) BETWEEN 1 AND ?`,
+      [businessId, getLowStockThreshold(businessId)]
+    );
     setLowStock(lsRow?.c ?? 0);
     setNegativeStock(Number(stats.inventory?.negativeVariants ?? 0));
     setOutstandingCreditCustomers(Number(stats.inventory?.outstandingCreditCustomers ?? 0));
@@ -140,7 +146,7 @@ export function DashboardScreen({ navigation }: any) {
         {lowStock > 0 && (
           <TouchableOpacity style={styles.ledgerRow} onPress={() => navigation.navigate('Products')} activeOpacity={0.6}>
             <View style={[styles.dot, { backgroundColor: colorTokens.signal }]} />
-            <Text style={styles.ledgerText}><Text style={styles.ledgerStrong}>{lowStock}</Text> {lowStock === 1 ? 'part is' : 'parts are'} running low</Text>
+            <Text style={styles.ledgerText}><Text style={styles.ledgerStrong}>{lowStock}</Text> {lowStock === 1 ? 'size is' : 'sizes are'} running low</Text>
             <Ionicons name="chevron-forward" size={16} color={colorTokens.textDim} />
           </TouchableOpacity>
         )}

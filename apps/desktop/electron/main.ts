@@ -164,6 +164,7 @@ function setUpDisplayZoom(win: typeof BrowserWindow.prototype): void {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
+    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
     width: 1280,
     height: 800,
     minWidth: 800,
@@ -173,7 +174,6 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
-    icon: path.join(__dirname, '../public/icon.ico'),
     show: false,
   })
 
@@ -207,6 +207,11 @@ function createWindow() {
   })
 
   setUpDisplayZoom(mainWindow)
+
+  // In dev on a Mac the dock would show Electron's own icon; show ours.
+  if (process.platform === 'darwin' && app.dock && !app.isPackaged) {
+    try { app.dock.setIcon(path.join(__dirname, '..', 'assets', 'icon.png')) } catch {}
+  }
 
   // Trigger sync on window focus
   mainWindow.on('focus', () => {

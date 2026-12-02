@@ -23,6 +23,8 @@ export interface Business {
   phone: string | null
   email: string | null
   logo_path: string | null
+  /** Sizes with this many or fewer (but more than zero) count as running low. Default 2. */
+  low_stock_threshold?: number | null
   created_at: string
 }
 

@@ -274,6 +274,8 @@ export interface InventoryResetAppliedPayload {
 export interface SettingsUpdatedPayload {
   business_id: string;
   allow_oversell?: boolean;
+  /** A size counts as running low at this many pieces or fewer (but more than zero). */
+  low_stock_threshold?: number;
   updated_at: string;
 }
 

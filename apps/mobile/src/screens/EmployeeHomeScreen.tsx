@@ -9,7 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { getSyncStatus, syncNow, type SyncStatus } from '../lib/sync-engine';
 import { colorTokens, typographyTokens } from '../theme/tokens';
 import { formatNaira } from '@autostock/core';
-import { query } from '../lib/db';
+import { query, getLowStockThreshold } from '../lib/db';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -81,8 +81,10 @@ export function EmployeeHomeScreen({ navigation }: any) {
       let lowStockCount = 0;
       if (businessId) {
         const lowStockRows = await query<{ count: number }>(
-          'SELECT COUNT(*) as count FROM products WHERE business_id = ? AND is_active = 1 AND quantity < 50 AND quantity >= 0',
-          [businessId]
+          `SELECT COUNT(*) as count FROM product_variants v JOIN products p ON p.id = v.product_id
+       WHERE v.business_id = ? AND COALESCE(v.is_active, 1) = 1 AND p.is_active = 1
+         AND COALESCE(v.quantity, 0) BETWEEN 1 AND ?`,
+          [businessId, getLowStockThreshold(businessId)]
         );
         lowStockCount = lowStockRows[0]?.count || 0;
       }
@@ -243,8 +245,8 @@ export function EmployeeHomeScreen({ navigation }: any) {
             <Ionicons name="warning-outline" size={18} color="#D97F06" />
           </View>
           <View style={styles.alertInfo}>
-            <Text style={styles.alertTitle}>{stats.lowStockCount} Low Stock Items</Text>
-            <Text style={styles.alertSub}>Tap to view affected products</Text>
+            <Text style={styles.alertTitle}>{stats.lowStockCount} {stats.lowStockCount === 1 ? 'size is' : 'sizes are'} running low</Text>
+            <Text style={styles.alertSub}>Tap to see which parts</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={colorTokens.textMuted} />
         </TouchableOpacity>

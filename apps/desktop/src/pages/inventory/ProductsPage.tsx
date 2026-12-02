@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { isRunningLow, runningLowRange, useLowStockThreshold } from '@/lib/stock'
 import { useSearchParams } from 'react-router-dom'
 import { Button, Empty, Input, Modal, PageHeader, PageLoading, Segmented, Select } from '@/components/ui'
 import { formatNaira, formatQuantity } from '@/lib/currency'
@@ -29,6 +30,7 @@ async function ensureCostPriceColumn() {
 }
 
 export function ProductsPage() {
+  const lowStockThreshold = useLowStockThreshold()
   const { business, user } = useAuthStore()
   const isOwner = useIsOwner()
   const [products, setProducts] = useState<Product[]>([])
@@ -106,7 +108,7 @@ export function ProductsPage() {
   }
   const isLow = (p: Product) => {
     const sizes = sizesOf(p)
-    return sizes.length > 0 ? sizes.some((s) => s.qty > 0 && s.qty <= 2) : p.quantity > 0 && p.quantity <= 2
+    return sizes.length > 0 ? sizes.some((s) => isRunningLow(s.qty, lowStockThreshold)) : isRunningLow(p.quantity, lowStockThreshold)
   }
   const filteredProducts = products.filter((p) => {
     if (!showInactive && !p.is_active) return false
@@ -214,7 +216,7 @@ export function ProductsPage() {
           onChange={setStockFilter}
           options={[
             { value: 'all', label: 'Any stock' },
-            { value: 'low', label: 'Low' },
+            { value: 'low', label: `Low (${runningLowRange(lowStockThreshold)})` },
             { value: 'out', label: 'Sold out' },
           ]}
         />
@@ -282,7 +284,7 @@ export function ProductsPage() {
                               className={`num inline-flex h-6 items-center gap-1.5 rounded-sm border px-1.5 text-[11.5px] ${
                                 size.qty <= 0
                                   ? 'border-dashed border-border-strong text-paper-400'
-                                  : size.qty <= 2
+                                  : size.qty <= lowStockThreshold
                                     ? 'border-amber-300 bg-amber-50 text-amber-800'
                                     : 'border-border text-paper-600'
                               }`}

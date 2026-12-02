@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
+import { BrandLockup } from '@/components/ui/BrandMark'
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore, useIsOwner } from '@/store/authStore'
 import { Button, useConfirm } from '@/components/ui'
@@ -764,10 +765,7 @@ export function AppLayout() {
       <div className="flex h-full">
         <aside className="no-print flex h-full w-[220px] shrink-0 flex-col border-r border-border bg-surface-nav">
           <div className="px-4 pb-4 pt-5">
-            <div className="flex items-center gap-2">
-              <span className="flex h-6 w-6 items-center justify-center rounded-[3px] bg-ink-600 font-mono text-[12px] font-semibold text-amber-400">A</span>
-              <span className="display text-[17px] font-bold uppercase tracking-[0.02em] text-ink-600">AutoStock</span>
-            </div>
+            <BrandLockup size={22} />
             <p className="mt-2 truncate text-[12.5px] text-paper-500" title={business?.name}>{business?.name}</p>
           </div>
 

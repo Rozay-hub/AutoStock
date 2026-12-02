@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useLowStockThreshold } from '@/lib/stock'
 import { Button, Empty, Input, Modal, PageHeader, Select, PageLoading } from '@/components/ui'
 import { query, transaction } from '@/lib/db'
 import { formatNaira } from '@/lib/currency'
@@ -13,6 +14,7 @@ type SelectedItem = {
 }
 
 export function SetsPage() {
+  const lowStockThreshold = useLowStockThreshold()
   const { business } = useAuthStore()
   const isOwner = useIsOwner()
   const [sets, setSets] = useState<ProductSet[]>([])
@@ -311,7 +313,7 @@ export function SetsPage() {
                         </div>
                       ))}
                     </td>
-                    <td className={`fig align-top font-semibold ${makeable <= 0 ? 'text-red-500' : makeable <= 2 ? 'text-amber-600' : 'text-ink-600'}`}>{makeable}</td>
+                    <td className={`fig align-top font-semibold ${makeable <= 0 ? 'text-red-500' : makeable <= lowStockThreshold ? 'text-amber-600' : 'text-ink-600'}`}>{makeable}</td>
                     <td className="fig align-top font-medium text-ink-600">{formatNaira(set.price)}</td>
                     {isOwner && (
                       <td className="!pr-0 text-right align-top">
