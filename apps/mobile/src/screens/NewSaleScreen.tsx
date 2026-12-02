@@ -91,8 +91,10 @@ export function NewSaleScreen({ navigation }: any) {
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [completing, setCompleting] = useState(false);
   const [search, setSearch] = useState('');
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const isTablet = width >= 768;
+  // Tablet held sideways: parts on the left, the ticket as a full-height panel on the right.
+  const wide = width >= 900 && width > height;
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerMode, setPickerMode] = useState<PickerMode>('product');
@@ -971,16 +973,17 @@ export function NewSaleScreen({ navigation }: any) {
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={[styles.container, wide && styles.containerWide]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 72 : 0}
     >
+      <View style={styles.flex1}>
       <View style={styles.topBar}>
         <View style={styles.searchRow}>
           <Ionicons name="search-outline" size={18} color={colorTokens.textMuted} style={styles.searchIconEl} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search engine or part, e.g. 1kz main"
+            placeholder="Find a part or engine, e.g. 1kz main"
             placeholderTextColor={colorTokens.textDim}
             value={search}
             onChangeText={setSearch}
@@ -993,7 +996,7 @@ export function NewSaleScreen({ navigation }: any) {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.content, wide && styles.contentWide]} keyboardShouldPersistTaps="handled">
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Parts</Text>
           <Text style={styles.sectionCount}>{filteredProducts.length}</Text>
@@ -1006,7 +1009,7 @@ export function NewSaleScreen({ navigation }: any) {
           )}
           {filteredProducts.map((product) => {
             const isZeroStock = product.quantity <= 0;
-            const isLowStock = product.quantity > 0 && product.quantity <= 5;
+            const isLowStock = product.quantity > 0 && product.quantity <= lowStockThreshold;
             return (
               <TouchableOpacity
                 key={product.id}
@@ -1063,8 +1066,9 @@ export function NewSaleScreen({ navigation }: any) {
           </>
         )}
       </ScrollView>
+      </View>
 
-      <View style={[styles.cart, keyboardOffset > 0 && cartLiftStyle]}>
+      <View style={[styles.cart, wide ? styles.cartWide : keyboardOffset > 0 && cartLiftStyle]}>
         <View style={styles.cartTitleRow}>
           <Text style={styles.cartTitle}>Ticket</Text>
           {cart.length > 0 && (
@@ -1074,9 +1078,9 @@ export function NewSaleScreen({ navigation }: any) {
           )}
         </View>
         {cart.length === 0 && (
-          <Text style={styles.cartEmpty}>Search for a part, then tap it to pick the size</Text>
+          <Text style={styles.cartEmpty}>Find a part, then tap it to pick the size</Text>
         )}
-        <ScrollView style={[styles.cartList, cart.length === 0 && { maxHeight: 0 }]} keyboardShouldPersistTaps="handled">
+        <ScrollView style={[styles.cartList, wide && styles.cartListWide, cart.length === 0 && !wide && { maxHeight: 0 }]} keyboardShouldPersistTaps="handled">
           {cart.map((item) => (
             <View
               key={item.id}
@@ -1151,7 +1155,7 @@ export function NewSaleScreen({ navigation }: any) {
 
         <TextInput
           style={styles.customerInput}
-          placeholder="Customer name (optional)"
+          placeholder={isCreditPayment ? "Customer name (needed for credit)" : "Customer name (optional)"}
           placeholderTextColor={colorTokens.textDim}
           value={customerName}
           onChangeText={setCustomerName}
@@ -1204,18 +1208,18 @@ export function NewSaleScreen({ navigation }: any) {
             )}
           </View>
         )}
-        <View style={styles.footer}>
-          <View>
+        <View style={[styles.footer, wide && styles.footerWide]}>
+          <View style={wide ? styles.totalRowWide : undefined}>
             <Text style={styles.totalLabel}>Total</Text>
             <Text style={[styles.totalValue, requiresCreditOverride && styles.totalValueDanger]}>{formatNaira(total)}</Text>
           </View>
           <TouchableOpacity
-            style={[styles.completeBtn, (requiresCreditOverride || creditNeedsCustomer) && styles.completeBtnDisabled]}
+            style={[styles.completeBtn, wide && styles.completeBtnWide, (requiresCreditOverride || creditNeedsCustomer) && styles.completeBtnDisabled]}
             onPress={completeSale}
             disabled={completing || cart.length === 0 || requiresCreditOverride || creditNeedsCustomer}
           >
             <Text style={styles.completeBtnText}>
-              {completing ? 'Saving…' : creditNeedsCustomer ? "Add the customer's name" : requiresCreditOverride ? 'Owner PIN needed' : saveOffline ? 'Save on this phone' : 'Complete sale'}
+              {completing ? 'Saving…' : creditNeedsCustomer ? 'Add customer name' : requiresCreditOverride ? 'Owner PIN needed' : saveOffline ? 'Save on this phone' : 'Complete sale'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1255,7 +1259,7 @@ export function NewSaleScreen({ navigation }: any) {
 
       <Modal visible={pickerOpen} transparent animationType="slide" onRequestClose={() => setPickerOpen(false)}>
         <KeyboardAvoidingView
-          style={styles.modalOverlay}
+          style={[styles.modalOverlay, isTablet && styles.modalOverlayCentered]}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           keyboardVerticalOffset={Platform.OS === 'ios' ? 24 : 0}
         >
@@ -1316,7 +1320,7 @@ export function NewSaleScreen({ navigation }: any) {
                   return newQ;
                 });
               }}>
-                <Text style={styles.qtyPillText}>-</Text>
+                <Text style={styles.qtyPillText}>−</Text>
               </TouchableOpacity>
               <TextInput
                 style={styles.qtyValueInput}
@@ -1440,6 +1444,14 @@ const styles = StyleSheet.create({
   cartBadgeText: { fontSize: 11, fontWeight: '800', color: '#fff' },
   cartEmpty: { fontSize: typographyTokens.meta, color: colorTokens.textDim, marginBottom: 8 },
   cartList: { maxHeight: 160 },
+  containerWide: { flexDirection: 'row' },
+  contentWide: { paddingBottom: 32 },
+  cartWide: {
+    position: 'relative', left: undefined, right: undefined, bottom: undefined,
+    width: 380, borderTopWidth: 0, borderLeftWidth: 1, borderLeftColor: colorTokens.borderDefault,
+    paddingHorizontal: 18, paddingTop: 16,
+  },
+  cartListWide: { maxHeight: 100000, flex: 1 },
   cartRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#F2F1EE', paddingVertical: 8, borderRadius: 4 },
   cartRowOversell: { backgroundColor: '#FDF5E6', borderWidth: 1, borderColor: '#EFB451', paddingHorizontal: 6 },
   flex1: { flex: 1 },
@@ -1449,7 +1461,7 @@ const styles = StyleSheet.create({
   priceInputGroup: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   priceLabel: { fontSize: 12, fontWeight: '600', color: colorTokens.textMuted },
   priceInput: {
-    minWidth: 70,
+    width: 96,
     textAlign: 'right',
     fontSize: 12,
     fontWeight: '700',
@@ -1485,7 +1497,10 @@ const styles = StyleSheet.create({
   creditWarningMeta: { fontSize: 12, color: '#97301D', marginTop: 3 },
   creditOverrideBtn: { marginTop: 8, backgroundColor: colorTokens.danger, borderRadius: 4, paddingVertical: 8, alignItems: 'center' },
   creditOverrideBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  footer: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  footer: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  footerWide: { flexDirection: 'column', alignItems: 'stretch', gap: 10 },
+  totalRowWide: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  completeBtnWide: { alignItems: 'center', minHeight: 52, justifyContent: 'center' },
   totalLabel: { fontSize: typographyTokens.meta, color: colorTokens.textMuted },
   totalValue: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary },
   totalValueDanger: { color: colorTokens.danger },
@@ -1514,7 +1529,8 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 640,
   },
-  modalBodyTablet: { maxWidth: 560 },
+  modalBodyTablet: { maxWidth: 560, width: '100%', alignSelf: 'center', borderRadius: 10 },
+  modalOverlayCentered: { justifyContent: 'center', padding: 24 },
   modalContent: { paddingBottom: 12 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: colorTokens.textPrimary },
   modalSubtitle: { marginTop: 10, fontSize: 11, color: '#57544F', fontWeight: '700', letterSpacing: 0.8 },
@@ -1541,7 +1557,7 @@ const styles = StyleSheet.create({
   setSummaryRow: { fontSize: 13, color: '#3D3B37', marginBottom: 4 },
   warningText: { marginTop: 4, color: '#8F5207', fontSize: 12, fontWeight: '700' },
   qtyPicker: { marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 14 },
-  qtyPill: { width: 44, height: 44, borderRadius: 6, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
+  qtyPill: { width: 48, height: 48, borderRadius: 6, backgroundColor: '#fff', borderWidth: 1, borderColor: colorTokens.borderStrong, alignItems: 'center', justifyContent: 'center' },
   qtyPillText: { fontSize: 22, fontWeight: '700', color: colorTokens.brandPrimary },
   qtyValue: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary },
   qtyValueInput: { fontSize: typographyTokens.displayTotal, fontWeight: '800', color: colorTokens.textPrimary, textAlign: 'center', minWidth: 50, borderBottomWidth: 2, borderBottomColor: colorTokens.brandPrimary, paddingVertical: 2 },

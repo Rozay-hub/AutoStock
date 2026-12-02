@@ -37,6 +37,7 @@ import { ChangePasswordScreen } from './src/screens/ChangePasswordScreen';
 import { BackupRestoreScreen } from './src/screens/BackupRestoreScreen';
 import { getApiUrl } from './src/lib/api';
 import { getSyncStatus, type SyncStatus } from './src/lib/sync-engine';
+import { AppTabBar } from './src/components/layout/AppTabBar';
 import { colorTokens, touchTokens, typographyTokens } from './src/theme/tokens';
 
 const Stack = createNativeStackNavigator();
@@ -176,8 +177,10 @@ function SyncTopBar({
 }
 
 function MainTabs() {
-  const { user } = useAuth();
+  const { user, businessName } = useAuth();
   const { width, height } = useWindowDimensions();
+  // Tablets held sideways get a desktop-style side bar instead of the bottom bar.
+  const wide = width >= 900 && width > height;
   const insets = useSafeAreaInsets();
   const isTablet = width >= 768;
   const isLandscape = width > height;
@@ -259,7 +262,18 @@ function MainTabs() {
       {topBarVariant ? <SyncTopBar status={syncStatus} variant={topBarVariant} /> : null}
       <View style={styles.tabsBody}>
         <Tab.Navigator
+          tabBar={(props) => (
+            <AppTabBar
+              {...props}
+              wide={wide}
+              bottomInset={insets.bottom}
+              syncStatus={syncStatus}
+              businessName={businessName}
+              userName={user?.full_name || null}
+            />
+          )}
           screenOptions={({ navigation }) => ({
+            tabBarPosition: wide ? 'left' : 'bottom',
             tabBarActiveTintColor: colorTokens.brandPrimary,
             tabBarInactiveTintColor: colorTokens.textDim,
             tabBarLabelStyle: labelStyle,
@@ -272,7 +286,7 @@ function MainTabs() {
             // The shell below already pads for the status bar, so headers don't add it again.
             headerStatusBarHeight: 0,
             headerTitleStyle,
-            headerRight: () => (
+            headerRight: () => wide ? null : (
               <SyncStatusPill
                 status={syncStatus}
                 onPress={() => (navigation as any).navigate('SyncCenter')}
@@ -322,6 +336,7 @@ function MainTabs() {
             name="Settings"
             component={SettingsScreen}
             options={{
+              title: 'More',
               tabBarLabel: 'More',
               tabBarIcon: ({ focused }) => <TabIcon name="settings-outline" activeName="settings" focused={focused} />,
               tabBarBadge: syncStatus.pendingCount > 0 ? syncStatus.pendingCount : undefined,

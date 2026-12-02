@@ -1,5 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { formatNaira } from '../lib/currency';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { generateUUID, query, run } from '../lib/db';
@@ -50,6 +52,22 @@ const emptyForm: FormState = {
   creditLimit: '0',
 };
 
+const LEDGER_LABEL: Record<string, string> = {
+  purchase: 'Sale',
+  payment: 'Payment',
+  return: 'Refund',
+  adjustment: 'Correction',
+};
+
+function formatWhen(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}, ${hh}:${mm}`;
+}
+
 export function CustomersScreen({ navigation, route }: any) {
   const { businessId, user } = useAuth();
   const [rows, setRows] = useState<CustomerRow[]>([]);
@@ -64,7 +82,8 @@ export function CustomersScreen({ navigation, route }: any) {
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Transfer' | 'POS' | 'Other'>('Cash');
   const [paymentNote, setPaymentNote] = useState('');
-  const outstandingFilterActive = route?.params?.filter === 'outstanding-credit';
+  const [owingOnly, setOwingOnly] = useState(route?.params?.filter === 'outstanding-credit');
+  const outstandingFilterActive = owingOnly;
   const outstandingRows = useMemo(
     () => rows.filter((row) => Number(row.credit_balance || 0) > 0),
     [rows]
@@ -96,7 +115,13 @@ export function CustomersScreen({ navigation, route }: any) {
     }, [loadRows])
   );
 
-  const filteredRows = (outstandingFilterActive && outstandingRows.length > 0 ? outstandingRows : rows).filter((row) => {
+  const totalOwed = outstandingRows.reduce((sum, row) => sum + Number(row.credit_balance || 0), 0);
+  // People who owe come first, biggest debt on top; then everyone else by name.
+  const sortedRows = useMemo(
+    () => [...rows].sort((a, b) => Number(b.credit_balance || 0) - Number(a.credit_balance || 0) || a.name.localeCompare(b.name)),
+    [rows]
+  );
+  const filteredRows = (owingOnly ? sortedRows.filter((r) => Number(r.credit_balance || 0) > 0) : sortedRows).filter((row) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return [row.name, row.phone || '', row.business_name || ''].some((v) => v.toLowerCase().includes(q));
@@ -307,9 +332,6 @@ export function CustomersScreen({ navigation, route }: any) {
         updatedAt: now,
         clientLastSeenUpdatedAt: now,
       });
-      if (outstandingFilterActive && nextBalance <= 0 && outstandingRows.length <= 1) {
-        navigation.setParams({ filter: undefined });
-      }
 
       setPaymentOpen(false);
       loadRows();
@@ -329,87 +351,113 @@ export function CustomersScreen({ navigation, route }: any) {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ padding: 16 }}>
-      <Text style={styles.title}>Customers</Text>
-      <Text style={styles.subtitle}>Manage customer profiles, limits, status, and ledger.</Text>
-
-      {outstandingFilterActive && (
-        <View style={styles.filterChip}>
-          <Text style={styles.filterChipText}>
-            {outstandingRows.length > 0 ? 'Showing customers with outstanding credit' : 'No outstanding credit left. Showing all customers'}
-          </Text>
-          <TouchableOpacity style={styles.filterChipClear} onPress={() => navigation.setParams({ filter: undefined })}>
-            <Text style={styles.filterChipClearText}>Clear</Text>
+    <View style={styles.container}>
+      <View style={styles.topBar}>
+        <View style={styles.searchRow}>
+          <Ionicons name="search" size={17} color="#75726C" />
+          <TextInput
+            style={styles.searchInput}
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Name, phone or business"
+            placeholderTextColor="#A3A09A"
+            autoCorrect={false}
+          />
+          {search.length > 0 && (
+            <TouchableOpacity onPress={() => setSearch('')} hitSlop={10} accessibilityLabel="Clear search">
+              <Ionicons name="close-circle" size={18} color="#A3A09A" />
+            </TouchableOpacity>
+          )}
+        </View>
+        <View style={styles.toolbar}>
+          <View style={styles.segment}>
+            <TouchableOpacity style={[styles.segmentItem, !owingOnly && styles.segmentItemOn]} onPress={() => setOwingOnly(false)}>
+              <Text style={[styles.segmentText, !owingOnly && styles.segmentTextOn]}>Everyone</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.segmentItem, owingOnly && styles.segmentItemOn]} onPress={() => setOwingOnly(true)}>
+              <Text style={[styles.segmentText, owingOnly && styles.segmentTextOn]}>Owing {outstandingRows.length}</Text>
+            </TouchableOpacity>
+          </View>
+          <TouchableOpacity style={styles.addBtn} onPress={openCreate} activeOpacity={0.8}>
+            <Ionicons name="add" size={16} color="#fff" />
+            <Text style={styles.addBtnText}>Add customer</Text>
           </TouchableOpacity>
         </View>
-      )}
-
-      <View style={styles.card}>
-        <TextInput
-          style={styles.input}
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search name, phone, business"
-          placeholderTextColor="#A3A09A"
-        />
-        <TouchableOpacity style={styles.addBtn} onPress={openCreate}>
-          <Text style={styles.addBtnText}>Add customer</Text>
-        </TouchableOpacity>
+        <Text style={styles.summary}>
+          <Text style={styles.summaryStrong}>{rows.length}</Text> {rows.length === 1 ? 'customer' : 'customers'}
+          {totalOwed > 0 ? (
+            <Text> · <Text style={styles.summaryOwed}>{formatNaira(totalOwed)}</Text> owed by {outstandingRows.length}</Text>
+          ) : ' · nobody owes you'}
+        </Text>
       </View>
 
-      {filteredRows.map((row) => (
-        <View key={row.id} style={styles.customerCard}>
-          <View style={styles.customerHeader}>
-            <Text style={styles.customerName}>{row.name}</Text>
-            <Text style={[styles.statusBadge, row.is_blocked === 1 ? styles.statusBlocked : styles.statusActive]}>
-              {row.is_blocked === 1 ? 'Blocked' : 'Active'}
+      <ScrollView contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
+        <View style={styles.list}>
+          {filteredRows.map((row) => {
+            const owes = Number(row.credit_balance || 0);
+            const limit = Number(row.credit_limit || 0);
+            const meta = [row.phone, row.business_name].filter((v) => v && String(v).trim()).join(' · ');
+            return (
+              <TouchableOpacity key={row.id} style={styles.row} onPress={() => openLedger(row)} activeOpacity={0.7}>
+                <View style={styles.rowTop}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.customerName} numberOfLines={1}>
+                      {row.name}
+                      {row.is_blocked === 1 ? <Text style={styles.blockedTag}>  blocked</Text> : null}
+                    </Text>
+                    {meta ? <Text style={styles.customerMeta} numberOfLines={1}>{meta}</Text> : null}
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    {owes > 0 ? (
+                      <Text style={styles.owes}>{formatNaira(owes)}</Text>
+                    ) : (
+                      <Text style={styles.owesNone}>Owes nothing</Text>
+                    )}
+                    {limit > 0 ? <Text style={styles.limit}>limit {formatNaira(limit)}</Text> : null}
+                  </View>
+                </View>
+                <View style={styles.rowActions}>
+                  {owes > 0 && (
+                    <TouchableOpacity onPress={() => openPayment(row)} hitSlop={8} style={styles.rowActionPrimary}>
+                      <Text style={styles.rowActionPrimaryText}>Record payment</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity onPress={() => openLedger(row)} hitSlop={8}>
+                    <Text style={styles.rowAction}>History</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => openEdit(row)} hitSlop={8}>
+                    <Text style={styles.rowAction}>Edit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => toggleBlocked(row)} hitSlop={8}>
+                    <Text style={styles.rowAction}>
+                      {row.is_blocked === 1 ? 'Unblock' : 'Block'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {filteredRows.length === 0 && (
+          <View style={styles.empty}>
+            <Text style={styles.emptyTitle}>{owingOnly ? 'Nobody owes you' : search ? 'No customer by that name' : 'No customers yet'}</Text>
+            <Text style={styles.emptyText}>
+              {owingOnly ? 'Credit sales show up here until they are paid.' : 'Customers are added when you name them on a sale, or with Add customer.'}
             </Text>
           </View>
-          <Text style={styles.customerMeta}>Phone: {row.phone || '-'}</Text>
-          <Text style={styles.customerMeta}>Business: {row.business_name || '-'}</Text>
-          <Text style={styles.customerMeta}>Credit limit: ₦{Number(row.credit_limit || 0).toLocaleString()}</Text>
-          <Text style={[styles.customerMeta, Number(row.credit_balance || 0) > 0 && { color: '#97301D', fontWeight: '700' }]}>
-            Balance: ₦{Number(row.credit_balance || 0).toLocaleString()}
-          </Text>
-          <Text style={styles.customerMeta}>Ledger entries: {row.ledger_entries}</Text>
-
-          <View style={styles.actionsRow}>
-            <TouchableOpacity style={styles.actionBtn} onPress={() => openLedger(row)}>
-              <Text style={styles.actionBtnText}>Ledger</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.actionBtn} onPress={() => openPayment(row)}>
-              <Text style={styles.actionBtnText}>Pay</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.actionBtn} onPress={() => openEdit(row)}>
-              <Text style={styles.actionBtnText}>Edit</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.actionBtn, row.is_blocked === 1 ? styles.unblockBtn : styles.blockBtn]}
-              onPress={() => toggleBlocked(row)}
-            >
-              <Text style={[styles.actionBtnText, { color: row.is_blocked === 1 ? '#0f766e' : '#97301D' }]}>
-                {row.is_blocked === 1 ? 'Unblock' : 'Block'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      ))}
-
-      {filteredRows.length === 0 && (
-        <View style={styles.card}>
-          <Text style={styles.emptyText}>No customers found.</Text>
-        </View>
-      )}
+        )}
+      </ScrollView>
 
       <Modal visible={editOpen} transparent animationType="slide" onRequestClose={() => setEditOpen(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalBody}>
-            <Text style={styles.modalTitle}>{form.id ? 'Edit Customer' : 'Add Customer'}</Text>
+            <Text style={styles.modalTitle}>{form.id ? 'Edit customer' : 'Add a customer'}</Text>
             <TextInput style={styles.input} value={form.name} onChangeText={(v) => setForm((p) => ({ ...p, name: v }))} placeholder="Customer name" />
-            <TextInput style={styles.input} value={form.phone} onChangeText={(v) => setForm((p) => ({ ...p, phone: v }))} placeholder="Phone" keyboardType="phone-pad" />
-            <TextInput style={styles.input} value={form.businessName} onChangeText={(v) => setForm((p) => ({ ...p, businessName: v }))} placeholder="Business name" />
-            <TextInput style={styles.input} value={form.address} onChangeText={(v) => setForm((p) => ({ ...p, address: v }))} placeholder="Address" />
-            <TextInput style={styles.input} value={form.creditLimit} onChangeText={(v) => setForm((p) => ({ ...p, creditLimit: v }))} placeholder="Credit limit" keyboardType="numeric" />
+            <TextInput style={styles.input} value={form.phone} onChangeText={(v) => setForm((p) => ({ ...p, phone: v }))} placeholder="Phone (optional)" keyboardType="phone-pad" />
+            <TextInput style={styles.input} value={form.businessName} onChangeText={(v) => setForm((p) => ({ ...p, businessName: v }))} placeholder="Their business (optional)" />
+            <TextInput style={styles.input} value={form.address} onChangeText={(v) => setForm((p) => ({ ...p, address: v }))} placeholder="Address (optional)" />
+            <TextInput style={styles.input} value={form.creditLimit} onChangeText={(v) => setForm((p) => ({ ...p, creditLimit: v }))} placeholder="Credit limit (0 for none)" keyboardType="numeric" />
 
             <View style={styles.modalActions}>
               <TouchableOpacity style={styles.cancelBtn} onPress={() => setEditOpen(false)}>
@@ -426,7 +474,8 @@ export function CustomersScreen({ navigation, route }: any) {
       <Modal visible={ledgerOpen} transparent animationType="slide" onRequestClose={() => setLedgerOpen(false)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalBody, { maxHeight: '80%' }]}>
-            <Text style={styles.modalTitle}>Ledger: {ledgerCustomerName}</Text>
+            <Text style={styles.modalTitle}>{ledgerCustomerName}</Text>
+            <Text style={styles.modalSub}>Every sale, payment and refund for this customer</Text>
             <ScrollView>
               {ledgerRows.map((entry) => (
                 <TouchableOpacity
@@ -440,18 +489,20 @@ export function CustomersScreen({ navigation, route }: any) {
                     }
                   }}
                 >
-                  <Text style={styles.ledgerType}>{entry.entry_type}</Text>
-                  <Text style={styles.ledgerMeta}>Amount: ₦{Number(entry.amount || 0).toLocaleString()}</Text>
-                  <Text style={styles.ledgerMeta}>Delta: ₦{Number(entry.balance_delta || 0).toLocaleString()}</Text>
-                  <Text style={styles.ledgerMeta}>Balance: ₦{Number(entry.balance_after || 0).toLocaleString()}</Text>
-                  <Text style={styles.ledgerMeta}>{new Date(entry.created_at).toLocaleString()}</Text>
-                  {entry.reference_type === 'sale' && entry.reference_id ? (
-                    <Text style={styles.ledgerLink}>Open sale transaction</Text>
-                  ) : null}
-                  {entry.note ? <Text style={styles.ledgerNote}>{entry.note}</Text> : null}
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.ledgerType}>{LEDGER_LABEL[entry.entry_type] || entry.entry_type}</Text>
+                    <Text style={styles.ledgerMeta}>{formatWhen(entry.created_at)}{entry.reference_type === 'sale' && entry.reference_id ? ' · open sale' : ''}</Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={[styles.ledgerAmount, Number(entry.balance_delta || 0) < 0 && { color: '#2F6529' }, Number(entry.balance_delta || 0) > 0 && { color: '#97301D' }]}>
+                      {Number(entry.balance_delta || 0) > 0 ? '+' : Number(entry.balance_delta || 0) < 0 ? '−' : ''}{formatNaira(Math.abs(Number(entry.balance_delta || 0)) || Number(entry.amount || 0))}
+                    </Text>
+                    <Text style={styles.ledgerMeta}>owes {formatNaira(Number(entry.balance_after || 0))}</Text>
+                  </View>
+                  
                 </TouchableOpacity>
               ))}
-              {ledgerRows.length === 0 ? <Text style={styles.emptyText}>No ledger entries.</Text> : null}
+              {ledgerRows.length === 0 ? <Text style={styles.emptyText}>Nothing recorded yet.</Text> : null}
             </ScrollView>
             <TouchableOpacity style={[styles.saveBtn, { marginTop: 12 }]} onPress={() => setLedgerOpen(false)}>
               <Text style={styles.saveBtnText}>Close</Text>
@@ -463,9 +514,9 @@ export function CustomersScreen({ navigation, route }: any) {
       <Modal visible={paymentOpen} transparent animationType="slide" onRequestClose={() => setPaymentOpen(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalBody}>
-            <Text style={styles.modalTitle}>Record Payment{paymentCustomer ? `: ${paymentCustomer.name}` : ''}</Text>
+            <Text style={styles.modalTitle}>{paymentCustomer ? `Payment from ${paymentCustomer.name}` : 'Record a payment'}</Text>
             <Text style={styles.customerMeta}>
-              Outstanding: ₦{paymentOutstanding.toLocaleString()}
+              Owes {formatNaira(paymentOutstanding)}
             </Text>
             <TextInput
               style={styles.input}
@@ -475,7 +526,7 @@ export function CustomersScreen({ navigation, route }: any) {
               keyboardType="numeric"
             />
             {paymentOutstanding > 0 && (
-              <Text style={styles.paymentHint}>Maximum allowed: ₦{paymentOutstanding.toLocaleString()}</Text>
+              <Text style={styles.paymentHint}>Up to {formatNaira(paymentOutstanding)}</Text>
             )}
             <View style={styles.paymentMethodRow}>
               {(['Cash', 'Transfer', 'POS', 'Other'] as const).map((method) => (
@@ -507,63 +558,65 @@ export function CustomersScreen({ navigation, route }: any) {
           </View>
         </View>
       </Modal>
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F2F1EE' },
-  title: { fontSize: 24, fontWeight: '800', color: '#151513' },
-  subtitle: { color: '#75726C', marginTop: 4, marginBottom: 12 },
-  filterChip: {
-    backgroundColor: '#F2F1EE',
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#CBC8C1',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    marginBottom: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  filterChipText: { color: '#1e3a8a', fontSize: 12, fontWeight: '600', flex: 1 },
-  filterChipClear: { marginLeft: 10, backgroundColor: '#F2F1EE', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4 },
-  filterChipClearText: { color: '#151513', fontSize: 12, fontWeight: '700' },
-  card: { backgroundColor: '#fff', borderRadius: 6, padding: 12, marginBottom: 12 },
-  customerCard: { backgroundColor: '#fff', borderRadius: 6, padding: 12, marginBottom: 10 },
-  customerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  customerName: { fontSize: 16, fontWeight: '800', color: '#151513' },
-  statusBadge: { fontSize: 11, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
-  statusActive: { backgroundColor: '#EDF4EC', color: '#166534' },
-  statusBlocked: { backgroundColor: '#FBEFEC', color: '#97301D' },
-  customerMeta: { marginTop: 4, fontSize: 13, color: '#3D3B37' },
-  actionsRow: { marginTop: 10, flexDirection: 'row', gap: 8 },
-  actionBtn: { backgroundColor: '#E1DFDA', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 8 },
-  actionBtnText: { color: '#151513', fontWeight: '700', fontSize: 12 },
+  title: { fontSize: 17, fontWeight: '700', color: '#151513', padding: 16 },
+  subtitle: { color: '#75726C', paddingHorizontal: 16 },
+  topBar: { backgroundColor: '#fff', paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, gap: 10, borderBottomWidth: 1, borderBottomColor: '#E1DFDA' },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 12, minHeight: 44 },
+  searchInput: { flex: 1, paddingVertical: 10, fontSize: 15, color: '#151513' },
+  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  segment: { flexDirection: 'row', borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 6, overflow: 'hidden' },
+  segmentItem: { paddingHorizontal: 12, minHeight: 36, justifyContent: 'center', backgroundColor: '#fff' },
+  segmentItemOn: { backgroundColor: '#151513' },
+  segmentText: { fontSize: 13, fontWeight: '600', color: '#57544F', fontVariant: ['tabular-nums'] },
+  segmentTextOn: { color: '#fff' },
+  addBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#151513', borderRadius: 5, paddingHorizontal: 14, minHeight: 38 },
+  addBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  summary: { fontSize: 13, color: '#75726C', fontVariant: ['tabular-nums'] },
+  summaryStrong: { color: '#151513', fontWeight: '700' },
+  summaryOwed: { color: '#97301D', fontWeight: '700' },
+  listContent: { paddingBottom: 24, maxWidth: 900, width: '100%', alignSelf: 'center' },
+  list: { backgroundColor: '#fff' },
+  row: { paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E1DFDA', gap: 8 },
+  rowTop: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
+  customerName: { fontSize: 15, fontWeight: '700', color: '#151513' },
+  blockedTag: { fontSize: 12, fontWeight: '600', color: '#97301D' },
+  customerMeta: { marginTop: 2, fontSize: 12, color: '#75726C' },
+  owes: { fontSize: 16, fontWeight: '700', color: '#97301D', fontVariant: ['tabular-nums'] },
+  owesNone: { fontSize: 13, color: '#A3A09A' },
+  limit: { fontSize: 11, color: '#75726C', marginTop: 1, fontVariant: ['tabular-nums'] },
+  rowActions: { flexDirection: 'row', gap: 18, alignItems: 'center' },
+  rowAction: { fontSize: 13, fontWeight: '600', color: '#57544F', paddingVertical: 4 },
+  rowActionPrimary: { backgroundColor: '#151513', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 6 },
+  rowActionPrimaryText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  empty: { alignItems: 'center', padding: 40, gap: 4 },
+  emptyTitle: { fontSize: 16, fontWeight: '700', color: '#151513' },
   paymentMethodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
-  paymentMethodChip: { borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#F2F1EE' },
-  paymentMethodChipActive: { borderColor: '#151513', backgroundColor: '#F2F1EE' },
-  paymentMethodChipText: { color: '#3D3B37', fontSize: 12, fontWeight: '600' },
-  paymentMethodChipTextActive: { color: '#151513' },
+  paymentMethodChip: { borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 5, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center', backgroundColor: '#fff' },
+  paymentMethodChipActive: { borderColor: '#151513', backgroundColor: '#151513' },
+  paymentMethodChipText: { color: '#57544F', fontSize: 13, fontWeight: '600' },
+  paymentMethodChipTextActive: { color: '#fff' },
   paymentHint: { marginTop: -6, marginBottom: 10, color: '#75726C', fontSize: 12 },
-  blockBtn: { backgroundColor: '#FBEFEC' },
-  unblockBtn: { backgroundColor: '#ccfbf1' },
-  input: { borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 5, paddingHorizontal: 10, paddingVertical: 10, color: '#151513', marginBottom: 10 },
-  addBtn: { backgroundColor: '#151513', borderRadius: 5, paddingVertical: 10, alignItems: 'center' },
-  addBtnText: { color: '#fff', fontWeight: '700' },
-  emptyText: { color: '#75726C', textAlign: 'center', paddingVertical: 8 },
+  input: { borderWidth: 1, borderColor: '#CBC8C1', borderRadius: 5, paddingHorizontal: 12, minHeight: 44, color: '#151513', marginBottom: 10, fontSize: 15 },
+  emptyText: { color: '#75726C', textAlign: 'center', paddingVertical: 8, fontSize: 13 },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(21,21,19,0.4)', justifyContent: 'center', padding: 16 },
-  modalBody: { backgroundColor: '#fff', borderRadius: 6, padding: 14, maxWidth: 520, width: '100%', alignSelf: 'center' },
-  modalTitle: { fontSize: 18, fontWeight: '800', color: '#151513', marginBottom: 10 },
+  modalBody: { backgroundColor: '#fff', borderRadius: 8, padding: 18, maxWidth: 520, width: '100%', alignSelf: 'center' },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: '#151513', marginBottom: 4 },
+  modalSub: { fontSize: 13, color: '#75726C', marginBottom: 12 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 4 },
-  cancelBtn: { backgroundColor: '#E1DFDA', borderRadius: 5, paddingHorizontal: 14, paddingVertical: 10 },
-  cancelBtnText: { color: '#151513', fontWeight: '700' },
-  saveBtn: { backgroundColor: '#151513', borderRadius: 5, paddingHorizontal: 14, paddingVertical: 10, alignItems: 'center' },
+  cancelBtn: { borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 5, paddingHorizontal: 14, minHeight: 42, justifyContent: 'center' },
+  cancelBtnText: { color: '#151513', fontWeight: '600' },
+  saveBtn: { backgroundColor: '#151513', borderRadius: 5, paddingHorizontal: 16, minHeight: 42, justifyContent: 'center', alignItems: 'center' },
   saveBtnText: { color: '#fff', fontWeight: '700' },
-  ledgerItem: { borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 5, padding: 10, marginBottom: 8 },
-  ledgerType: { fontSize: 13, fontWeight: '800', color: '#151513' },
-  ledgerMeta: { marginTop: 2, color: '#3D3B37', fontSize: 12 },
+  ledgerItem: { flexDirection: 'row', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#E1DFDA' },
+  ledgerType: { fontSize: 14, fontWeight: '700', color: '#151513' },
+  ledgerAmount: { fontSize: 14, fontWeight: '700', color: '#151513', fontVariant: ['tabular-nums'] },
+  ledgerMeta: { marginTop: 2, color: '#75726C', fontSize: 12, fontVariant: ['tabular-nums'] },
   ledgerLink: { marginTop: 4, color: '#151513', fontSize: 12, fontWeight: '700' },
   ledgerNote: { marginTop: 4, color: '#75726C', fontSize: 12 },
 });

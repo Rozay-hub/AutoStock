@@ -149,79 +149,58 @@ export function SettingsScreen({ navigation }: any) {
   return (
     <>
       <ScrollView style={styles.scroll} contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}>
-        {/* Profile Card */}
-        <View style={styles.profileCard}>
-          <View style={styles.avatarLarge}>
-            <Text style={styles.avatarText}>{(user?.full_name || 'U')[0].toUpperCase()}</Text>
+        <TouchableOpacity style={styles.profileRow} onPress={openEditProfile} activeOpacity={0.7}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.profileName} numberOfLines={1}>{user?.full_name || 'Your name'}</Text>
+            <Text style={styles.profileMeta} numberOfLines={1}>
+              {[isOwner ? 'Owner' : 'Staff', localBusinessName, user?.email || user?.phone].filter(Boolean).join(' · ')}
+            </Text>
           </View>
-          <Text style={styles.profileName}>{user?.full_name || '-'}</Text>
-          <View style={styles.roleBadge}>
-            <Text style={styles.roleText}>{isOwner ? 'Owner' : 'Employee'}</Text>
-          </View>
-          <TouchableOpacity style={styles.editProfileBtn} onPress={openEditProfile} activeOpacity={0.7}>
-            <Ionicons name="pencil-outline" size={14} color="#151513" />
-            <Text style={styles.editProfileText}>Edit profile</Text>
-          </TouchableOpacity>
-        </View>
+          <Text style={styles.profileEdit}>Edit</Text>
+        </TouchableOpacity>
 
-        {/* Account */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>ACCOUNT</Text>
-          <View style={styles.card}>
-            <SettingRow label="Email" value={user?.email || 'Not set'} />
-            <SettingRow label="Phone" value={user?.phone || 'Not set'} />
-            <SettingRow label="Business" value={localBusinessName} />
-            <SettingRow label="Status" value={isOffline ? 'Offline' : 'Online'} isLast />
-          </View>
-        </View>
-
-        {/* Reference */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>REFERENCE</Text>
-          <View style={styles.card}>
-            <NavRow label="Bearing catalogue" onPress={() => navigation.navigate('Catalog')} isLast />
-          </View>
-        </View>
-
-        {/* Security */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>SECURITY</Text>
-          <View style={styles.card}>
-            <NavRow label="Change password" onPress={() => navigation.navigate('ChangePassword')} isLast />
-          </View>
-        </View>
-
-        {/* Owner-only management */}
-        {isOwner && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>MANAGEMENT</Text>
-            <View style={styles.card}>
-              <NavRow label="Engine types" onPress={() => navigation.navigate('EngineTypes')} />
-              <NavRow label="Sets" onPress={() => navigation.navigate('Sets')} />
+        {isOwner ? (
+          <>
+            <Section title="Shop">
               <NavRow label="Reports" onPress={() => navigation.navigate('Reports')} />
-              <NavRow label="Reconciliation" onPress={() => navigation.navigate('Reconciliation')} />
-              <NavRow label="Business settings" onPress={() => navigation.navigate('BusinessSettings')} />
-              <NavRow label="Variant labels" onPress={() => navigation.navigate('VariantLabels')} />
-              <NavRow label="Employees" onPress={() => navigation.navigate('Employees')} />
-              <NavRow label="Backup and restore" onPress={() => navigation.navigate('BackupRestore')} />
-              <TouchableOpacity
-                style={[styles.row]}
-                onPress={handleResetInventory}
-                disabled={resettingInventory}
-                activeOpacity={0.6}
-              >
-                <Text style={[styles.rowLabel, { color: '#B23A24', fontWeight: '500' }]}>
-                  {resettingInventory ? 'Resetting...' : 'Reset all stock to zero?'}
-                </Text>
-                <Text style={{ fontSize: 14, color: '#A3A09A' }}>{'>'}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+              <NavRow label="Customers & credit" onPress={() => navigation.navigate('Customers')} />
+              <NavRow label="Sets" onPress={() => navigation.navigate('Sets')} />
+              <NavRow label="Engines" onPress={() => navigation.navigate('EngineTypes')} />
+              <NavRow label="Sizes" hint="STD, 0.25, 0.50…" onPress={() => navigation.navigate('VariantLabels')} />
+              <NavRow label="Parts catalogue" onPress={() => navigation.navigate('Catalog')} isLast />
+            </Section>
+            <Section title="Stock">
+              <NavRow label="Stock check" hint="Count and correct" onPress={() => navigation.navigate('Reconciliation')} isLast />
+            </Section>
+            <Section title="Admin">
+              <NavRow label="Shop settings" hint="Receipts, running low" onPress={() => navigation.navigate('BusinessSettings')} />
+              <NavRow label="Staff" onPress={() => navigation.navigate('Employees')} />
+              <NavRow label="Sync" hint={isOffline ? 'Offline' : undefined} onPress={() => navigation.navigate('SyncCenter')} />
+              <NavRow label="Backup and restore" onPress={() => navigation.navigate('BackupRestore')} isLast />
+            </Section>
+          </>
+        ) : (
+          <Section title="Shop">
+            <NavRow label="Parts catalogue" onPress={() => navigation.navigate('Catalog')} />
+            <NavRow label="Sync" hint={isOffline ? 'Offline' : undefined} onPress={() => navigation.navigate('SyncCenter')} isLast />
+          </Section>
         )}
 
-        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7}>
-          <Text style={styles.logoutText}>Log out</Text>
-        </TouchableOpacity>
+        <Section title="Account">
+          <NavRow label="Change password" onPress={() => navigation.navigate('ChangePassword')} />
+          <TouchableOpacity style={styles.row} onPress={handleLogout} activeOpacity={0.6}>
+            <Text style={styles.rowLabelStrong}>Sign out</Text>
+          </TouchableOpacity>
+        </Section>
+
+        {isOwner && (
+          <View style={styles.danger}>
+            <TouchableOpacity onPress={handleResetInventory} disabled={resettingInventory} activeOpacity={0.6} style={styles.dangerBtn}>
+              <Text style={styles.dangerText}>{resettingInventory ? 'Resetting…' : 'Reset all stock to zero'}</Text>
+            </TouchableOpacity>
+            <Text style={styles.dangerHint}>Sets every size to 0 on every device. Sales history stays.</Text>
+          </View>
+        )}
 
         <View style={{ height: 40 }} />
       </ScrollView>
@@ -246,7 +225,7 @@ export function SettingsScreen({ navigation }: any) {
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>Full Name *</Text>
+              <Text style={styles.fieldLabel}>Your name</Text>
               <TextInput
                 style={styles.fieldInput}
                 value={editName}
@@ -313,12 +292,22 @@ function SettingRow({ label, value, isLast }: { label: string; value: string; is
   );
 }
 
-function NavRow({ label, onPress, isLast }: { label: string; onPress: () => void; isLast?: boolean }) {
+function NavRow({ label, hint, onPress, isLast }: { label: string; hint?: string; onPress: () => void; isLast?: boolean }) {
   return (
     <TouchableOpacity style={[styles.row, !isLast && styles.rowBorder]} onPress={onPress} activeOpacity={0.6}>
-      <Text style={[styles.rowLabel, { color: '#151513', fontWeight: '500' }]}>{label}</Text>
-      <Text style={{ fontSize: 14, color: '#A3A09A' }}>{'>'}</Text>
+      <Text style={styles.rowLabelStrong}>{label}</Text>
+      {hint ? <Text style={styles.rowHint} numberOfLines={1}>{hint}</Text> : null}
+      <Ionicons name="chevron-forward" size={16} color="#A3A09A" />
     </TouchableOpacity>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      <View style={styles.card}>{children}</View>
+    </View>
   );
 }
 
@@ -337,7 +326,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center', alignItems: 'center', marginBottom: 12,
   },
   avatarText: { fontSize: 28, fontWeight: '800', color: '#151513' },
-  profileName: { fontSize: 22, fontWeight: '800', color: '#151513' },
+  profileName: { fontSize: 16, fontWeight: '700', color: '#151513' },
   roleBadge: {
     backgroundColor: '#F2F1EE', borderRadius: 8,
     paddingHorizontal: 14, paddingVertical: 5, marginTop: 8,
@@ -350,15 +339,25 @@ const styles = StyleSheet.create({
   },
   editProfileText: { fontSize: 13, fontWeight: '600', color: '#151513' },
 
-  // Sections
-  section: { marginTop: 20 },
-  sectionTitle: { fontSize: 11, fontWeight: '700', color: '#75726C', letterSpacing: 1.2, marginBottom: 8, marginLeft: 4 },
-  card: {
-    backgroundColor: '#fff', borderRadius: 6, overflow: 'hidden',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
+  profileRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#fff',
+    borderRadius: 6, borderWidth: 1, borderColor: '#E1DFDA', paddingHorizontal: 16, paddingVertical: 14,
   },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 16 },
-  rowBorder: { borderBottomWidth: 1, borderBottomColor: '#F2F1EE' },
+  profileMeta: { fontSize: 13, color: '#75726C', marginTop: 2 },
+  profileEdit: { fontSize: 14, fontWeight: '600', color: '#57544F' },
+  rowLabelStrong: { fontSize: 15, color: '#151513', fontWeight: '500', flex: 1 },
+  rowHint: { fontSize: 13, color: '#A3A09A', marginRight: 6, maxWidth: '45%' },
+  danger: { marginTop: 28, alignItems: 'center', gap: 6 },
+  dangerBtn: { borderWidth: 1, borderColor: '#EBB2A5', borderRadius: 5, paddingHorizontal: 16, minHeight: 42, justifyContent: 'center', backgroundColor: '#fff' },
+  dangerText: { color: '#B23A24', fontWeight: '600', fontSize: 14 },
+  dangerHint: { fontSize: 12, color: '#75726C', textAlign: 'center' },
+
+  // Sections
+  section: { marginTop: 22 },
+  sectionTitle: { fontSize: 12, fontWeight: '600', color: '#75726C', marginBottom: 6, marginLeft: 4 },
+  card: { backgroundColor: '#fff', borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: '#E1DFDA' },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 50, paddingHorizontal: 16 },
+  rowBorder: { borderBottomWidth: 1, borderBottomColor: '#E1DFDA' },
   rowLabel: { fontSize: 14, color: '#75726C', flex: 1 },
   rowValue: { fontSize: 14, fontWeight: '600', color: '#151513', maxWidth: '65%', textAlign: 'right' },
 
