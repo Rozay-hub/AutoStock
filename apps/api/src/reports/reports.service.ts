@@ -759,7 +759,9 @@ export class ReportsService {
     };
 
     const states = new Map<string, WorkingState>();
-    const asOfMs = asOfDate.getTime();
+    // "As of" a date means up to the end of that day. Using the start of the day left out
+    // everything recorded on the as-of date itself (on a new shop, that was all of its stock).
+    const asOfMs = asOfDate.getTime() + 24 * 60 * 60 * 1000 - 1;
 
     const ensureState = (productId: string, variantId: string | null, variantLabel: string | null): WorkingState => {
       const key = this.skuKey(productId, variantId);
@@ -838,7 +840,8 @@ export class ReportsService {
       const productName = product?.productName || 'Unknown product';
       const avgCost =
         state.weightedQty > 0 ? state.weightedCost / state.weightedQty : product?.costPrice || 0;
-      const inventoryValue = state.qtyOnHand * avgCost;
+      // A size sold below zero has nothing on the shelf: it counts as zero, not as negative money.
+      const inventoryValue = Math.max(0, state.qtyOnHand) * avgCost;
       const sku = this.formatSku(state.productId, state.variantId, state.variantLabel);
       const key = this.skuKey(state.productId, state.variantId);
       const lastSoldDate = lastSoldBySku.get(key) || null;

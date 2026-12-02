@@ -66,7 +66,12 @@ export function ReportDetailPage() {
     await ensureReportCacheTables()
     await loadOptions()
     const persisted = await getFilterState(reportType)
-    const initialFilters = persisted || defaultFilters()
+    // A saved preset like "Last 30 days" is re-worked from today, so yesterday's dates don't stick.
+    const initialFilters = persisted
+      ? persisted.preset === 'custom'
+        ? persisted
+        : { ...persisted, ...presetToRange(persisted.preset) }
+      : defaultFilters()
     setFilters(initialFilters)
     await loadReport(initialFilters)
   }

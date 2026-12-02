@@ -107,7 +107,12 @@ export function ReportsScreen() {
 
   const openReport = async (reportType: ReportType) => {
     const saved = getFilterState<ReportFilters>(reportType);
-    const nextFilters = saved || defaultFilters();
+    // A saved preset like "Last 30" is re-worked from today, so yesterday's dates don't stick.
+    const nextFilters = saved
+      ? saved.preset === 'custom'
+        ? saved
+        : { ...saved, ...presetToRange(saved.preset) }
+      : defaultFilters();
     setSelectedType(reportType);
     setFilters(nextFilters);
     setMode('detail');
