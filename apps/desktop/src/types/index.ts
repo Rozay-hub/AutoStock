@@ -78,6 +78,8 @@ export interface ProductSet {
   engine_type_id: string | null
   name: string
   price: number
+  /** JSON of price per size, e.g. {"0.25": 95000}; sizes not listed use price */
+  size_prices?: string | null
   is_active: boolean
   created_at: string
   // Joined fields

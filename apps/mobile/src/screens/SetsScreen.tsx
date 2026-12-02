@@ -8,16 +8,23 @@ import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID } from '../lib/db';
 import { formatNaira } from '../lib/currency';
 import { emitSetCreated, emitSetUpdated } from '../lib/sync-events';
+import { parseSizePrices, priceRange, sizePricesFromDrafts } from '../lib/set-prices';
+import { SizePriceBoxes } from '../components/SizePriceBoxes';
 
 interface SetRow {
   id: string;
   name: string;
   price: number;
+  size_prices?: string | null;
   is_active: number;
   engine_type_id: string | null;
   engine_name: string | null;
   item_count: number;
 }
+
+const TYPE_NAME: Record<string, string> = {
+  main: 'Main', conrod: 'Conrod', piston_ring: 'Rings', cylinder_liner: 'Liner', other: 'Other',
+};
 
 interface EngineType {
   id: string;
@@ -51,6 +58,9 @@ export function SetsScreen() {
   // Create modal state
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('');
+  const [newSizePrices, setNewSizePrices] = useState<Record<string, string>>({});
+  const [editSizePrices, setEditSizePrices] = useState<Record<string, string>>({});
+  const [sizeLabels, setSizeLabels] = useState<string[]>([]);
   const [selectedEngine, setSelectedEngine] = useState<EngineType | null>(null);
   const [showEnginePicker, setShowEnginePicker] = useState(false);
   const [engineTypes, setEngineTypes] = useState<EngineType[]>([]);
@@ -63,6 +73,13 @@ export function SetsScreen() {
 
   const loadSets = useCallback(() => {
     if (!businessId) return;
+    const labels = query<{ label: string }>(
+      `SELECT label FROM business_variant_labels
+       WHERE business_id = ? AND COALESCE(is_active, 1) = 1
+       ORDER BY CASE label WHEN 'STD' THEN -1 ELSE COALESCE(numeric_value, 0) END, label`,
+      [businessId]
+    );
+    setSizeLabels(labels.length ? labels.map((l) => l.label) : ['STD', '0.25', '0.50', '0.75', '1.00']);
     const data = query<SetRow>(
       `SELECT s.*, e.name AS engine_name, COALESCE(si.cnt, 0) AS item_count
        FROM sets s
@@ -140,6 +157,7 @@ export function SetsScreen() {
 
     const setId = generateUUID();
     const price = parseFloat(newPrice) || 0;
+    const sizePrices = sizePricesFromDrafts(newSizePrices);
     const now = new Date().toISOString();
 
     // All products in the set: locked (main/conrod) + additional
@@ -150,9 +168,9 @@ export function SetsScreen() {
 
     // Insert set
     run(
-      `INSERT INTO sets (id, business_id, engine_type_id, name, price, is_active, created_at)
-       VALUES (?, ?, ?, ?, ?, 1, ?)`,
-      [setId, businessId, selectedEngine.id, trimmed, price, now]
+      `INSERT INTO sets (id, business_id, engine_type_id, name, price, size_prices, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+      [setId, businessId, selectedEngine.id, trimmed, price, Object.keys(sizePrices).length ? JSON.stringify(sizePrices) : null, now]
     );
 
     // Insert set_items
@@ -169,7 +187,7 @@ export function SetsScreen() {
     // Emit sync event
     emitSetCreated({
       setId, businessId, engineTypeId: selectedEngine.id,
-      name: trimmed, price, items: setItemsPayload, createdAt: now,
+      name: trimmed, price, sizePrices, items: setItemsPayload, createdAt: now,
     });
 
     setShowCreate(false);
@@ -195,6 +213,7 @@ export function SetsScreen() {
     if (!showDetail) return;
     setEditDetailName(showDetail.name);
     setEditDetailPrice(String(showDetail.price));
+    setEditSizePrices(Object.fromEntries(Object.entries(parseSizePrices(showDetail.size_prices)).map(([l, p]) => [l, String(p)])));
     setIsEditingDetail(true);
   };
 
@@ -206,10 +225,11 @@ export function SetsScreen() {
       return;
     }
     const nextPrice = parseFloat(editDetailPrice) || 0;
+    const nextSizePrices = sizePricesFromDrafts(editSizePrices);
 
     run(
-      'UPDATE sets SET name = ?, price = ?, updated_at = ? WHERE id = ?',
-      [trimmed, nextPrice, new Date().toISOString(), showDetail.id]
+      'UPDATE sets SET name = ?, price = ?, size_prices = ?, updated_at = ? WHERE id = ?',
+      [trimmed, nextPrice, Object.keys(nextSizePrices).length ? JSON.stringify(nextSizePrices) : null, new Date().toISOString(), showDetail.id]
     );
 
     emitSetUpdated({
@@ -218,6 +238,7 @@ export function SetsScreen() {
       engineTypeId: showDetail.engine_type_id,
       name: trimmed,
       price: nextPrice,
+      sizePrices: nextSizePrices,
       isActive: !!showDetail.is_active,
       items: detailItems.map((item) => ({
         productId: item.product_id,
@@ -236,19 +257,20 @@ export function SetsScreen() {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
+        <Text style={styles.headerNote}>
+          Parts sold together as one item. Selling a set takes each part out of stock.
+        </Text>
         <View style={styles.titleRow}>
-          <Text style={styles.headerTitle}>Sets</Text>
+          <Text style={styles.countLabel}>
+            {sets.length} {sets.length === 1 ? 'set' : 'sets'}
+          </Text>
+          {isOwner && (
+            <TouchableOpacity style={styles.addBtn} onPress={openCreate} activeOpacity={0.8}>
+              <Text style={styles.addBtnText}>New set</Text>
+            </TouchableOpacity>
+          )}
         </View>
-        {isOwner && (
-          <TouchableOpacity style={styles.addBtn} onPress={openCreate} activeOpacity={0.7}>
-            <Text style={styles.addBtnText}>+ Create Set</Text>
-          </TouchableOpacity>
-        )}
       </View>
-
-      <Text style={styles.countLabel}>
-        {sets.length} set{sets.length !== 1 ? 's' : ''}
-      </Text>
 
       {/* Sets List */}
       <FlatList
@@ -276,16 +298,14 @@ export function SetsScreen() {
                     <Text style={styles.itemCountText}>{item.item_count} item{item.item_count !== 1 ? 's' : ''}</Text>
                   </View>
                 </View>
-                <Text style={styles.price}>{formatNaira(item.price)}</Text>
+                <Text style={styles.price}>{(() => { const r = priceRange(item.price, item.size_prices); return r.min === r.max ? formatNaira(r.min) : `${formatNaira(r.min)} – ${formatNaira(r.max)}`; })()}</Text>
               </View>
             </View>
-            <View style={styles.statusArea}>
-              <View style={[styles.statusBadge, item.is_active ? styles.activeBadge : styles.inactiveBadge]}>
-                <Text style={[styles.statusText, item.is_active ? styles.activeText : styles.inactiveText]}>
-                  {item.is_active ? 'Active' : 'Inactive'}
-                </Text>
+            {!item.is_active ? (
+              <View style={styles.statusArea}>
+                <Text style={styles.hiddenText}>Hidden</Text>
               </View>
-            </View>
+            ) : null}
           </TouchableOpacity>
         )}
         contentContainerStyle={{ padding: 12, gap: 10 }}
@@ -293,7 +313,7 @@ export function SetsScreen() {
           <View style={styles.emptyContainer}>
             <Text style={styles.emptyTitle}>No sets yet</Text>
             <Text style={styles.emptySub}>
-              {isOwner ? 'Tap "+ Create Set" to bundle products together' : 'No sets have been created yet'}
+              {isOwner ? 'Tap New set to sell parts together as one item.' : 'No sets yet.'}
             </Text>
           </View>
         }
@@ -312,7 +332,7 @@ export function SetsScreen() {
 
             <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Set Name *</Text>
+                <Text style={styles.inputLabel}>Set name</Text>
                 <TextInput
                   style={styles.modalInput}
                   placeholder="e.g. Toyota 2AZ-FE Bearing Set"
@@ -362,10 +382,10 @@ export function SetsScreen() {
                   <Text style={styles.sectionLabel}>🔒 Auto-included Products</Text>
                   {lockedProducts.map((p) => (
                     <View key={p.id} style={styles.lockedItem}>
-                      <Text style={styles.lockedIcon}>🔧</Text>
+                      
                       <Text style={styles.lockedName} numberOfLines={1}>{p.name}</Text>
                       <View style={styles.typeBadge}>
-                        <Text style={styles.typeBadgeText}>{p.type}</Text>
+                        <Text style={styles.typeBadgeText}>{TYPE_NAME[p.type] || p.type}</Text>
                       </View>
                     </View>
                   ))}
@@ -398,16 +418,17 @@ export function SetsScreen() {
               )}
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Set Price (₦) *</Text>
+                <Text style={styles.inputLabel}>Set price (₦)</Text>
                 <TextInput
                   style={styles.modalInput}
-                  placeholder="0.00"
+                  placeholder="0"
                   placeholderTextColor="#A3A09A"
                   value={newPrice}
                   onChangeText={setNewPrice}
                   keyboardType="numeric"
                 />
               </View>
+              <SizePriceBoxes labels={sizeLabels} basePrice={parseFloat(newPrice) || 0} values={newSizePrices} onChange={setNewSizePrices} />
             </ScrollView>
 
             <View style={styles.modalActions}>
@@ -440,37 +461,39 @@ export function SetsScreen() {
 
             {isEditingDetail ? (
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Set Name *</Text>
+                <Text style={styles.inputLabel}>Set name</Text>
                 <TextInput
                   style={styles.modalInput}
                   value={editDetailName}
                   onChangeText={setEditDetailName}
                 />
-                <Text style={[styles.inputLabel, { marginTop: 12 }]}>Set Price (₦) *</Text>
+                <Text style={[styles.inputLabel, { marginTop: 12 }]}>Set price (₦)</Text>
                 <TextInput
                   style={styles.modalInput}
                   value={editDetailPrice}
                   onChangeText={setEditDetailPrice}
                   keyboardType="numeric"
                 />
+                <View style={{ height: 12 }} />
+                <SizePriceBoxes labels={sizeLabels} basePrice={parseFloat(editDetailPrice) || 0} values={editSizePrices} onChange={setEditSizePrices} />
               </View>
             ) : (
             <View style={styles.detailInfo}>
               <View style={styles.detailInfoRow}>
                 <View style={styles.detailInfoItem}>
-                  <Text style={styles.detailInfoValue}>{formatNaira(showDetail?.price ?? 0)}</Text>
+                  <Text style={styles.detailInfoValue}>{(() => { const r = priceRange(showDetail?.price ?? 0, showDetail?.size_prices); return r.min === r.max ? formatNaira(r.min) : `${formatNaira(r.min)} – ${formatNaira(r.max)}`; })()}</Text>
                   <Text style={styles.detailInfoLabel}>Set price</Text>
                 </View>
                 {showDetail?.engine_name && (
                   <View style={styles.detailInfoItem}>
-                    <Text style={styles.detailInfoValue}>⚙️ {showDetail.engine_name}</Text>
+                    <Text style={styles.detailInfoValue}>{showDetail.engine_name}</Text>
                     <Text style={styles.detailInfoLabel}>Engine type</Text>
                   </View>
                 )}
                 <View style={styles.detailInfoItem}>
                   <View style={[styles.statusBadge, showDetail?.is_active ? styles.activeBadge : styles.inactiveBadge]}>
                     <Text style={[styles.statusText, showDetail?.is_active ? styles.activeText : styles.inactiveText]}>
-                      {showDetail?.is_active ? 'Active' : 'Inactive'}
+                      {showDetail?.is_active ? 'On sale' : 'Hidden'}
                     </Text>
                   </View>
                   <Text style={styles.detailInfoLabel}>Status</Text>
@@ -480,19 +503,19 @@ export function SetsScreen() {
             )}
 
             <Text style={styles.detailSectionTitle}>
-              📋 Items ({detailItems.length})
+              In this set ({detailItems.length})
             </Text>
 
             <ScrollView style={styles.detailScroll}>
               {detailItems.map((item, idx) => (
                 <View key={item.product_id} style={[styles.detailItem, idx < detailItems.length - 1 && styles.detailItemBorder]}>
                   <View style={styles.detailItemLeft}>
-                    <Text style={styles.detailItemIcon}>🔧</Text>
+                    
                     <Text style={styles.detailItemName} numberOfLines={1}>{item.product_name}</Text>
                   </View>
                   <View style={styles.detailItemRight}>
                     <View style={styles.typeBadge}>
-                      <Text style={styles.typeBadgeText}>{item.type}</Text>
+                      <Text style={styles.typeBadgeText}>{TYPE_NAME[item.type] || item.type}</Text>
                     </View>
                     <Text style={styles.detailQty}>x{item.qty_required}</Text>
                   </View>
@@ -528,16 +551,15 @@ export function SetsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F2F1EE' },
-  header: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#E1DFDA' },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
+  header: { backgroundColor: '#fff', paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E1DFDA', marginBottom: 10 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   headerIcon: { fontSize: 22 },
   headerTitle: { fontSize: 20, fontWeight: '800', color: '#151513' },
-  addBtn: {
-    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 12, alignItems: 'center',
-    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
-  },
+  headerNote: { fontSize: 13, color: '#75726C', marginBottom: 10 },
+  hiddenText: { fontSize: 12, fontWeight: '600', color: '#A3A09A' },
+  addBtn: { backgroundColor: '#151513', borderRadius: 5, paddingHorizontal: 14, minHeight: 38, justifyContent: 'center' },
   addBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  countLabel: { fontSize: 12, color: '#75726C', paddingHorizontal: 14, paddingTop: 10, fontWeight: '500' },
+  countLabel: { fontSize: 13, color: '#151513', fontWeight: '600' },
   card: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     backgroundColor: '#fff', borderRadius: 6, padding: 14,
@@ -611,7 +633,7 @@ const styles = StyleSheet.create({
   typeBadge: {
     backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2,
   },
-  typeBadgeText: { fontSize: 10, fontWeight: '700', color: '#151513', textTransform: 'uppercase' },
+  typeBadgeText: { fontSize: 11, fontWeight: '600', color: '#57544F' },
   additionalItem: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
     paddingVertical: 10, paddingHorizontal: 10, borderRadius: 5, marginBottom: 4,

@@ -7,6 +7,7 @@ import { useAuthStore, useIsOwner } from '@/store/authStore'
 import type { EngineType, Product, ProductSet, SetItem } from '@/types'
 import { v4 as uuid } from 'uuid'
 import { emitSetCreated, emitSetUpdated } from '@/lib/sync-events'
+import { parseSizePrices, priceRange, sizePricesFromDrafts } from '@/lib/setPrices'
 
 type SelectedItem = {
   qty: number
@@ -30,6 +31,10 @@ export function SetsPage() {
   const [setName, setSetName] = useState('')
   const [setPrice, setSetPrice] = useState('0')
   const [selectedItems, setSelectedItems] = useState<Record<string, SelectedItem>>({})
+  // Sizes the shop sells (STD, 0.25…), and the price boxes for each when creating / editing a set.
+  const [sizeLabels, setSizeLabels] = useState<string[]>([])
+  const [createSizePrices, setCreateSizePrices] = useState<Record<string, string>>({})
+  const [editSizePrices, setEditSizePrices] = useState<Record<string, string>>({})
 
   useEffect(() => {
     loadData()
@@ -85,6 +90,13 @@ export function SetsPage() {
       )
       setEngineTypes(engineData)
       setProducts(productData)
+      const labels = await query<{ label: string }>(
+        `SELECT label FROM business_variant_labels
+         WHERE business_id = ? AND COALESCE(is_active, 1) = 1
+         ORDER BY CASE label WHEN 'STD' THEN -1 ELSE COALESCE(numeric_value, 0) END, label`,
+        [business.id]
+      )
+      setSizeLabels(labels.length ? labels.map((l) => l.label) : ['STD', '0.25', '0.50', '0.75', '1.00'])
     } catch (error) {
       console.error('Failed to load sets:', error)
     } finally {
@@ -104,6 +116,7 @@ export function SetsPage() {
     setSetName('')
     setSetPrice('0')
     setSelectedItems({})
+    setCreateSizePrices({})
     setShowModal(true)
   }
 
@@ -169,14 +182,15 @@ export function SetsPage() {
     const setId = uuid()
     const queries: { sql: string; params?: any[] }[] = [
       {
-        sql: `INSERT INTO sets (id, business_id, engine_type_id, name, price)
-              VALUES (?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO sets (id, business_id, engine_type_id, name, price, size_prices)
+              VALUES (?, ?, ?, ?, ?, ?)`,
         params: [
           setId,
           business.id,
           engineId,
           setName.trim(),
           parseFloat(setPrice) || 0,
+          Object.keys(sizePricesFromDrafts(createSizePrices)).length ? JSON.stringify(sizePricesFromDrafts(createSizePrices)) : null,
         ],
       },
     ]
@@ -200,6 +214,7 @@ export function SetsPage() {
         engineTypeId: engineId,
         name: setName.trim(),
         price: parseFloat(setPrice) || 0,
+        sizePrices: sizePricesFromDrafts(createSizePrices),
         items: selected.map(([productId, item]) => ({
           productId,
           qtyRequired: item.qty || 1,
@@ -219,6 +234,8 @@ export function SetsPage() {
     setEditingSet(set)
     setEditName(set.name)
     setEditPrice(String(set.price))
+    const existing = parseSizePrices(set.size_prices)
+    setEditSizePrices(Object.fromEntries(Object.entries(existing).map(([label, price]) => [label, String(price)])))
   }
 
   const handleUpdateSet = async (e: React.FormEvent) => {
@@ -226,12 +243,18 @@ export function SetsPage() {
     if (!business || !editingSet || !editName.trim()) return
 
     const nextPrice = parseFloat(editPrice) || 0
+    const nextSizePrices = sizePricesFromDrafts(editSizePrices)
 
     try {
       await transaction([
         {
-          sql: `UPDATE sets SET name = ?, price = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-          params: [editName.trim(), nextPrice, editingSet.id],
+          sql: `UPDATE sets SET name = ?, price = ?, size_prices = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          params: [
+            editName.trim(),
+            nextPrice,
+            Object.keys(nextSizePrices).length ? JSON.stringify(nextSizePrices) : null,
+            editingSet.id,
+          ],
         },
       ])
 
@@ -241,6 +264,7 @@ export function SetsPage() {
         engineTypeId: editingSet.engine_type_id,
         name: editName.trim(),
         price: nextPrice,
+        sizePrices: nextSizePrices,
         isActive: editingSet.is_active,
         items: (editingSet.items || []).map((item) => ({
           productId: item.product_id,
@@ -314,7 +338,18 @@ export function SetsPage() {
                       ))}
                     </td>
                     <td className={`fig align-top font-semibold ${makeable <= 0 ? 'text-red-500' : makeable <= lowStockThreshold ? 'text-amber-600' : 'text-ink-600'}`}>{makeable}</td>
-                    <td className="fig align-top font-medium text-ink-600">{formatNaira(set.price)}</td>
+                    <td className="fig align-top font-medium text-ink-600">
+                      {(() => {
+                        const range = priceRange(set.price, set.size_prices)
+                        const sized = Object.keys(parseSizePrices(set.size_prices)).length > 0
+                        return (
+                          <>
+                            {range.min === range.max ? formatNaira(range.min) : `${formatNaira(range.min)} – ${formatNaira(range.max)}`}
+                            {sized && <p className="mt-0.5 text-[11.5px] font-normal text-paper-500">priced by size</p>}
+                          </>
+                        )
+                      })()}
+                    </td>
                     {isOwner && (
                       <td className="!pr-0 text-right align-top">
                         <button
@@ -355,13 +390,20 @@ export function SetsPage() {
           />
 
           <Input
-            label="Set price"
+            label="Set price (any size without its own price)"
             type="number"
             min="0"
             step="0.01"
             value={setPrice}
             onChange={(e) => setSetPrice(e.target.value)}
             placeholder="0.00"
+          />
+
+          <SizePriceBoxes
+            labels={sizeLabels}
+            basePrice={parseFloat(setPrice) || 0}
+            values={createSizePrices}
+            onChange={setCreateSizePrices}
           />
 
           <div className="border border-gray-200 rounded-lg p-4 space-y-3">
@@ -409,7 +451,7 @@ export function SetsPage() {
         </form>
       </Modal>
 
-      <Modal isOpen={!!editingSet} onClose={() => setEditingSet(null)} title="Edit set" size="md">
+      <Modal isOpen={!!editingSet} onClose={() => setEditingSet(null)} title="Edit set" size="lg">
         <form onSubmit={handleUpdateSet} className="space-y-4">
           <Input
             label="Set name"
@@ -420,13 +462,20 @@ export function SetsPage() {
           />
 
           <Input
-            label="Set price"
+            label="Set price (any size without its own price)"
             type="number"
             min="0"
             step="0.01"
             value={editPrice}
             onChange={(e) => setEditPrice(e.target.value)}
             placeholder="0.00"
+          />
+
+          <SizePriceBoxes
+            labels={sizeLabels}
+            basePrice={parseFloat(editPrice) || 0}
+            values={editSizePrices}
+            onChange={setEditSizePrices}
           />
 
           <div className="flex justify-end gap-3 pt-2">
@@ -437,6 +486,43 @@ export function SetsPage() {
           </div>
         </form>
       </Modal>
+    </div>
+  )
+}
+
+function SizePriceBoxes({
+  labels,
+  basePrice,
+  values,
+  onChange,
+}: {
+  labels: string[]
+  basePrice: number
+  values: Record<string, string>
+  onChange: (next: Record<string, string>) => void
+}) {
+  return (
+    <div>
+      <p className="label">Price by size</p>
+      <p className="mt-0.5 text-[12px] text-paper-500">Leave a size empty to sell it at the set price.</p>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {labels.map((label) => (
+          <label key={label} className="flex items-center gap-2 rounded-md border border-border bg-surface-panel px-2.5 py-1.5">
+            <span className="num w-10 shrink-0 text-[12.5px] text-paper-600">{label}</span>
+            <span className="text-[12.5px] text-paper-500">₦</span>
+            <input
+              type="number"
+              min="0"
+              inputMode="decimal"
+              value={values[label] ?? ''}
+              onChange={(e) => onChange({ ...values, [label]: e.target.value })}
+              placeholder={basePrice > 0 ? String(basePrice) : '0'}
+              className="num min-w-0 flex-1 bg-transparent text-right text-[13.5px] text-ink-600 outline-none placeholder:text-paper-400"
+              aria-label={`Price for size ${label}`}
+            />
+          </label>
+        ))}
+      </div>
     </div>
   )
 }

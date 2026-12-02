@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import { query, transact, generateUUID, ensureProductVariantsForProduct, getLowStockThreshold } from '../lib/db';
 import { getCustomerBalance, getStockOnHand } from '../lib/read-model';
 import { formatNaira } from '../lib/currency';
+import { setPriceFor, priceRange, parseSizePrices } from '../lib/set-prices';
 import { emitSaleCreated, emitInventoryMovement, emitCustomerCreated } from '../lib/sync-events';
 import { getSyncStatus } from '../lib/sync-engine';
 import { colorTokens, typographyTokens } from '../theme/tokens';
@@ -52,6 +53,7 @@ interface SetRow {
   id: string;
   name: string;
   price: number;
+  size_prices?: string | null;
   items: SetComponent[];
 }
 
@@ -146,8 +148,8 @@ export function NewSaleScreen({ navigation }: any) {
     console.log(`[DIAG] loadData businessId=${businessId} active=${prods.length} total=${allProds.length}`, allProds.map(p => `${p.name}(qty=${p.quantity},active=${p.is_active})`));
     setProducts(prods);
 
-    const setsRaw = query<{ id: string; name: string; price: number }>(
-      `SELECT id, name, price
+    const setsRaw = query<{ id: string; name: string; price: number; size_prices: string | null }>(
+      `SELECT id, name, price, size_prices
        FROM sets
        WHERE business_id = ? AND is_active = 1
        ORDER BY name`,
@@ -429,8 +431,8 @@ export function NewSaleScreen({ navigation }: any) {
             variantLabel: selected.label,
             variantId: Object.values(selected.variantsByProduct)[0]?.variant_id ?? null,
             quantity: pickerQty,
-            unitPrice: selectedSet.price,
-            subtotal: selectedSet.price * pickerQty,
+            unitPrice: setPriceFor(selectedSet.price, selectedSet.size_prices, selected.label),
+            subtotal: setPriceFor(selectedSet.price, selectedSet.size_prices, selected.label) * pickerQty,
             availableStock: selected.available,
             setItems: selectedSet.items,
             setVariantMap: selected.variantsByProduct,
@@ -1058,7 +1060,7 @@ export function NewSaleScreen({ navigation }: any) {
                         {isZeroStock ? 'Short of parts' : `Can make ${availableEstimate}`}
                       </Text>
                     </View>
-                    <Text style={styles.cardPrice}>{formatNaira(setItem.price)}</Text>
+                    <Text style={styles.cardPrice}>{(() => { const r = priceRange(setItem.price, setItem.size_prices); return r.min === r.max ? formatNaira(r.min) : `from ${formatNaira(r.min)}`; })()}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -1290,6 +1292,11 @@ export function NewSaleScreen({ navigation }: any) {
                     <Text style={[styles.pillStock, active && styles.pillStockActive]}>
                       {stock <= 0 ? 'Out' : `${stock} left`}
                     </Text>
+                    {pickerMode === 'set' && selectedSet && Object.keys(parseSizePrices(selectedSet.size_prices)).length > 0 ? (
+                      <Text style={[styles.pillStock, active && styles.pillStockActive]}>
+                        {formatNaira(setPriceFor(selectedSet.price, selectedSet.size_prices, label))}
+                      </Text>
+                    ) : null}
                   </TouchableOpacity>
                 );
               })}

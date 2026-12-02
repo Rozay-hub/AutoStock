@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { isRunningLow, useLowStockThreshold } from '@/lib/stock'
 import { Button, Input, Modal, PageLoading, Segmented } from '@/components/ui'
+import { setPriceFor } from '@/lib/setPrices'
 import { formatNaira } from '@/lib/currency'
 import { query, transaction, run } from '@/lib/db'
 import { getCustomerBalance, getStockOnHand } from '@/lib/read-model'
@@ -550,8 +551,8 @@ export function NewSalePage() {
         variant_label: variantLabel,
         name: `${set.name} (${variantLabel})`,
         quantity: 1,
-        unit_price: set.price,
-        subtotal: set.price,
+        unit_price: setPriceFor(set.price, (set as any).size_prices, variantLabel),
+        subtotal: setPriceFor(set.price, (set as any).size_prices, variantLabel),
         available_stock: set.available_stock ?? 0,
         set_items: (set.items || []).map((item) => ({
           product_id: item.product_id,
@@ -618,10 +619,14 @@ export function NewSalePage() {
         }
         if (item.type === 'set') {
           const baseName = item.name.split(' (')[0]
+          const set = sets.find((s) => s.id === item.set_id)
+          const price = set ? setPriceFor(set.price, (set as any).size_prices, label) : item.unit_price
           return {
             ...item,
             variant_label: label,
             name: `${baseName} (${label})`,
+            unit_price: price,
+            subtotal: price * item.quantity,
           }
         }
         return item

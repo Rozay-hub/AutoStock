@@ -348,12 +348,13 @@ export function emitEngineTypeDeactivated(params: {
 
 export function emitSetUpdated(params: {
   setId: string; businessId: string; engineTypeId: string | null;
-  name: string; price: number; isActive: boolean;
+  name: string; price: number; isActive: boolean; sizePrices?: Record<string, number>;
   items: Array<{ productId: string; qtyRequired: number }>;
 }): void {
   emitSyncEvent('SET_UPDATED', {
     set_id: params.setId, business_id: params.businessId, engine_type_id: params.engineTypeId,
     name: params.name, price: params.price, is_active: params.isActive,
+    ...(params.sizePrices ? { size_prices: params.sizePrices } : {}),
     items: params.items.map((i) => ({ product_id: i.productId, qty_required: i.qtyRequired })),
     updated_at: new Date().toISOString(),
   });
@@ -361,11 +362,13 @@ export function emitSetUpdated(params: {
 
 export function emitSetCreated(params: {
   setId: string; businessId: string; engineTypeId: string | null;
-  name: string; price: number; items: Array<{ productId: string; qtyRequired: number }>; createdAt: string;
+  name: string; price: number; sizePrices?: Record<string, number>;
+  items: Array<{ productId: string; qtyRequired: number }>; createdAt: string;
 }): void {
   emitSyncEvent('SET_CREATED', {
     set_id: params.setId, business_id: params.businessId, engine_type_id: params.engineTypeId,
     name: params.name, price: params.price,
+    ...(params.sizePrices ? { size_prices: params.sizePrices } : {}),
     items: params.items.map((i) => ({ product_id: i.productId, qty_required: i.qtyRequired })),
     created_at: params.createdAt,
   });

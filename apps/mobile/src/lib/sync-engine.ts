@@ -4911,14 +4911,24 @@ function applyEngineTypeDeactivated(p: any): void {
   run('UPDATE engine_types SET is_active = 0, updated_at = ? WHERE id = ?', [p.updated_at, p.engine_type_id]);
 }
 
+function sizePricesJson(raw: any): string | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const clean: Record<string, number> = {};
+  for (const [label, price] of Object.entries(raw)) {
+    const n = Number(price);
+    if (label && Number.isFinite(n) && n > 0) clean[label] = n;
+  }
+  return Object.keys(clean).length ? JSON.stringify(clean) : null;
+}
+
 function applySetCreated(p: any): void {
   if (getOne('SELECT 1 FROM sets WHERE id = ?', [p.set_id])) return;
   ensureBusinessExists(p.business_id);
   const engineTypeId = p.engine_type_id && rowExists('SELECT 1 FROM engine_types WHERE id = ?', [p.engine_type_id])
     ? p.engine_type_id
     : null;
-  run('INSERT INTO sets (id, business_id, engine_type_id, name, price, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    [p.set_id, p.business_id, engineTypeId, p.name, p.price, p.created_at]);
+  run('INSERT INTO sets (id, business_id, engine_type_id, name, price, size_prices, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [p.set_id, p.business_id, engineTypeId, p.name, p.price, sizePricesJson(p.size_prices), p.created_at]);
   for (const item of p.items) {
     if (!rowExists('SELECT 1 FROM products WHERE id = ?', [item.product_id])) continue;
     run('INSERT INTO set_items (id, set_id, product_id, qty_required) VALUES (?, ?, ?, ?)',
@@ -4932,6 +4942,10 @@ function applySetUpdated(p: any): void {
     : null;
   run('UPDATE sets SET engine_type_id = ?, name = ?, price = ?, is_active = ?, updated_at = ? WHERE id = ?',
     [engineTypeId, p.name, p.price, p.is_active ? 1 : 0, p.updated_at, p.set_id]);
+  // Older apps don't send size prices; only replace them when the event carries them.
+  if (p.size_prices !== undefined) {
+    run('UPDATE sets SET size_prices = ? WHERE id = ?', [sizePricesJson(p.size_prices), p.set_id]);
+  }
   run('DELETE FROM set_items WHERE set_id = ?', [p.set_id]);
   for (const item of p.items) {
     if (!rowExists('SELECT 1 FROM products WHERE id = ?', [item.product_id])) continue;

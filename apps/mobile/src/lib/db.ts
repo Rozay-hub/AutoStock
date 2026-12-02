@@ -499,6 +499,10 @@ export function ensureSchema(): void {
   if (!columnExists('businesses', 'backup_nag_snooze_until')) {
     db.runSync('ALTER TABLE businesses ADD COLUMN backup_nag_snooze_until TEXT');
   }
+  // A set can carry its own price per size (JSON {"0.25": 95000}); empty means the main price.
+  if (!columnExists('sets', 'size_prices')) {
+    db.runSync('ALTER TABLE sets ADD COLUMN size_prices TEXT');
+  }
   if (!columnExists('businesses', 'low_stock_threshold')) {
     db.runSync('ALTER TABLE businesses ADD COLUMN low_stock_threshold INTEGER DEFAULT 2');
   }

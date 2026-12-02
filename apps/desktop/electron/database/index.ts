@@ -312,6 +312,7 @@ function runMigrations(): void {
   applyMigrationIfNeeded('027_sync_outbox_reversals', applyMigration027)
   applyMigrationIfNeeded('028_widen_products_type_check', applyMigration028)
   applyMigrationIfNeeded('029_low_stock_threshold', applyMigration029)
+  applyMigrationIfNeeded('030_set_size_prices', applyMigration030)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -1816,6 +1817,14 @@ function applyMigration027(): void {
 // a hard error here the way it did on mobile, but it's still real schema corruption —
 // hence the same safe ordering as the mobile fix, plus a foreign_key_check as a cheap
 // safety net that costs nothing even with enforcement off.
+// A set can carry its own price per size (JSON {"0.25": 95000}); empty means the main price.
+function applyMigration030(): void {
+  if (!db) return
+  if (!columnExists('sets', 'size_prices')) {
+    db.run('ALTER TABLE sets ADD COLUMN size_prices TEXT')
+  }
+}
+
 function applyMigration029(): void {
   if (!db) return
   if (!columnExists('businesses', 'low_stock_threshold')) {

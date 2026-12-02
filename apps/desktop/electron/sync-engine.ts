@@ -5339,14 +5339,24 @@ function applyEngineTypeDeactivated(p: any): void {
   )
 }
 
+function sizePricesJson(raw: any): string | null {
+  if (!raw || typeof raw !== 'object') return null
+  const clean: Record<string, number> = {}
+  for (const [label, price] of Object.entries(raw)) {
+    const n = Number(price)
+    if (label && Number.isFinite(n) && n > 0) clean[label] = n
+  }
+  return Object.keys(clean).length ? JSON.stringify(clean) : null
+}
+
 function applySetCreated(p: any): void {
   const db = getDatabase()
   const exists = db.exec('SELECT 1 FROM sets WHERE id = ?', [p.set_id])
   if (exists.length > 0 && exists[0].values.length > 0) return
 
   db.run(
-    'INSERT INTO sets (id, business_id, engine_type_id, name, price, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    [p.set_id, p.business_id, p.engine_type_id, p.name, p.price, p.created_at]
+    'INSERT INTO sets (id, business_id, engine_type_id, name, price, size_prices, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [p.set_id, p.business_id, p.engine_type_id, p.name, p.price, sizePricesJson(p.size_prices), p.created_at]
   )
 
   for (const item of p.items) {
@@ -5364,6 +5374,10 @@ function applySetUpdated(p: any): void {
     'UPDATE sets SET engine_type_id = ?, name = ?, price = ?, is_active = ?, updated_at = ? WHERE id = ?',
     [p.engine_type_id, p.name, p.price, p.is_active ? 1 : 0, p.updated_at, p.set_id]
   )
+  // Older apps don't send size prices; only replace them when the event carries them.
+  if (p.size_prices !== undefined) {
+    db.run('UPDATE sets SET size_prices = ? WHERE id = ?', [sizePricesJson(p.size_prices), p.set_id])
+  }
 
   // Replace set_items
   db.run('DELETE FROM set_items WHERE set_id = ?', [p.set_id])

@@ -482,6 +482,7 @@ export async function emitSetCreated(params: {
   engineTypeId: string | null
   name: string
   price: number
+  sizePrices?: Record<string, number>
   items: Array<{ productId: string; qtyRequired: number }>
   createdAt: string
 }): Promise<void> {
@@ -491,6 +492,7 @@ export async function emitSetCreated(params: {
     engine_type_id: params.engineTypeId,
     name: params.name,
     price: params.price,
+    ...(params.sizePrices ? { size_prices: params.sizePrices } : {}),
     items: params.items.map((i) => ({
       product_id: i.productId,
       qty_required: i.qtyRequired,
@@ -505,6 +507,7 @@ export async function emitSetUpdated(params: {
   engineTypeId: string | null
   name: string
   price: number
+  sizePrices?: Record<string, number>
   isActive: boolean
   items: Array<{ productId: string; qtyRequired: number }>
 }): Promise<void> {
@@ -514,6 +517,7 @@ export async function emitSetUpdated(params: {
     engine_type_id: params.engineTypeId,
     name: params.name,
     price: params.price,
+    ...(params.sizePrices ? { size_prices: params.sizePrices } : {}),
     is_active: params.isActive,
     items: params.items.map((i) => ({
       product_id: i.productId,
