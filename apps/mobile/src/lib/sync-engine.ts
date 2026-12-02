@@ -2417,30 +2417,54 @@ function dedupeProductsByNaturalKey(businessId: string): { groupsMerged: number;
 // Token Refresh
 // ============================================
 
+// Renewing the 15-minute sign-in. Only the server saying "no" (401/403) ends the session.
+// A sleeping or restarting server, a timeout or no signal is NOT a logout: the tokens are
+// kept, this throws a "can't reach the server" error, and the next sync tries again.
+// One renewal at a time: the server swaps the renewal token on each use, so two at once
+// would make the second look invalid and log the user out.
+let refreshInFlight: Promise<boolean> | null = null;
+
 async function tryRefreshToken(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = refreshTokenOnce().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+async function refreshTokenOnce(): Promise<boolean> {
   const refreshTok = await getRefreshToken();
   if (!refreshTok) return false;
 
+  let res: Response;
   try {
     const deviceId = getDeviceId();
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    const res = await fetch(`${getApiUrl()}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: refreshTok, device_id: deviceId }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-
-    if (!res.ok) { await clearTokens(); return false; }
-
-    const data: any = await res.json();
-    await setTokens(data.access_token, data.refresh_token || refreshTok);
-    return true;
+    // The free server can take close to a minute to wake up.
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    try {
+      res = await fetch(`${getApiUrl()}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshTok, device_id: deviceId }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
   } catch {
-    return false;
+    throw new Error("Can't reach the server right now. Your work is saved and will sync later.");
   }
+
+  if (res.status === 401 || res.status === 403) return false;
+  if (!res.ok) {
+    throw new Error("Can't reach the server right now. Your work is saved and will sync later.");
+  }
+
+  const data: any = await res.json();
+  await setTokens(data.access_token, data.refresh_token || refreshTok);
+  return true;
 }
 
 export async function fetchWithAuth(path: string, init?: RequestInit): Promise<any> {

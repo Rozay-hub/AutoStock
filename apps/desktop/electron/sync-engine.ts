@@ -1104,25 +1104,51 @@ async function fetchWithBaseFallback(
 // Token Refresh
 // ============================================
 
+// Renewing the 15-minute sign-in. Only the server saying "no" (401/403) ends the session.
+// A sleeping or restarting server, a timeout or no connection is NOT a logout: the tokens
+// are kept, this throws a "can't reach the server" error, and the next sync tries again.
+// One renewal at a time: the server swaps the renewal token on each use, so two at once
+// would make the second look invalid and sign the user out.
+let refreshInFlight: Promise<boolean> | null = null
+
 async function tryRefreshToken(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = refreshTokenOnce().finally(() => {
+      refreshInFlight = null
+    })
+  }
+  return refreshInFlight
+}
+
+const SERVER_UNREACHABLE = "Can't reach the server right now. Your work is saved and will sync later."
+
+async function refreshTokenOnce(): Promise<boolean> {
   if (!refreshToken) return false
 
+  let response: Response
   try {
     const deviceId = getDeviceId()
-    const response = await fetchWithBaseFallback('/auth/refresh', {
+    response = await fetchWithBaseFallback('/auth/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         refresh_token: refreshToken,
         device_id: deviceId,
       }),
-    })
+    }, 45000)
+  } catch {
+    throw new Error(SERVER_UNREACHABLE)
+  }
 
-    if (!response.ok) {
-      clearTokens()
-      return false
-    }
+  if (response.status === 401 || response.status === 403) {
+    clearTokens()
+    return false
+  }
+  if (!response.ok) {
+    throw new Error(SERVER_UNREACHABLE)
+  }
 
+  try {
     const data: any = await response.json()
     accessToken = data.access_token
     if (data.refresh_token) {
@@ -1144,7 +1170,7 @@ async function tryRefreshToken(): Promise<boolean> {
 
     return true
   } catch {
-    return false
+    throw new Error(SERVER_UNREACHABLE)
   }
 }
 

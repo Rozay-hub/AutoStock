@@ -217,8 +217,14 @@ export class AuthService {
       throw new UnauthorizedException('This device has been revoked by the business owner');
     }
 
-    // Rotate refresh token
-    await this.refreshTokenRepo.remove(foundToken);
+    // Rotate the refresh token, but let the old one keep working for 2 minutes. If the
+    // device never received this reply (timeout while the server was waking, dropped
+    // signal), it can retry with the token it still holds instead of being signed out.
+    const graceUntil = new Date(Date.now() + 2 * 60 * 1000);
+    if (new Date(foundToken.expires_at) > graceUntil) {
+      foundToken.expires_at = graceUntil;
+      await this.refreshTokenRepo.save(foundToken);
+    }
     const business = await this.businessRepo.findOne({ where: { id: user.business_id } });
     return this.generateTokens(user, deviceId, undefined, business?.name);
   }

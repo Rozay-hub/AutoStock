@@ -1,6 +1,5 @@
 /**
  * Picks the right chart for each report from the server's `series` block.
- * Reports without a readable series (e.g. turnover, which only carries internal SKU codes) show no chart.
  */
 import { Card } from '@/components/ui'
 import { formatNaira } from '@/lib/currency'
@@ -72,6 +71,21 @@ export function ReportCharts({
             label: humanizeCategory(String(row.category)),
             value: Number(row.value) || 0,
           }))}
+        />
+      </ChartCard>
+    )
+  }
+
+  if (reportType === 'turnover' && Array.isArray(series.turnoverBySku)) {
+    const rows = series.turnoverBySku.filter((row: any) => row.part && Number(row.turnover) > 0)
+    if (rows.length === 0) return null
+    const times = (n: number) => `${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}×`
+    return (
+      <ChartCard title="Sizes that sell fastest (times the stock sold over)">
+        <RankBars
+          valueLabel="Turnover"
+          format={times}
+          items={rows.map((row: any) => ({ label: String(row.part), value: Number(row.turnover) || 0 }))}
         />
       </ChartCard>
     )

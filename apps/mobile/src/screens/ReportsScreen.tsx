@@ -518,7 +518,61 @@ function extractQuickKpi(payload: ReportPayload | undefined, quickKpiLabel: stri
   return value.toLocaleString();
 }
 
+// Plain names for the server's report keys (table titles, column heads, figures).
+const REPORT_LABELS: Record<string, string> = {
+  topProducts: 'Top sellers, by part and size',
+  topProductsByProfit: 'Most profit, by part and size',
+  worstProductsByProfit: 'Least profit, by part and size',
+  unitsSoldByProduct: 'Units sold, by part and size',
+  revenueByProduct: 'Money made, by part and size',
+  returnCounts: 'Returns, by part and size',
+  skuValuation: 'Stock value, by part and size',
+  deadStock: 'Not sold lately',
+  fastMoving: 'Selling fast',
+  slowMoving: 'Selling slowly',
+  revenueByDay: 'Takings by day',
+  revenueByCategory: 'Takings by part type',
+  profitByCategory: 'Profit by part type',
+  valueByCategory: 'Value by part type',
+  topCustomersBySpend: 'Customers who spend most',
+  customerFrequency: 'How often customers buy',
+  recencyBuckets: 'When customers last bought',
+  part: 'Part and size',
+  product: 'Part',
+  units_sold: 'Units sold',
+  qty_on_hand: 'In stock',
+  avg_cost: 'Average cost',
+  cogs: 'Cost',
+  margin_pct: 'Margin %',
+  invoice_count: 'Sales',
+  return_count: 'Returned',
+  share_pct: 'Share %',
+  last_sold_date: 'Last sold',
+  days_since_sold: 'Days since sold',
+  opening_qty: 'Opening stock',
+  closing_qty: 'Closing stock',
+  avg_inventory: 'Average stock',
+  turnover_rate: 'Turnover',
+  avg_inventory_approx: 'Estimated',
+  grossRevenue: 'Takings',
+  invoiceCount: 'Sales',
+  averageOrderValue: 'Average sale',
+  totalInventoryValue: 'Stock value',
+  deadStockCount: 'Sizes not sold lately',
+  skuCount: 'Sizes counted',
+  bestSellerUnits: 'Units of best seller',
+  topRevenueProduct: 'Top part and size',
+  topRevenueValue: 'Its takings',
+  avgSpendPerCustomer: 'Average spend per customer',
+  fastMovingCount: 'Sizes selling fast',
+  slowMovingCount: 'Sizes selling slowly',
+  grossMarginPct: 'Margin %',
+  grossProfit: 'Profit',
+  overallTurnover: 'Turnover',
+};
+
 function humanize(text: string): string {
+  if (REPORT_LABELS[text]) return REPORT_LABELS[text];
   const label = text
     .replace(/([A-Z])/g, ' $1')
     .replace(/[_-]+/g, ' ')

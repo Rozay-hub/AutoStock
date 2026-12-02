@@ -92,6 +92,19 @@ export function ReportCharts({
     );
   }
 
+  if (reportType === 'turnover' && Array.isArray(series.turnoverBySku)) {
+    const rows = series.turnoverBySku.filter((row: any) => row.part && Number(row.turnover) > 0);
+    if (rows.length === 0) return null;
+    return (
+      <ChartCard title="Sizes that sell fastest">
+        <RankBars
+          format={(n) => `${Math.round(n * 100) / 100}×`}
+          items={rows.map((row: any) => ({ label: String(row.part), value: Number(row.turnover) || 0 }))}
+        />
+      </ChartCard>
+    );
+  }
+
   if (reportType === 'product-performance' && Array.isArray(series.topByRevenue) && series.topByRevenue.length > 0) {
     return (
       <ChartCard title="Parts that brought in the most money">

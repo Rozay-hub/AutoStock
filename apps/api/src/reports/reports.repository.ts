@@ -27,6 +27,8 @@ export interface NetItemRow {
 export interface ReturnItemRow {
   day: string;
   productId: string | null;
+  variantId: string | null;
+  variantLabel: string | null;
   productName: string;
   returnQty: number;
   returnAmount: number;
@@ -307,6 +309,8 @@ export class ReportsRepository {
       SELECT
         r.created_at::date::text AS day,
         NULLIF(it->>'product_id', '') AS product_id,
+        NULLIF(it->>'variant_id', '') AS variant_id,
+        NULLIF(it->>'variant_label', '') AS variant_label,
         COALESCE(pd.product_name, COALESCE(NULLIF(it->>'name', ''), 'Unknown item')) AS product_name,
         SUM(COALESCE((it->>'qty')::numeric, 0))::float8 AS return_qty,
         SUM(COALESCE((it->>'line_total')::numeric, 0))::float8 AS return_amount
@@ -322,6 +326,8 @@ export class ReportsRepository {
       GROUP BY
         r.created_at::date::text,
         NULLIF(it->>'product_id', ''),
+        NULLIF(it->>'variant_id', ''),
+        NULLIF(it->>'variant_label', ''),
         COALESCE(pd.product_name, COALESCE(NULLIF(it->>'name', ''), 'Unknown item'))
       ORDER BY return_amount DESC
       `,
@@ -337,6 +343,8 @@ export class ReportsRepository {
     return rows.map((row: any) => ({
       day: String(row.day),
       productId: row.product_id ? String(row.product_id) : null,
+      variantId: row.variant_id ? String(row.variant_id) : null,
+      variantLabel: row.variant_label ? String(row.variant_label) : null,
       productName: String(row.product_name || 'Unknown item'),
       returnQty: this.toNumber(row.return_qty),
       returnAmount: this.toNumber(row.return_amount),

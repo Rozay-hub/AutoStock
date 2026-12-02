@@ -80,12 +80,11 @@ export class ReportsService {
     const filters = this.pickFilters(query);
     const generatedAt = new Date().toISOString();
 
-    const netItems = await this.reportsRepository.fetchNetItems(
-      businessId,
-      range.startDate,
-      range.endDateExclusive,
-      filters,
-    );
+    const [netItems, variantDim] = await Promise.all([
+      this.reportsRepository.fetchNetItems(businessId, range.startDate, range.endDateExclusive, filters),
+      this.reportsRepository.fetchVariantDimension(businessId),
+    ]);
+    const sizeLabel = this.sizeLabeller(variantDim);
 
     const totals = this.aggregateTotals(netItems);
     const dailyMap = new Map<string, { revenue: number; saleIds: Set<string> }>();
@@ -100,9 +99,9 @@ export class ReportsService {
 
       categoryMap.set(row.category, (categoryMap.get(row.category) || 0) + row.netRevenue);
 
-      const productKey = this.productKey(row.productId, row.productName);
+      const productKey = this.sizeKey(row.productId, row.variantId, row.productName);
       const product = productMap.get(productKey) || {
-        product: row.productName,
+        product: this.sizeName(row.productName, sizeLabel(row.variantId)),
         revenue: 0,
         units: 0,
       };
@@ -163,12 +162,11 @@ export class ReportsService {
     const filters = this.pickFilters(query);
     const generatedAt = new Date().toISOString();
 
-    const netItems = await this.reportsRepository.fetchNetItems(
-      businessId,
-      range.startDate,
-      range.endDateExclusive,
-      filters,
-    );
+    const [netItems, variantDim] = await Promise.all([
+      this.reportsRepository.fetchNetItems(businessId, range.startDate, range.endDateExclusive, filters),
+      this.reportsRepository.fetchVariantDimension(businessId),
+    ]);
+    const sizeLabel = this.sizeLabeller(variantDim);
 
     const totals = this.aggregateTotals(netItems);
     const grossProfit = totals.revenue - totals.cost;
@@ -188,9 +186,9 @@ export class ReportsService {
       category.profit += profit;
       byCategoryMap.set(row.category, category);
 
-      const productKey = this.productKey(row.productId, row.productName);
+      const productKey = this.sizeKey(row.productId, row.variantId, row.productName);
       const product = byProductMap.get(productKey) || {
-        product: row.productName,
+        product: this.sizeName(row.productName, sizeLabel(row.variantId)),
         revenue: 0,
         cost: 0,
         profit: 0,
@@ -295,8 +293,7 @@ export class ReportsService {
 
     const skuTable = snapshots
       .map((row) => ({
-        sku: row.sku,
-        product: row.productName,
+        part: this.sizeName(row.productName, row.variantLabel),
         category: row.category,
         qty_on_hand: this.round(row.qtyOnHand),
         avg_cost: this.round(row.avgCost),
@@ -401,6 +398,7 @@ export class ReportsService {
         turnoverBySku: turnoverRows
           .map((row) => ({
             sku: row.sku,
+            part: this.sizeName(row.productName, row.variantLabel),
             turnover: this.round(row.turnoverRate),
           }))
           .sort((a, b) => b.turnover - a.turnover)
@@ -419,10 +417,14 @@ export class ReportsService {
     const filters = this.pickFilters(query);
     const generatedAt = new Date().toISOString();
 
-    const [netItems, returnItems] = await Promise.all([
+    const [netItems, returnItems, variantDim] = await Promise.all([
       this.reportsRepository.fetchNetItems(businessId, range.startDate, range.endDateExclusive, filters),
       this.reportsRepository.fetchReturnItems(businessId, range.startDate, range.endDateExclusive, filters),
+      this.reportsRepository.fetchVariantDimension(businessId),
     ]);
+    const sizeLabel = this.sizeLabeller(variantDim);
+    // A return line may carry only the size's label; find its size id so it joins the sale's row.
+    const variantIdByLabel = new Map(variantDim.map((v) => [`${v.productId}|${v.label}`, v.variantId] as const));
 
     const byProduct = new Map<
       string,
@@ -437,9 +439,9 @@ export class ReportsService {
 
     for (const row of netItems) {
       if (!row.productId) continue;
-      const key = row.productId;
+      const key = this.sizeKey(row.productId, row.variantId, row.productName);
       const current = byProduct.get(key) || {
-        product: row.productName,
+        product: this.sizeName(row.productName, sizeLabel(row.variantId)),
         units: 0,
         revenue: 0,
         profit: 0,
@@ -453,9 +455,11 @@ export class ReportsService {
 
     for (const row of returnItems) {
       if (!row.productId) continue;
-      const key = row.productId;
+      const variantId =
+        row.variantId || (row.variantLabel ? variantIdByLabel.get(`${row.productId}|${row.variantLabel}`) || null : null);
+      const key = this.sizeKey(row.productId, variantId, row.productName);
       const current = byProduct.get(key) || {
-        product: row.productName,
+        product: this.sizeName(row.productName, sizeLabel(variantId) || row.variantLabel),
         units: 0,
         revenue: 0,
         profit: 0,
@@ -1044,8 +1048,7 @@ export class ReportsService {
 
   private toTurnoverTableRow(row: TurnoverSnapshot) {
     return {
-      sku: row.sku,
-      product: row.productName,
+      part: this.sizeName(row.productName, row.variantLabel),
       category: row.category,
       units_sold: this.round(row.unitsSold),
       opening_qty: this.round(row.openingQty),
@@ -1102,6 +1105,20 @@ export class ReportsService {
     const productsWithVariantRows = new Set(rows.filter((row) => !!row.variantId).map((row) => row.productId));
     if (!productsWithVariantRows.size) return rows;
     return rows.filter((row) => !(row.variantId === null && productsWithVariantRows.has(row.productId)));
+  }
+
+  // Reports name the exact size a shop sells ("4D56 Conrod · 0.25"), not just the part.
+  private sizeLabeller(variantDim: Array<{ variantId: string; label: string | null }>) {
+    const labels = new Map(variantDim.map((v) => [v.variantId, v.label] as const));
+    return (variantId: string | null): string | null => (variantId ? labels.get(variantId) || null : null);
+  }
+
+  private sizeKey(productId: string | null, variantId: string | null, productName: string): string {
+    return `${this.productKey(productId, productName)}|${variantId || ''}`;
+  }
+
+  private sizeName(productName: string, label: string | null | undefined): string {
+    return label ? `${productName} · ${label}` : productName;
   }
 
   private formatSku(productId: string, variantId: string | null, variantLabel: string | null): string {
