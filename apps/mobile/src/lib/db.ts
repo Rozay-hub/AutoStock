@@ -22,6 +22,39 @@ interface BusinessRegistryEntry {
 // event handler — both of which run after the full RN runtime is ready.
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Reconnect once if a connection was closed underneath us
+// ---------------------------------------------------------------------------
+// On Android the native connection can be closed while the app still holds the JS
+// handle (an old handle to the same file being cleaned up, a reload in Expo Go). The next
+// call then fails with "Call to function 'NativeDatabase.prepareSync' has been rejected
+// ... NullPointerException" — seen at sign-in on an Android tablet. Both handles below
+// are wrapped: a call that hits a closed connection reopens the file and runs once more.
+function isDeadConnection(error: unknown): boolean {
+  const message = String((error as any)?.message || error || '');
+  return /NullPointerException|has been rejected|database is closed|Access to closed resource/i.test(message);
+}
+
+function resilientDb(open: () => SQLite.SQLiteDatabase): SQLite.SQLiteDatabase {
+  let handle = open();
+  return new Proxy({} as SQLite.SQLiteDatabase, {
+    get(_target, prop) {
+      const value = (handle as any)[prop];
+      if (typeof value !== 'function') return value;
+      return (...args: any[]) => {
+        try {
+          return (handle as any)[prop](...args);
+        } catch (error) {
+          if (prop === 'closeSync' || !isDeadConnection(error)) throw error;
+          console.warn('[DB] connection was closed; reopening and retrying', String(prop));
+          handle = open();
+          return (handle as any)[prop](...args);
+        }
+      };
+    },
+  });
+}
+
 let _initialized = false;
 let registryDb: SQLite.SQLiteDatabase;
 let dbName: string;
@@ -32,7 +65,7 @@ function initDatabases(): void {
   _initialized = true;
 
   // 1. Open the registry (always 'autostock-registry.db')
-  registryDb = SQLite.openDatabaseSync('autostock-registry.db');
+  registryDb = resilientDb(() => SQLite.openDatabaseSync('autostock-registry.db'));
   registryDb.execSync(`
     CREATE TABLE IF NOT EXISTS business_registry (
       id TEXT PRIMARY KEY,
@@ -53,7 +86,7 @@ function initDatabases(): void {
 
   // 3. Open the main business DB
   dbName = resolveDbName();
-  db = SQLite.openDatabaseSync(dbName);
+  db = resilientDb(() => SQLite.openDatabaseSync(dbName));
 }
 
 function getRegistryLastBusinessId(): string | null {
@@ -157,12 +190,15 @@ export function switchDatabase(businessId: string, businessName?: string): void 
   );
   const newDbName = entry[0]?.db_file || `autostock_${businessId}.db`;
 
+  // Only reopen when the file actually changes. Opening the same file a second time and
+  // dropping the old handle let Android close the shared connection when the old handle
+  // was cleaned up, so the next call failed with "prepareSync has been rejected ...
+  // NullPointerException" (seen at sign-in on an Android tablet).
   if (newDbName !== dbName) {
     try { db.closeSync(); } catch {}
+    dbName = newDbName;
+    db = resilientDb(() => SQLite.openDatabaseSync(dbName));
   }
-
-  dbName = newDbName;
-  db = SQLite.openDatabaseSync(dbName);
   ensureSchema();
 }
 
@@ -177,7 +213,7 @@ export function closeActiveDatabase(): void {
 // running the normal migrations and returning whatever business row the new file contains so
 // the caller can verify it's actually an AutoStock backup for the expected business.
 export function reopenActiveDatabase(): { businessId: string | null; businessName: string | null } {
-  db = SQLite.openDatabaseSync(dbName);
+  db = resilientDb(() => SQLite.openDatabaseSync(dbName));
   ensureSchema();
   const rows = db.getAllSync<{ id: string; name: string }>('SELECT id, name FROM businesses LIMIT 1');
   return { businessId: rows[0]?.id ?? null, businessName: rows[0]?.name ?? null };
