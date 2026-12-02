@@ -48,7 +48,7 @@ const PRESETS: Array<{ value: DatePreset; label: string }> = [
   { value: 'custom', label: 'Custom' },
 ];
 
-const CATEGORY_FILTERS = ['', 'main', 'conrod', 'piston_ring', 'cylinder_liner', 'other', 'set'];
+const CATEGORY_FILTERS = ['', 'main', 'conrod', 'thrust_washer', 'piston_ring', 'cylinder_liner', 'other', 'set'];
 const DEFAULT_TABLE_ROWS = 10;
 const TABLE_ROWS_STEP = 10;
 

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, Modal, ScrollView, Pressable,
   RefreshControl, useWindowDimensions,
@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID, getLowStockThreshold } from '../lib/db';
 import { formatNaira } from '../lib/currency';
+import { brandFromName, partName, type PartBrand, type PartType } from '../lib/part-kinds';
 import { emitProductCreated, emitProductUpdated, emitInventoryMovement, emitProductVariantCreated, emitProductVariantUpdated } from '../lib/sync-events';
 import { syncNow } from '../lib/sync-engine';
 
@@ -35,7 +36,7 @@ const DEFAULT_VARIANT_LABELS: Array<{ label: string; numeric: number | null }> =
   { label: '1.00', numeric: 1.0 },
 ];
 
-type TypeFilter = 'all' | 'main' | 'conrod' | 'piston_ring' | 'cylinder_liner' | 'other';
+type TypeFilter = 'all' | 'main' | 'conrod' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer' | 'other';
 type StockFilter = 'any' | 'low' | 'out';
 interface SizeStock { label: string; qty: number }
 
@@ -43,6 +44,7 @@ const TYPE_FILTERS: Array<{ value: TypeFilter; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'main', label: 'Mains' },
   { value: 'conrod', label: 'Conrods' },
+  { value: 'thrust_washer', label: 'Thrust' },
   { value: 'piston_ring', label: 'Rings' },
   { value: 'cylinder_liner', label: 'Liners' },
   { value: 'other', label: 'Other' },
@@ -55,9 +57,19 @@ const STOCK_FILTERS: Array<{ value: StockFilter; label: string }> = [
 const TYPE_LABEL: Record<string, string> = {
   main: 'Main bearing',
   conrod: 'Conrod bearing',
+  thrust_washer: 'Thrust washer',
   piston_ring: 'Piston rings',
   cylinder_liner: 'Cylinder liner',
 };
+
+const NEW_PART_TYPES: Array<{ value: PartType; label: string }> = [
+  { value: 'main', label: 'Main bearing' },
+  { value: 'conrod', label: 'Conrod bearing' },
+  { value: 'thrust_washer', label: 'Thrust washer' },
+  { value: 'piston_ring', label: 'Piston rings' },
+  { value: 'cylinder_liner', label: 'Cylinder liner' },
+  { value: 'other', label: 'Other' },
+];
 
 export function ProductsScreen() {
   const { businessId, user } = useAuth();
@@ -74,10 +86,21 @@ export function ProductsScreen() {
   const [newPrice, setNewPrice] = useState('');
   const [newCost, setNewCost] = useState('');
   const [newEngineTypeId, setNewEngineTypeId] = useState('');
-  const [newProductType, setNewProductType] = useState<'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner'>('other');
+  const [newBrand, setNewBrand] = useState<'' | PartBrand>('');
+  const [nameTouched, setNameTouched] = useState(false);
+  const [newProductType, setNewProductType] = useState<PartType>('other');
   const [showCatalog, setShowCatalog] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
   const [engineTypes, setEngineTypes] = useState<Array<{ id: string; name: string }>>([]);
+
+  // Name the part from its engine, kind and brand until the owner types their own name.
+  useEffect(() => {
+    if (nameTouched || !newEngineTypeId || newProductType === 'other') return;
+    const engine = engineTypes.find((e) => e.id === newEngineTypeId);
+    if (!engine) return;
+    const branded = newProductType === 'piston_ring' || newProductType === 'cylinder_liner';
+    setNewName(partName(engine.name, { type: newProductType, brand: branded && newBrand ? newBrand : undefined }));
+  }, [newEngineTypeId, newProductType, newBrand, nameTouched, engineTypes]);
   const [refreshing, setRefreshing] = useState(false);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [stockFilter, setStockFilter] = useState<StockFilter>('any');
@@ -144,7 +167,7 @@ export function ProductsScreen() {
     run('UPDATE products SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [newActive, product.id]);
     emitProductUpdated({
       productId: product.id, businessId: businessId!, engineTypeId: product.engine_type_id || null,
-      name: product.name, type: product.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
+      name: product.name, type: product.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer',
       price: product.price, costPrice: product.cost_price || 0, isActive: newActive === 1,
     });
     loadProducts();
@@ -236,7 +259,7 @@ export function ProductsScreen() {
     }
 
     setNewName(''); setNewPrice(''); setNewCost('');
-    setNewEngineTypeId(''); setNewProductType('other');
+    setNewEngineTypeId(''); setNewProductType('other'); setNewBrand(''); setNameTouched(false);
     setVariantRows([]);
     setShowAdd(false);
     loadProducts();
@@ -611,46 +634,40 @@ export function ProductsScreen() {
             {newEngineTypeId !== '' && (
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Part type</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                  {NEW_PART_TYPES.map((option) => (
                     <TouchableOpacity
-                      style={[styles.typeChip, newProductType === 'main' && styles.typeChipActive]}
-                      onPress={() => setNewProductType('main')}
+                      key={option.value}
+                      style={[styles.typeChip, newProductType === option.value && styles.typeChipActive]}
+                      onPress={() => setNewProductType(option.value)}
                     >
-                      <Text style={[styles.typeChipText, newProductType === 'main' && styles.typeChipTextActive]}>Main bearing</Text>
+                      <Text style={[styles.typeChipText, newProductType === option.value && styles.typeChipTextActive]}>{option.label}</Text>
                     </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {newEngineTypeId !== '' && (newProductType === 'piston_ring' || newProductType === 'cylinder_liner') && (
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Brand</Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                  {(['NPR', 'TP', ''] as const).map((brand) => (
                     <TouchableOpacity
-                      style={[styles.typeChip, newProductType === 'conrod' && styles.typeChipActive]}
-                      onPress={() => setNewProductType('conrod')}
+                      key={brand || 'other'}
+                      style={[styles.typeChip, newBrand === brand && styles.typeChipActive]}
+                      onPress={() => setNewBrand(brand)}
                     >
-                      <Text style={[styles.typeChipText, newProductType === 'conrod' && styles.typeChipTextActive]}>Conrod bearing</Text>
+                      <Text style={[styles.typeChipText, newBrand === brand && styles.typeChipTextActive]}>{brand || 'Other'}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.typeChip, newProductType === 'piston_ring' && styles.typeChipActive]}
-                      onPress={() => setNewProductType('piston_ring')}
-                    >
-                      <Text style={[styles.typeChipText, newProductType === 'piston_ring' && styles.typeChipTextActive]}>Piston rings</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.typeChip, newProductType === 'cylinder_liner' && styles.typeChipActive]}
-                      onPress={() => setNewProductType('cylinder_liner')}
-                    >
-                      <Text style={[styles.typeChipText, newProductType === 'cylinder_liner' && styles.typeChipTextActive]}>Cylinder liner</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.typeChip, newProductType === 'other' && styles.typeChipActive]}
-                      onPress={() => setNewProductType('other')}
-                    >
-                      <Text style={[styles.typeChipText, newProductType === 'other' && styles.typeChipTextActive]}>Other</Text>
-                    </TouchableOpacity>
-                  </View>
-                </ScrollView>
+                  ))}
+                </View>
               </View>
             )}
 
             <View style={styles.inputGroup}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <Text style={styles.inputLabel}>Product Name / Part No. *</Text>
+                <Text style={styles.inputLabel}>Part name or number</Text>
                 <TouchableOpacity
                   onPress={() => setShowCatalog(true)}
                   style={{ backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: '#CBC8C1' }}
@@ -658,7 +675,7 @@ export function ProductsScreen() {
                   <Text style={{ fontSize: 11, color: '#151513', fontWeight: '700' }}>Catalogue</Text>
                 </TouchableOpacity>
               </View>
-              <TextInput style={styles.modalInput} placeholder="Part name, or look it up in the catalogue" placeholderTextColor="#A3A09A" value={newName} onChangeText={setNewName} />
+              <TextInput style={styles.modalInput} placeholder="Part name, or look it up in the catalogue" placeholderTextColor="#A3A09A" value={newName} onChangeText={(text) => { setNameTouched(true); setNewName(text); }} />
             </View>
 
             <CatalogLookupModal
@@ -670,21 +687,26 @@ export function ProductsScreen() {
                   : 'bearing'
               }
               onSelect={(selection: CatalogSelection) => {
+                setNameTouched(true);
                 setNewName(selection.productName);
                 const pt =
                   selection.kind === 'bearing'
-                    ? (selection.bearingType === 'main' ? 'main' : selection.bearingType === 'conrod' ? 'conrod' : 'other')
+                    ? (selection.bearingType === 'main' ? 'main'
+                      : selection.bearingType === 'conrod' ? 'conrod'
+                      : selection.bearingType === 'thrust' ? 'thrust_washer'
+                      : 'other')
                     : selection.kind;
                 setNewProductType(pt);
+                if (selection.kind !== 'bearing') setNewBrand(brandFromName(selection.productName) || '');
               }}
             />
             <View style={isTablet ? styles.modalRow : undefined}>
               <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
-                <Text style={styles.inputLabel}>Selling Price (₦)</Text>
+                <Text style={styles.inputLabel}>Price (₦)</Text>
                 <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#A3A09A" value={newPrice} onChangeText={setNewPrice} keyboardType="numeric" />
               </View>
               <View style={[styles.inputGroup, isTablet && { flex: 1 }]}>
-                <Text style={styles.inputLabel}>Cost Price (₦)</Text>
+                <Text style={styles.inputLabel}>Cost price (₦)</Text>
                 <TextInput style={styles.modalInput} placeholder="0.00" placeholderTextColor="#A3A09A" value={newCost} onChangeText={setNewCost} keyboardType="numeric" />
               </View>
             </View>

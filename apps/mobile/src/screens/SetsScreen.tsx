@@ -23,7 +23,7 @@ interface SetRow {
 }
 
 const TYPE_NAME: Record<string, string> = {
-  main: 'Main', conrod: 'Conrod', piston_ring: 'Rings', cylinder_liner: 'Liner', other: 'Other',
+  main: 'Main', conrod: 'Conrod', thrust_washer: 'Thrust', piston_ring: 'Rings', cylinder_liner: 'Liner', other: 'Other',
 };
 
 interface EngineType {

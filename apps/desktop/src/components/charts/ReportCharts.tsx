@@ -143,6 +143,7 @@ function humanizeCategory(value: string): string {
   const known: Record<string, string> = {
     main: 'Main bearings',
     conrod: 'Conrod bearings',
+    thrust_washer: 'Thrust washers',
     piston_ring: 'Piston rings',
     cylinder_liner: 'Cylinder liners',
     set: 'Sets',

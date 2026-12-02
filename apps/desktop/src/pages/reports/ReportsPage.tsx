@@ -135,6 +135,7 @@ export function ReportsPage() {
            CASE
              WHEN p.type = 'main' THEN 'Main Bearing'
              WHEN p.type = 'conrod' THEN 'Conrod Bearing'
+             WHEN p.type = 'thrust_washer' THEN 'Thrust Washer'
              WHEN p.type = 'piston_ring' THEN 'Piston Ring'
              WHEN p.type = 'cylinder_liner' THEN 'Cylinder Liner'
              ELSE 'Other'

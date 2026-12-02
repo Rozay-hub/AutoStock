@@ -36,6 +36,7 @@ const CATEGORY_OPTIONS = [
   { value: '', label: 'All categories' },
   { value: 'main', label: 'Main' },
   { value: 'conrod', label: 'Conrod' },
+  { value: 'thrust_washer', label: 'Thrust washer' },
   { value: 'piston_ring', label: 'Piston Ring' },
   { value: 'cylinder_liner', label: 'Cylinder Liner' },
   { value: 'other', label: 'Other' },

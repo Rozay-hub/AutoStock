@@ -15,6 +15,7 @@ import {
   emitProductVariantUpdated,
 } from '@/lib/sync-events'
 import { CatalogLookupModal, type CatalogSelection } from '@/components/CatalogLookupModal'
+import { brandFromName, partName, type PartBrand } from '@/lib/partKinds'
 import { VariantMatrix, type VariantMatrixRow } from '@/components/inventory/VariantMatrix'
 
 async function ensureCostPriceColumn() {
@@ -46,7 +47,7 @@ export function ProductsPage() {
   const [showInactive, setShowInactive] = useState(false)
   const [searchParams] = useSearchParams()
   const [engineFilter, setEngineFilter] = useState(searchParams.get('engine') || '')
-  const [typeFilter, setTypeFilter] = useState<'all' | 'main' | 'conrod' | 'piston_ring' | 'cylinder_liner' | 'other'>('all')
+  const [typeFilter, setTypeFilter] = useState<'all' | 'main' | 'conrod' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer' | 'other'>('all')
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>(searchParams.get('filter') === 'out' ? 'out' : searchParams.get('filter') === 'low' ? 'low' : 'all')
   const [sizesByProduct, setSizesByProduct] = useState<Record<string, Array<{ label: string; qty: number; numeric: number | null }>>>({})
 
@@ -133,7 +134,7 @@ export function ProductsPage() {
       businessId: business!.id,
       engineTypeId: product.engine_type_id || null,
       name: product.name,
-      type: product.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
+      type: product.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer',
       price: product.price,
       costPrice: product.cost_price || 0,
       isActive: newActive === 1,
@@ -207,6 +208,7 @@ export function ProductsPage() {
             { value: 'all', label: 'All' },
             { value: 'main', label: 'Mains' },
             { value: 'conrod', label: 'Conrods' },
+            { value: 'thrust_washer', label: 'Thrust' },
             { value: 'piston_ring', label: 'Rings' },
             { value: 'cylinder_liner', label: 'Liners' },
           ]}
@@ -393,19 +395,13 @@ export function ProductsPage() {
 const TYPE_LABELS: Record<string, string> = {
   main: 'Main bearing',
   conrod: 'Conrod bearing',
+  thrust_washer: 'Thrust washer',
   piston_ring: 'Piston rings',
   cylinder_liner: 'Cylinder liner',
   other: 'Other',
 }
 
 // Add Product Modal Component
-const PRODUCT_TYPE_NAME_SUFFIX: Record<string, string> = {
-  main: 'Main',
-  conrod: 'Conrod',
-  piston_ring: 'Piston Ring Set',
-  cylinder_liner: 'Cylinder Liner',
-}
-
 function AddProductModal({
   isOpen,
   onClose,
@@ -422,7 +418,8 @@ function AddProductModal({
   const [formData, setFormData] = useState({
     engineTypeId: '',
     name: '',
-    type: 'other' as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
+    type: 'other' as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer',
+    brand: '' as '' | PartBrand,
     price: '',
     costPrice: '',
   })
@@ -435,12 +432,13 @@ function AddProductModal({
 
   useEffect(() => {
     if (autoName && selectedEngine && formData.type !== 'other') {
+      const branded = formData.type === 'piston_ring' || formData.type === 'cylinder_liner'
       setFormData((prev) => ({
         ...prev,
-        name: `${selectedEngine.name} ${PRODUCT_TYPE_NAME_SUFFIX[formData.type] || formData.type}`,
+        name: partName(selectedEngine.name, { type: formData.type, brand: branded && formData.brand ? formData.brand : undefined }),
       }))
     }
-  }, [formData.engineTypeId, formData.type, autoName, selectedEngine])
+  }, [formData.engineTypeId, formData.type, formData.brand, autoName, selectedEngine])
 
   // Ensure the default variant labels exist and load them so the matrix can be
   // filled in before submit, rather than only seeding the STD variant's quantity.
@@ -566,7 +564,7 @@ function AddProductModal({
       const now = new Date().toISOString()
       await emitProductCreated({
         productId, businessId, engineTypeId: formData.engineTypeId || null,
-        name: formData.name, type: formData.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
+        name: formData.name, type: formData.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer',
         price: basePrice, costPrice: unitCost,
         quantity: totalInitialQty, isActive: true, createdAt: now,
       })
@@ -586,7 +584,7 @@ function AddProductModal({
 
       onSuccess()
       onClose()
-      setFormData({ engineTypeId: '', name: '', type: 'other', price: '', costPrice: '' })
+      setFormData({ engineTypeId: '', name: '', type: 'other', brand: '', price: '', costPrice: '' })
       setVariantRows([])
     } catch (error) {
       console.error('Failed to create product:', error)
@@ -614,13 +612,29 @@ function AddProductModal({
             value={formData.type}
             onChange={(e) => setFormData((prev) => ({ ...prev, type: e.target.value as any }))}
             options={[
-              { value: 'main', label: 'Main Bearing' },
-              { value: 'conrod', label: 'Conrod Bearing' },
-              { value: 'piston_ring', label: 'Piston Ring Set' },
-              { value: 'cylinder_liner', label: 'Cylinder Liner' },
-              { value: 'other', label: 'Other Part' },
+              { value: 'main', label: 'Main bearing' },
+              { value: 'conrod', label: 'Conrod bearing' },
+              { value: 'thrust_washer', label: 'Thrust washer' },
+              { value: 'piston_ring', label: 'Piston rings' },
+              { value: 'cylinder_liner', label: 'Cylinder liner' },
+              { value: 'other', label: 'Other part' },
             ]}
           />
+        )}
+
+        {formData.engineTypeId && (formData.type === 'piston_ring' || formData.type === 'cylinder_liner') && (
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium text-ink-600">Brand</p>
+            <Segmented
+              value={formData.brand || 'none'}
+              onChange={(value) => setFormData((prev) => ({ ...prev, brand: value === 'none' ? '' : (value as PartBrand) }))}
+              options={[
+                { value: 'NPR', label: 'NPR' },
+                { value: 'TP', label: 'TP' },
+                { value: 'none', label: 'Other' },
+              ]}
+            />
+          </div>
         )}
 
         <div>
@@ -672,12 +686,16 @@ function AddProductModal({
             )
             const productType =
               selection.kind === 'bearing'
-                ? (selection.bearingType === 'main' ? 'main' : selection.bearingType === 'conrod' ? 'conrod' : 'other')
+                ? (selection.bearingType === 'main' ? 'main'
+                  : selection.bearingType === 'conrod' ? 'conrod'
+                  : selection.bearingType === 'thrust' ? 'thrust_washer'
+                  : 'other')
                 : selection.kind
             setFormData((prev) => ({
               ...prev,
               name: selection.productName,
               type: productType,
+              brand: selection.kind === 'bearing' ? '' : (brandFromName(selection.productName) || ''),
               engineTypeId: matchingEngine?.id || prev.engineTypeId,
             }))
           }}
@@ -1060,7 +1078,7 @@ function EditProductModal({
       await emitProductUpdated({
         productId: product.id, businessId: product.business_id,
         engineTypeId: product.engine_type_id || null, name: name.trim(),
-        type: product.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner',
+        type: product.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer',
         price: parseFloat(price) || 0, costPrice: parseFloat(costPrice) || 0,
         isActive: !!product.is_active,
         clientLastSeenUpdatedAt: (product as any).updated_at || null,

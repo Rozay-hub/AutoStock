@@ -313,6 +313,7 @@ function runMigrations(): void {
   applyMigrationIfNeeded('028_widen_products_type_check', applyMigration028)
   applyMigrationIfNeeded('029_low_stock_threshold', applyMigration029)
   applyMigrationIfNeeded('030_set_size_prices', applyMigration030)
+  applyMigrationIfNeeded('031_products_any_type', applyMigration031)
 
   // Self-heal legacy products that were created with only STD variants.
   ensureAllProductsHaveBusinessVariants()
@@ -385,7 +386,7 @@ function applyInitialSchema(): void {
       business_id TEXT NOT NULL,
       engine_type_id TEXT,
       name TEXT NOT NULL,
-      type TEXT CHECK (type IN ('main', 'conrod', 'other', 'piston_ring', 'cylinder_liner')) DEFAULT 'other',
+      type TEXT DEFAULT 'other',
       price REAL DEFAULT 0,
       cost_price REAL DEFAULT 0,
       quantity INTEGER DEFAULT 0,
@@ -1817,6 +1818,44 @@ function applyMigration027(): void {
 // a hard error here the way it did on mobile, but it's still real schema corruption —
 // hence the same safe ordering as the mobile fix, plus a foreign_key_check as a cheap
 // safety net that costs nothing even with enforcement off.
+// Thrust washers (and any part kind added later) need products.type to accept new values.
+// The old CHECK list is dropped by rebuilding the table from its own stored definition, so
+// every column added over time and every index comes across unchanged. Same safe order as
+// migration 028: build under a temporary name, drop the old table, rename the new one in.
+function applyMigration031(): void {
+  if (!db) return
+  const found = db.exec(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'products'`)
+  const createSql = found.length > 0 && found[0].values.length > 0 ? String(found[0].values[0][0] || '') : ''
+  if (!/CHECK\s*\(\s*type\s+IN/i.test(createSql)) return
+
+  const rebuiltSql = createSql
+    .replace(/CHECK\s*\(\s*type\s+IN\s*\([^)]*\)\s*\)/i, '')
+    .replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?["`]?products["`]?/i, 'CREATE TABLE products_types_tmp')
+  const columnInfo = db.exec('PRAGMA table_info(products)')
+  const columns = (columnInfo[0]?.values || []).map((row: any[]) => `"${String(row[1])}"`).join(', ')
+  const indexInfo = db.exec(`SELECT sql FROM sqlite_master WHERE type IN ('index', 'trigger') AND tbl_name = 'products' AND sql IS NOT NULL`)
+  const indexSql = (indexInfo[0]?.values || []).map((row: any[]) => String(row[0]))
+
+  db.run('BEGIN')
+  try {
+    db.run(rebuiltSql)
+    db.run(`INSERT INTO products_types_tmp (${columns}) SELECT ${columns} FROM products`)
+    db.run('DROP TABLE products')
+    db.run('ALTER TABLE products_types_tmp RENAME TO products')
+    for (const sql of indexSql) db.run(sql.replace(/^CREATE (UNIQUE )?INDEX /i, (m: string) => `${m}IF NOT EXISTS `))
+    db.run('COMMIT')
+  } catch (error) {
+    db.run('ROLLBACK')
+    throw error
+  }
+  db.run('CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id)')
+  db.run('CREATE INDEX IF NOT EXISTS idx_products_engine ON products(engine_type_id)')
+  const violations = db.exec('PRAGMA foreign_key_check')
+  if (violations.length > 0 && violations[0].values.length > 0) {
+    console.error('Migration 031: foreign_key_check found violations after products rebuild', violations[0].values)
+  }
+}
+
 // A set can carry its own price per size (JSON {"0.25": 95000}); empty means the main price.
 function applyMigration030(): void {
   if (!db) return

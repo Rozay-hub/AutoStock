@@ -4,11 +4,13 @@ import {
   SafeAreaView, ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { searchCatalog, getAllManufacturers, getAllCatalogEntries, type CatalogEntry } from '../lib/catalogService';
+import { EnginePartsChecklist, picksFromKeys } from './EnginePartsChecklist';
+import type { PartPick } from '../lib/part-kinds';
 
 interface EnginePickerModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (engineModel: string, manufacturer: string) => void;
+  onSelect: (engineModel: string, manufacturer: string, picks: PartPick[]) => void;
   existingNames?: string[];
 }
 
@@ -34,6 +36,8 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
   const [manufacturer, setManufacturer] = useState('');
   const [manualName, setManualName] = useState('');
   const [showMfrPicker, setShowMfrPicker] = useState(false);
+  const [chosen, setChosen] = useState<{ model: string; manufacturer: string } | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set(['main', 'conrod']));
   const manufacturers = getAllManufacturers();
   const existingSet = new Set(existingNames.map((n) => n.toUpperCase()));
 
@@ -43,6 +47,8 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
       setQuery('');
       setManufacturer('');
       setManualName('');
+      setChosen(null);
+      setPicked(new Set(['main', 'conrod']));
     }
   }, [isOpen]);
 
@@ -59,16 +65,59 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
   }).slice(0, 100);
 
   const handleCatalogSelect = (entry: CatalogEntry) => {
-    onSelect(entry.engineModel, entry.manufacturer);
+    setChosen({ model: entry.engineModel, manufacturer: entry.manufacturer });
+  };
+
+  const manualExists = existingSet.has(manualName.trim().toUpperCase());
+  const handleManualAdd = () => {
+    const name = manualName.trim();
+    if (!name || manualExists) return;
+    setChosen({ model: name, manufacturer: '' });
+  };
+
+  const finish = () => {
+    if (!chosen || picked.size === 0) return;
+    onSelect(chosen.model, chosen.manufacturer, picksFromKeys(picked));
     onClose();
   };
 
-  const handleManualAdd = () => {
-    const name = manualName.trim();
-    if (!name) return;
-    onSelect(name, '');
-    onClose();
-  };
+  if (chosen) {
+    const count = picked.size;
+    return (
+      <Modal visible={isOpen} animationType="slide" onRequestClose={() => setChosen(null)}>
+        <SafeAreaView style={styles.container}>
+          <View style={styles.header}>
+            <TouchableOpacity onPress={() => setChosen(null)} style={styles.backBtn}>
+              <Text style={styles.backBtnText}>‹ Back</Text>
+            </TouchableOpacity>
+            <Text style={styles.title} numberOfLines={1}>{chosen.model.toUpperCase()}</Text>
+            <View style={{ width: 64 }} />
+          </View>
+          <ScrollView contentContainerStyle={styles.pickContent}>
+            <Text style={styles.pickTitle}>What do you sell for this engine?</Text>
+            <Text style={styles.pickSub}>
+              Each one you tick becomes a part in every size, ready for prices and stock. You can add the rest later.
+            </Text>
+            <EnginePartsChecklist selected={picked} onChange={setPicked} />
+            {picked.has('main') && picked.has('conrod') && (
+              <Text style={styles.pickNote}>Main and conrod also get a set you can sell together.</Text>
+            )}
+          </ScrollView>
+          <View style={styles.pickFooter}>
+            <TouchableOpacity
+              style={[styles.manualBtn, count === 0 && styles.manualBtnDisabled, { marginTop: 0 }]}
+              onPress={finish}
+              disabled={count === 0}
+            >
+              <Text style={styles.manualBtnText}>
+                {count === 0 ? 'Tick at least one part' : `Add engine with ${count} ${count === 1 ? 'part' : 'parts'}`}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      </Modal>
+    );
+  }
 
   return (
     <Modal visible={isOpen} animationType="slide" onRequestClose={onClose}>
@@ -78,7 +127,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
           <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
             <Text style={styles.closeBtnText}>✕</Text>
           </TouchableOpacity>
-          <Text style={styles.title}>Add engine type</Text>
+          <Text style={styles.title}>Add engine</Text>
           <View style={{ width: 32 }} />
         </View>
 
@@ -89,7 +138,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
             onPress={() => setTab('catalog')}
           >
             <Text style={[styles.tabText, tab === 'catalog' && styles.tabTextActive]}>
-              From catalogue
+              From the catalogue
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -97,7 +146,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
             onPress={() => setTab('manual')}
           >
             <Text style={[styles.tabText, tab === 'manual' && styles.tabTextActive]}>
-              Type it in
+              Type the code
             </Text>
           </TouchableOpacity>
         </View>
@@ -108,7 +157,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
             style={styles.manualContainer}
           >
             <View style={styles.manualContent}>
-              <Text style={styles.manualLabel}>Engine type name</Text>
+              <Text style={styles.manualLabel}>Engine code</Text>
               <TextInput
                 style={styles.manualInput}
                 value={manualName}
@@ -119,14 +168,14 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
                 autoCapitalize="characters"
               />
               <Text style={styles.manualHint}>
-                Use this for custom or unlisted engine types not found in the TAIHO catalog.
+                {manualExists ? 'You already have this engine. Add parts to it from the Engines list.' : 'For engines the catalogue doesn’t list.'}
               </Text>
               <TouchableOpacity
-                style={[styles.manualBtn, !manualName.trim() && styles.manualBtnDisabled]}
+                style={[styles.manualBtn, (!manualName.trim() || manualExists) && styles.manualBtnDisabled]}
                 onPress={handleManualAdd}
-                disabled={!manualName.trim()}
+                disabled={!manualName.trim() || manualExists}
               >
-                <Text style={styles.manualBtnText}>Add engine type</Text>
+                <Text style={styles.manualBtnText}>Next: pick parts</Text>
               </TouchableOpacity>
             </View>
           </KeyboardAvoidingView>
@@ -180,11 +229,11 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
                     <View style={styles.rowRight}>
                       {alreadyAdded ? (
                         <View style={styles.addedBadge}>
-                          <Text style={styles.addedBadgeText}>✓ Added</Text>
+                          <Text style={styles.addedBadgeText}>Added</Text>
                         </View>
                       ) : (
                         <View style={styles.addBadge}>
-                          <Text style={styles.addBadgeText}>+ Add</Text>
+                          <Text style={styles.addBadgeText}>Pick</Text>
                         </View>
                       )}
                     </View>
@@ -229,6 +278,13 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   closeBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   closeBtnText: { fontSize: 18, color: colors.textSub },
+  backBtn: { width: 64, height: 44, justifyContent: 'center' },
+  backBtnText: { fontSize: 15, fontWeight: '600', color: colors.text },
+  pickContent: { padding: 16, paddingBottom: 32 },
+  pickTitle: { fontSize: 20, fontWeight: '700', color: colors.text },
+  pickSub: { fontSize: 14, color: colors.textSub, lineHeight: 20, marginTop: 6, marginBottom: 18 },
+  pickNote: { fontSize: 13, color: colors.textSub, marginTop: 2 },
+  pickFooter: { padding: 16, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
   title: { fontSize: 17, fontWeight: '700', color: colors.text },
   tabBar: { flexDirection: 'row', backgroundColor: colors.surface, padding: 8, gap: 6, borderBottomWidth: 1, borderBottomColor: colors.border },
   tab: { flex: 1, paddingVertical: 8, borderRadius: 4, alignItems: 'center', backgroundColor: 'transparent' },

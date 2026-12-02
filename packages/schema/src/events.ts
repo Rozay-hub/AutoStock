@@ -145,7 +145,7 @@ export interface ProductCreatedPayload {
   business_id: string;
   engine_type_id: string | null;
   name: string;
-  type: 'main' | 'conrod' | 'other';
+  type: 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer';
   price: number;
   cost_price: number;
   quantity: number;
@@ -158,7 +158,7 @@ export interface ProductUpdatedPayload {
   business_id: string;
   engine_type_id: string | null;
   name: string;
-  type: 'main' | 'conrod' | 'other';
+  type: 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer';
   price: number;
   cost_price: number;
   is_active: boolean;

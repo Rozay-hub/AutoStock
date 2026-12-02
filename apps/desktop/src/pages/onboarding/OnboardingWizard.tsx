@@ -6,6 +6,7 @@ import { EnginePickerModal } from '@/components/EnginePickerModal'
 import { useAuthStore } from '@/store/authStore'
 import { run, query } from '@/lib/db'
 import { addEngineWithParts } from '@/lib/engines'
+import type { PartPick } from '@/lib/partKinds'
 import { emitBusinessUpdated, emitSettingsUpdated } from '@/lib/sync-events'
 
 type WizardStep = 0 | 1 | 2 | 3
@@ -90,7 +91,7 @@ export function OnboardingWizard() {
     }
   }
 
-  const handleAddEngine = async (engineModel: string) => {
+  const handleAddEngine = async (engineModel: string, picks?: PartPick[]) => {
     if (!businessId || !engineModel.trim()) return
     setAddError('')
     const name = engineModel.trim().toUpperCase()
@@ -100,7 +101,7 @@ export function OnboardingWizard() {
     }
     setSaving(true)
     try {
-      const { engineName } = await addEngineWithParts(businessId, engineModel)
+      const { engineName } = await addEngineWithParts(businessId, engineModel, picks)
       setAddedThisSession((prev) => [...prev, engineName])
       await loadEngines()
     } catch (err: any) {
@@ -222,7 +223,7 @@ export function OnboardingWizard() {
     <div className="space-y-6">
       {heading(
         'The engines you stock',
-        'Pick each engine from the built-in TAIHO catalogue, or type its code if it isn’t listed. Each one comes with its main and con-rod bearings in every size from STD to 1.00, plus the full set.'
+        'Pick each engine from the built-in TAIHO catalogue, or type its code if it isn’t listed. Then tick what you sell for it: main and conrod bearings, thrust washers, NPR or TP rings, liners. Each comes in every size from STD to 1.00.'
       )}
 
       <div className="rounded-[3px] border border-border bg-surface-panel">
@@ -275,9 +276,9 @@ export function OnboardingWizard() {
         isOpen={showPicker}
         onClose={() => setShowPicker(false)}
         existingNames={engines.map((e) => e.name)}
-        onSelect={(engineModel) => {
+        onSelect={(engineModel, _manufacturer, picks) => {
           setShowPicker(false)
-          handleAddEngine(engineModel)
+          handleAddEngine(engineModel, picks)
         }}
       />
     </div>

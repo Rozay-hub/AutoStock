@@ -384,7 +384,7 @@ export async function emitProductCreated(params: {
   businessId: string
   engineTypeId: string | null
   name: string
-  type: 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner'
+  type: 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer'
   price: number
   costPrice: number
   quantity: number
@@ -410,7 +410,7 @@ export async function emitProductUpdated(params: {
   businessId: string
   engineTypeId: string | null
   name: string
-  type: 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner'
+  type: 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer'
   price: number
   costPrice: number
   isActive: boolean

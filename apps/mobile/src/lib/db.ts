@@ -249,7 +249,7 @@ const SCHEMA_STATEMENTS = [
   )`,
   `CREATE TABLE IF NOT EXISTS products (
     id TEXT PRIMARY KEY, business_id TEXT NOT NULL, engine_type_id TEXT, name TEXT NOT NULL,
-    type TEXT CHECK (type IN ('main','conrod','other','piston_ring','cylinder_liner')) DEFAULT 'other',
+    type TEXT DEFAULT 'other',
     price REAL DEFAULT 0, cost_price REAL DEFAULT 0, quantity INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (business_id) REFERENCES businesses(id), FOREIGN KEY (engine_type_id) REFERENCES engine_types(id)
@@ -1264,6 +1264,44 @@ function ensureMigrationTracking(): void {
     db.runSync('CREATE INDEX IF NOT EXISTS idx_inventory_logs_variant ON inventory_logs(variant_id)');
     db.runSync('CREATE INDEX IF NOT EXISTS idx_batches_product ON inventory_batches(product_id)');
     db.runSync('CREATE INDEX IF NOT EXISTS idx_sale_return_items_return ON sale_return_items(return_id)');
+  });
+
+  // Migration 6: products.type accepts any kind (thrust washers, and whatever comes next).
+  // Rebuilds the table from its own stored definition minus the CHECK list, so every column
+  // and index added over time comes across. Same safe order as migration 4.
+  applyMigration(6, 'products_any_type', () => {
+    const createSql = db.getAllSync<{ sql: string }>(
+      `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'products'`
+    )[0]?.sql || '';
+    if (!/CHECK\s*\(\s*type\s+IN/i.test(createSql)) return;
+    const rebuiltSql = createSql
+      .replace(/CHECK\s*\(\s*type\s+IN\s*\([^)]*\)\s*\)/i, '')
+      .replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?["`]?products["`]?/i, 'CREATE TABLE products_types_tmp');
+    const columns = db.getAllSync<{ name: string }>('PRAGMA table_info(products)')
+      .map((row) => `"${row.name}"`).join(', ');
+    const indexSql = db.getAllSync<{ sql: string }>(
+      `SELECT sql FROM sqlite_master WHERE type IN ('index', 'trigger') AND tbl_name = 'products' AND sql IS NOT NULL`
+    ).map((row) => row.sql);
+    // Only fail on breakage this rebuild causes, not on any old orphan rows already there.
+    const violationsBefore = db.getAllSync('PRAGMA foreign_key_check').length;
+    db.runSync('PRAGMA foreign_keys = OFF');
+    try {
+      db.withTransactionSync(() => {
+        db.runSync(rebuiltSql);
+        db.runSync(`INSERT INTO products_types_tmp (${columns}) SELECT ${columns} FROM products`);
+        db.runSync('DROP TABLE products');
+        db.runSync('ALTER TABLE products_types_tmp RENAME TO products');
+        for (const sql of indexSql) db.runSync(sql.replace(/^CREATE (UNIQUE )?INDEX /i, (m) => `${m}IF NOT EXISTS `));
+        const violationsAfter = db.getAllSync('PRAGMA foreign_key_check').length;
+        if (violationsAfter > violationsBefore) {
+          throw new Error(`products rebuild broke ${violationsAfter - violationsBefore} references`);
+        }
+      });
+    } finally {
+      db.runSync('PRAGMA foreign_keys = ON');
+    }
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id)');
+    db.runSync('CREATE INDEX IF NOT EXISTS idx_products_engine ON products(engine_type_id)');
   });
 
   // Future migrations go here with incrementing version numbers

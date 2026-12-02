@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { run, getOne, query as dbQuery } from '../lib/db';
 import { addEngineWithParts } from '../lib/engines';
+import type { PartPick } from '../lib/part-kinds';
 import { emitBusinessUpdated, emitSettingsUpdated } from '../lib/sync-events';
 import { syncNow, getSyncStatus } from '../lib/sync-engine';
 import { EnginePickerModal } from '../components/EnginePickerModal';
@@ -64,7 +65,7 @@ export function OnboardingWizardScreen({ onComplete }: any) {
     }
   };
 
-  const handleAddEngine = (engineModel: string) => {
+  const handleAddEngine = (engineModel: string, picks?: PartPick[]) => {
     if (!businessId || !engineModel.trim()) return;
     const name = engineModel.trim().toUpperCase();
     if (engines.some((e) => e.name.toUpperCase() === name)) {
@@ -72,7 +73,7 @@ export function OnboardingWizardScreen({ onComplete }: any) {
       return;
     }
     try {
-      const { engineName } = addEngineWithParts(businessId, engineModel);
+      const { engineName } = addEngineWithParts(businessId, engineModel, picks);
       setAddedThisSession((prev) => [...prev, engineName]);
       loadEngines();
     } catch (e: any) {
@@ -153,7 +154,7 @@ export function OnboardingWizardScreen({ onComplete }: any) {
     <View>
       <Text style={styles.heading}>The engines you stock</Text>
       <Text style={styles.body}>
-        Pick each engine from the built-in TAIHO catalogue, or type its code. Each one comes with its main and con-rod bearings in every size from STD to 1.00, plus the full set.
+        Pick each engine from the built-in TAIHO catalogue, or type its code. Then tick what you sell for it: main and conrod bearings, thrust washers, NPR or TP rings, liners. Each comes in every size from STD to 1.00.
       </Text>
 
       <View style={styles.ledger}>
@@ -164,7 +165,7 @@ export function OnboardingWizardScreen({ onComplete }: any) {
             <View key={e.id} style={[styles.ledgerRow, i > 0 && styles.ledgerRule]}>
               <Text style={styles.engineName}>{e.name}</Text>
               <Text style={styles.ledgerNote}>
-                {addedThisSession.includes(e.name) ? 'Main, con-rod, set' : 'Already in your list'}
+                {addedThisSession.includes(e.name) ? 'Added just now' : 'Already in your list'}
               </Text>
             </View>
           ))
@@ -185,9 +186,9 @@ export function OnboardingWizardScreen({ onComplete }: any) {
         isOpen={showPicker}
         onClose={() => setShowPicker(false)}
         existingNames={engines.map((e) => e.name)}
-        onSelect={(engineModel: string) => {
+        onSelect={(engineModel: string, _manufacturer: string, picks: PartPick[]) => {
           setShowPicker(false);
-          handleAddEngine(engineModel);
+          handleAddEngine(engineModel, picks);
         }}
       />
     </View>
