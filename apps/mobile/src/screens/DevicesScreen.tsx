@@ -62,17 +62,17 @@ export function DevicesScreen() {
 
   const handleRevokeDevice = (device: DeviceRow) => {
     if (!isOwner) {
-      Alert.alert('Permission Denied', 'Only business owners can revoke devices.');
+      Alert.alert('Only the owner can do this', 'Only business owners can revoke devices.');
       return;
     }
 
     if (device.device_id === currentDeviceId) {
-      Alert.alert('Cannot Revoke', 'You cannot revoke the current device.');
+      Alert.alert('Can’t remove this device', 'You cannot revoke the current device.');
       return;
     }
 
     Alert.alert(
-      'Revoke Device',
+      'Remove this device?',
       `Are you sure you want to revoke this device?\n\nDevice: ${device.device_name || device.device_id.slice(0, 8)}\n\nThe device will no longer be able to sync until it's re-authorized.`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -92,7 +92,7 @@ export function DevicesScreen() {
             // to propagate the revocation to the server
             void syncNow();
             loadDevices();
-            Alert.alert('Device Revoked', 'The device has been revoked successfully.');
+            Alert.alert('Device removed', 'The device has been revoked successfully.');
           },
         },
       ]
@@ -101,12 +101,12 @@ export function DevicesScreen() {
 
   const handleUnrevokeDevice = (device: DeviceRow) => {
     if (!isOwner) {
-      Alert.alert('Permission Denied', 'Only business owners can restore devices.');
+      Alert.alert('Only the owner can do this', 'Only business owners can restore devices.');
       return;
     }
 
     Alert.alert(
-      'Restore Device',
+      'Allow this device again?',
       `Restore access for this device?\n\nDevice: ${device.device_name || device.device_id.slice(0, 8)}`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -122,7 +122,7 @@ export function DevicesScreen() {
 
             void syncNow();
             loadDevices();
-            Alert.alert('Device Restored', 'The device has been restored successfully.');
+            Alert.alert('Device allowed again', 'The device has been restored successfully.');
           },
         },
       ]

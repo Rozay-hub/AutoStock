@@ -113,7 +113,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
                 style={styles.manualInput}
                 value={manualName}
                 onChangeText={setManualName}
-                placeholder="e.g. 1AZ, 2GR, K24, 4G63..."
+                placeholder="e.g. 1AZ, 2GR, K24, 4G63"
                 placeholderTextColor={colors.textMuted}
                 autoFocus
                 autoCapitalize="characters"
@@ -138,7 +138,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
                 style={styles.searchInput}
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Search engine or vehicle..."
+                placeholder="Engine or vehicle"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -199,7 +199,7 @@ export function EnginePickerModal({ isOpen, onClose, onSelect, existingNames = [
         <Modal visible={showMfrPicker} animationType="slide" transparent onRequestClose={() => setShowMfrPicker(false)}>
           <View style={styles.pickerOverlay}>
             <View style={styles.pickerSheet}>
-              <Text style={styles.pickerTitle}>Filter by Make</Text>
+              <Text style={styles.pickerTitle}>Filter by make</Text>
               <ScrollView style={{ maxHeight: 400 }}>
                 {['', ...manufacturers].map((m) => (
                   <TouchableOpacity

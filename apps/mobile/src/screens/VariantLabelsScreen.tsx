@@ -86,7 +86,7 @@ export function VariantLabelsScreen() {
             style={styles.input}
             value={newLabel}
             onChangeText={setNewLabel}
-            placeholder="STD, 0.25, 0.50..."
+            placeholder="STD, 0.25, 0.50"
             placeholderTextColor="#A3A09A"
           />
           <TouchableOpacity style={styles.addBtn} onPress={addLabel}>

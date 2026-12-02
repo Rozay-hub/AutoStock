@@ -23,7 +23,7 @@ export function LoginScreen({ navigation }: any) {
     try {
       await login(emailOrPhone.trim(), password);
     } catch (e: any) {
-      Alert.alert('Login Failed', e.message);
+      Alert.alert('Couldn’t sign in', e.message);
     }
   };
 
@@ -55,7 +55,7 @@ export function LoginScreen({ navigation }: any) {
 
             {/* Form */}
             <View style={styles.form}>
-              <Text style={styles.label}>Email or Phone</Text>
+              <Text style={styles.label}>Email or phone</Text>
               <TextInput
                 style={styles.input}
                 placeholder="Enter your email or phone number"

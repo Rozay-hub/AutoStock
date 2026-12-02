@@ -132,7 +132,7 @@ export function EmployeesScreen() {
       );
       setResetTarget(null);
       Alert.alert(
-        'Password Reset',
+        'Password reset',
         `${resetTarget.full_name}'s password has been updated. They will need to log in again with the new password.`
       );
     } catch (e: any) {

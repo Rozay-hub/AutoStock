@@ -74,7 +74,7 @@ export function ForgotPasswordScreen({ navigation }: any) {
                   onPress={() => navigation.goBack()}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.backBtnText}>Back to Sign In</Text>
+                  <Text style={styles.backBtnText}>Back to sign in</Text>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -83,7 +83,7 @@ export function ForgotPasswordScreen({ navigation }: any) {
                   Enter your email or phone number. This requires an internet connection.
                 </Text>
 
-                <Text style={styles.label}>Email or Phone</Text>
+                <Text style={styles.label}>Email or phone</Text>
                 <TextInput
                   style={styles.input}
                   placeholder="Enter email or phone number"
@@ -118,7 +118,7 @@ export function ForgotPasswordScreen({ navigation }: any) {
                   onPress={() => navigation.goBack()}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.footerLinkText}>Back to Sign In</Text>
+                  <Text style={styles.footerLinkText}>Back to sign in</Text>
                 </TouchableOpacity>
               </>
             )}

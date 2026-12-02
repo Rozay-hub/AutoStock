@@ -121,7 +121,7 @@ export function EmployeeHomeScreen({ navigation }: any) {
     loadStatus();
     await loadData();
     if (!result.success && result.error && result.error !== 'Sync already in progress') {
-      Alert.alert('Sync Failed', result.error);
+      Alert.alert('Sync didn’t finish', result.error);
     }
   };
 
@@ -176,7 +176,7 @@ export function EmployeeHomeScreen({ navigation }: any) {
         <StatCard
           icon="cash-outline"
           value={formatNaira(stats.revenueToday)}
-          label="Revenue today"
+          label="Taken today"
           color="#2F6529"
           width={cardW}
         />
@@ -192,7 +192,7 @@ export function EmployeeHomeScreen({ navigation }: any) {
       {/* Quick Actions */}
       <Text style={styles.sectionTitle}>Quick access</Text>
       <View style={[styles.quickRow, { gap: 10 }]}>
-        <QuickAction icon="cube-outline" label="Products" onPress={() => navigation.navigate('Products')} cardWidth={cardW} />
+        <QuickAction icon="cube-outline" label="Parts" onPress={() => navigation.navigate('Products')} cardWidth={cardW} />
         <QuickAction icon="receipt-outline" label="My sales" onPress={() => navigation.navigate('History', { filterByEmployee: true })} cardWidth={cardW} />
         <QuickAction icon="people-outline" label="Customers" onPress={() => navigation.navigate('Customers')} cardWidth={cardW} />
       </View>

@@ -85,7 +85,7 @@ export function SettingsScreen({ navigation }: any) {
 
   const handleResetInventory = () => {
     Alert.alert(
-      'Reset Inventory',
+      'Reset all stock to zero?',
       'Are you sure you want to reset all inventory quantities to zero? Product definitions and prices will be preserved.',
       [
         { text: 'Cancel', style: 'cancel' },
@@ -203,7 +203,7 @@ export function SettingsScreen({ navigation }: any) {
               <NavRow label="Business settings" onPress={() => navigation.navigate('BusinessSettings')} />
               <NavRow label="Variant labels" onPress={() => navigation.navigate('VariantLabels')} />
               <NavRow label="Employees" onPress={() => navigation.navigate('Employees')} />
-              <NavRow label="Backup & Restore" onPress={() => navigation.navigate('BackupRestore')} />
+              <NavRow label="Backup and restore" onPress={() => navigation.navigate('BackupRestore')} />
               <TouchableOpacity
                 style={[styles.row]}
                 onPress={handleResetInventory}
@@ -211,7 +211,7 @@ export function SettingsScreen({ navigation }: any) {
                 activeOpacity={0.6}
               >
                 <Text style={[styles.rowLabel, { color: '#B23A24', fontWeight: '500' }]}>
-                  {resettingInventory ? 'Resetting...' : 'Reset Inventory'}
+                  {resettingInventory ? 'Resetting...' : 'Reset all stock to zero?'}
                 </Text>
                 <Text style={{ fontSize: 14, color: '#A3A09A' }}>{'>'}</Text>
               </TouchableOpacity>

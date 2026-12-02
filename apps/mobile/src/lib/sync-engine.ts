@@ -14,14 +14,15 @@ const BATCH_SIZE = 100;
 const REMOTE_PAGE_SIZE = 500;
 const MAX_REMOTE_PAGES = 20;
 const REPAIR_MAX_REMOTE_PAGES = 400;
-const SYNC_INTERVAL_MS = 60 * 1000;
+const SYNC_INTERVAL_MS = 30 * 1000;
 const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500;
 const BASE_RETRY_MS = 5000;
 const RETRY_FACTOR = 2;
 const MAX_RETRY_MS = 5 * 60 * 1000;
 const RETRY_JITTER = 0.2;
 const STUCK_SENDING_MS = 5 * 60 * 1000;
-const NORMAL_PULL_INTERVAL_MS = 2 * 60 * 1000;
+// Sales from other devices show up within about a minute.
+const NORMAL_PULL_INTERVAL_MS = 60 * 1000;
 const LOW_BANDWIDTH_PULL_INTERVAL_MS = 5 * 60 * 1000;
 const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_16_v5';
 const PAYMENT_REPLAY_PUSH_MARKER = '__payment_replay_push_2026_02_20_v1';
@@ -2618,7 +2619,9 @@ export async function syncNow(options: { reason?: string; forcePull?: boolean } 
     console.log('[SYNC] Using legacy event sync path');
 
     const readyCount = getReadyOutboxCount();
-    const shouldPull = options.forcePull || options.reason === 'manual' || readyCount > 0 || isPullDue();
+    // Opening or returning to the app always checks for other devices' sales.
+    const returningToApp = options.reason === 'immediate:app_active' || options.reason === 'immediate:startup';
+    const shouldPull = options.forcePull || options.reason === 'manual' || returningToApp || readyCount > 0 || isPullDue();
     console.log(`[SYNC] readyCount=${readyCount} shouldPull=${shouldPull} reason=${options.reason} forcePull=${options.forcePull}`);
     if (readyCount === 0 && !shouldPull) {
       console.log('[SYNC] Nothing to sync, rebuilding dashboard stats and returning');

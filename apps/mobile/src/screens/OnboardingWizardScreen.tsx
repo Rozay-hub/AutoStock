@@ -129,7 +129,7 @@ export function OnboardingWizardScreen({ onComplete }: any) {
         style={styles.input}
         value={bizName}
         onChangeText={setBizName}
-        placeholder="e.g. Ebube Motors…"
+        placeholder="e.g. Ebube Motors"
         placeholderTextColor={colorTokens.textDim}
       />
       <TouchableOpacity style={styles.checkRow} onPress={() => setAllowOversell(!allowOversell)} activeOpacity={0.7}>

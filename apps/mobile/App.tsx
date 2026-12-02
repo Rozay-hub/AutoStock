@@ -293,7 +293,7 @@ function MainTabs() {
             name="NewSale"
             component={NewSaleScreen}
             options={{
-              title: 'New Sale',
+              title: 'New sale',
               tabBarLabel: 'Sell',
               tabBarIcon: ({ focused }) => <TabIcon name="card-outline" activeName="card" focused={focused} />,
               tabBarBadge: syncStatus.pendingCount > 0 ? syncStatus.pendingCount : undefined,
@@ -304,6 +304,7 @@ function MainTabs() {
             name="Products"
             component={ProductsScreen}
             options={{
+              title: 'Parts',
               tabBarLabel: 'Parts',
               tabBarIcon: ({ focused }) => <TabIcon name="cube-outline" activeName="cube" focused={focused} />,
             }}
@@ -312,7 +313,7 @@ function MainTabs() {
             name="History"
             component={SalesHistoryScreen}
             options={{
-              title: 'Sales History',
+              title: 'Sales',
               tabBarLabel: 'Sales',
               tabBarIcon: ({ focused }) => <TabIcon name="receipt-outline" activeName="receipt" focused={focused} />,
             }}

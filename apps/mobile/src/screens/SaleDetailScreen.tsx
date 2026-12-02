@@ -547,7 +547,7 @@ export function SaleDetailScreen() {
       Alert.alert('Already voided', 'This sale is already voided.');
       return;
     }
-    Alert.alert('Void Sale', 'Void this sale? This reverses remaining quantities and marks this sale as void.', [
+    Alert.alert('Void this sale?', 'Void this sale? This reverses remaining quantities and marks this sale as void.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Void',
@@ -662,7 +662,7 @@ export function SaleDetailScreen() {
               <Text style={styles.secondaryActionBtnText}>{actionLoading === 'return' ? 'Processing...' : 'Return Items'}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.dangerActionBtn, (isSaleVoided || actionLoading !== null) && styles.disabledBtn]} onPress={handleVoidSale} disabled={isSaleVoided || actionLoading !== null}>
-              <Text style={styles.dangerActionBtnText}>{actionLoading === 'void' ? 'Voiding...' : 'Void Sale'}</Text>
+              <Text style={styles.dangerActionBtnText}>{actionLoading === 'void' ? 'Voiding...' : 'Void this sale?'}</Text>
             </TouchableOpacity>
           </View>
         )}

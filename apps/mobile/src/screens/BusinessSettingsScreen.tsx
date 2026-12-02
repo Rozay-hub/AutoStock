@@ -168,7 +168,7 @@ export function BusinessSettingsScreen() {
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}>
       {/* Business Info Section */}
-      <Text style={styles.sectionTitle}>BUSINESS INFO</Text>
+      <Text style={styles.sectionTitle}>Business</Text>
       <View style={styles.card}>
         <View style={styles.fieldGroup}>
           <Text style={styles.fieldLabel}>🏪 Business Name</Text>
@@ -219,7 +219,7 @@ export function BusinessSettingsScreen() {
       </View>
 
       {/* Payment Details Section */}
-      <Text style={styles.sectionTitle}>PAYMENT DETAILS (FOR RECEIPTS)</Text>
+      <Text style={styles.sectionTitle}>Payment details on receipts</Text>
       <View style={styles.card}>
         <View style={styles.fieldGroup}>
           <Text style={styles.fieldLabel}>🏦 Bank Name</Text>
@@ -257,7 +257,7 @@ export function BusinessSettingsScreen() {
       </View>
 
       {/* Inventory Policy */}
-      <Text style={styles.sectionTitle}>INVENTORY POLICY</Text>
+      <Text style={styles.sectionTitle}>Selling past zero</Text>
       <View style={styles.card}>
         <View style={[styles.fieldGroup, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
           <View style={{ flex: 1, marginRight: 12 }}>
@@ -278,7 +278,7 @@ export function BusinessSettingsScreen() {
         </View>
       </View>
 
-      <Text style={styles.sectionTitle}>RUNNING LOW</Text>
+      <Text style={styles.sectionTitle}>Running low</Text>
       <View style={styles.card}>
         <View style={styles.fieldGroup}>
           <Text style={styles.fieldLabel}>Running low at</Text>

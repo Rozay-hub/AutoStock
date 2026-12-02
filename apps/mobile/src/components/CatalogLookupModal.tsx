@@ -213,7 +213,7 @@ export function CatalogLookupModal({ isOpen, onClose, onSelect, initialCategory 
                 style={styles.searchInput}
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Engine code or vehicle..."
+                placeholder="Engine code or vehicle"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -310,7 +310,7 @@ function BearingDetail({
         {entry.vehicles ? <Text style={styles.detailVehicles} numberOfLines={4}>{entry.vehicles}</Text> : null}
       </View>
 
-      <Text style={styles.sectionTitle}>SELECT PART NUMBER</Text>
+      <Text style={styles.sectionTitle}>Pick a part number</Text>
       {getAvailableBearingTypes(entry).map((type) => {
         const partNo = getBearingPartNumber(entry, type);
         if (!partNo) return null;
@@ -391,7 +391,7 @@ function PistonRingDetail({ entry, onConfirm }: { entry: PistonRingEntry; onConf
         {entry.vehicles ? <Text style={styles.detailVehicles} numberOfLines={4}>{entry.vehicles}</Text> : null}
       </View>
 
-      <Text style={styles.sectionTitle}>RING SET POSITIONS</Text>
+      <Text style={styles.sectionTitle}>Ring set positions</Text>
       {entry.positions.map((p, i) => (
         <View key={i} style={styles.typeRow}>
           <View style={{ flex: 1 }}>

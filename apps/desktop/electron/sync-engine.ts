@@ -14,7 +14,7 @@ const DEFAULT_API_BASE_URL = 'https://autostock-api-izz7.onrender.com'
 const BATCH_SIZE = 100
 const REMOTE_PAGE_SIZE = 500
 const MAX_REMOTE_PAGES = 20
-const SYNC_INTERVAL_MS = 60 * 1000
+const SYNC_INTERVAL_MS = 30 * 1000
 const IMMEDIATE_SYNC_DEBOUNCE_MS = 1500
 const SYNC_REQUEST_TIMEOUT_MS = 60000
 const BASE_RETRY_MS = 5000
@@ -24,7 +24,8 @@ const RETRY_JITTER = 0.2
 const STUCK_SENDING_MS = 5 * 60 * 1000
 const SYNC_LOCK_STALE_MS = 10 * 60 * 1000
 const ORPHAN_LOCK_GRACE_MS = 30 * 1000
-const NORMAL_PULL_INTERVAL_MS = 2 * 60 * 1000
+// Sales from other devices show up within about a minute.
+const NORMAL_PULL_INTERVAL_MS = 60 * 1000
 const LOW_BANDWIDTH_PULL_INTERVAL_MS = 5 * 60 * 1000
 const VARIANT_RESYNC_REPAIR_MARKER = '__variant_resync_repair_2026_02_16_v5'
 const FULL_STATE_PUSH_MARKER = '__desktop_full_state_push_2026_02_19_v1'
@@ -2915,7 +2916,9 @@ export async function syncNow(options: { reason?: string; forcePull?: boolean } 
     }
 
     const readyCount = getReadyOutboxCount()
-    const shouldPull = options.forcePull || options.reason === 'manual' || readyCount > 0 || isPullDue()
+    // Opening or returning to the app always checks for other devices' sales.
+    const returningToApp = options.reason === 'app_active' || options.reason === 'immediate:app_active' || options.reason === 'immediate:startup'
+    const shouldPull = options.forcePull || options.reason === 'manual' || returningToApp || readyCount > 0 || isPullDue()
     if (readyCount === 0 && !shouldPull) {
       rebuildDashboardStatsFromReadModels()
       saveDatabase()

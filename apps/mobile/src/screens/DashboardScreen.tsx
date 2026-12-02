@@ -66,9 +66,9 @@ export function DashboardScreen({ navigation }: any) {
     setRefreshing(true);
     const result = await syncNow({ reason: 'manual', forcePull: true }).catch((e: any) => ({ success: false, error: e?.message || 'Sync failed' }));
     if (result.success) {
-      Alert.alert('Sync Complete', 'All data synced successfully');
+      Alert.alert('Synced', 'All data synced successfully');
     } else if (result.error && result.error !== 'Sync already in progress') {
-      Alert.alert('Sync Failed', result.error);
+      Alert.alert('Sync didn’t finish', result.error);
     }
     loadData();
     setRefreshing(false);
@@ -126,7 +126,7 @@ export function DashboardScreen({ navigation }: any) {
       )}
 
       <View style={styles.takenPanel}>
-        <Text style={styles.label}>TAKEN TODAY</Text>
+        <Text style={styles.label}>Taken today</Text>
         <Text style={styles.takenValue} numberOfLines={1} adjustsFontSizeToFit>{formatNaira(todayRevenue)}</Text>
         <Text style={styles.takenMeta}>
           {todaySales} {todaySales === 1 ? 'sale' : 'sales'}
@@ -134,7 +134,7 @@ export function DashboardScreen({ navigation }: any) {
         </Text>
       </View>
 
-      <Text style={styles.label}>NEEDS ATTENTION</Text>
+      <Text style={styles.label}>Needs attention</Text>
       <View style={styles.ledgerBox}>
         {negativeStock > 0 && (
           <TouchableOpacity style={styles.ledgerRow} onPress={() => navigation.navigate('Reconciliation')} activeOpacity={0.6}>

@@ -61,7 +61,7 @@ export function BackupRestoreScreen() {
 
   const handleBackup = async () => {
     if (!isOwner) {
-      Alert.alert('Permission Denied', 'Only business owners can create backups.');
+      Alert.alert('Only the owner can do this', 'Only business owners can create backups.');
       return;
     }
 
@@ -92,12 +92,12 @@ export function BackupRestoreScreen() {
       });
 
       Alert.alert(
-        'Backup Created',
+        'Backup saved',
         `Database backup created successfully.\n\nFile: ${backupFileName}\n\nSave this file securely. You can restore from it later.`
       );
     } catch (error: any) {
       console.error('[Backup] Backup failed:', error);
-      Alert.alert('Backup Failed', error?.message || 'Failed to create backup. Please try again.');
+      Alert.alert('Backup didn’t save', error?.message || 'Failed to create backup. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -105,7 +105,7 @@ export function BackupRestoreScreen() {
 
   const handleRestore = async () => {
     if (!isOwner) {
-      Alert.alert('Permission Denied', 'Only business owners can restore backups.');
+      Alert.alert('Only the owner can do this', 'Only business owners can restore backups.');
       return;
     }
 
@@ -145,7 +145,7 @@ export function BackupRestoreScreen() {
               const safetyPath = `${FileSystem.cacheDirectory}pre-restore-safety.db`;
 
               Alert.alert(
-                'Restore Confirmation',
+                'Restore this backup?',
                 `You selected: ${pickedFile.name}\n\nReplace current database with this backup?`,
                 [
                   { text: 'Cancel', style: 'cancel', onPress: () => setLoading(false) },
@@ -179,7 +179,7 @@ export function BackupRestoreScreen() {
                         }
 
                         Alert.alert(
-                          'Restore Complete',
+                          'Restore finished',
                           'Database restored successfully. Please restart the app to apply changes.'
                         );
                       } catch (restoreError: any) {
@@ -197,7 +197,7 @@ export function BackupRestoreScreen() {
                           console.error('[Backup] Rollback after failed restore also failed:', rollbackError);
                         }
                         Alert.alert(
-                          'Restore Failed',
+                          'Restore didn’t finish',
                           (restoreError?.message || 'Failed to restore backup.') + ' Your original data is intact.'
                         );
                       } finally {
@@ -225,7 +225,7 @@ export function BackupRestoreScreen() {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.header}>
         <Ionicons name="save-outline" size={40} color="#151513" />
-        <Text style={styles.title}>Backup & Restore</Text>
+        <Text style={styles.title}>Backup and restore</Text>
         <Text style={styles.subtitle}>
           Protect your business data by creating regular backups
         </Text>
@@ -290,7 +290,7 @@ export function BackupRestoreScreen() {
               <Ionicons name="cloud-download-outline" size={28} color="#D97F06" />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.actionCardTitle}>Restore from Backup</Text>
+              <Text style={styles.actionCardTitle}>Restore from a backup</Text>
               <Text style={styles.actionCardDesc}>
                 Replace current data with a backup file
               </Text>

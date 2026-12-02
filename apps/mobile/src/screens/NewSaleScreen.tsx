@@ -262,7 +262,7 @@ export function NewSaleScreen({ navigation }: any) {
   const confirmCreditOverride = () => {
     const expected = resolveAdminPin();
     if (creditPinInput !== expected) {
-      Alert.alert('Invalid PIN', 'Admin PIN is incorrect.');
+      Alert.alert('Wrong PIN', 'Admin PIN is incorrect.');
       return;
     }
     setCreditOverrideGrantedFor(creditGuardKey);
@@ -296,7 +296,7 @@ export function NewSaleScreen({ navigation }: any) {
   const openSetPicker = (setRow: SetRow) => {
     if (!businessId) return;
     if (!setRow.items.length) {
-      Alert.alert('Set Incomplete', 'This set has no components.');
+      Alert.alert('Set is missing parts', 'This set has no components.');
       return;
     }
 
@@ -341,7 +341,7 @@ export function NewSaleScreen({ navigation }: any) {
     });
 
     if (!options.length) {
-      Alert.alert('No Variants', 'No active variants found for this set.');
+      Alert.alert('No sizes for this part', 'No active variants found for this set.');
       return;
     }
 
@@ -363,7 +363,7 @@ export function NewSaleScreen({ navigation }: any) {
       const variant = productVariantOptions.find((v) => v.label === selectedVariantLabel);
       if (!variant) return;
       if ((variant.quantity || 0) <= 0) {
-        Alert.alert('Out of Stock', 'This variant is currently out of stock.');
+        Alert.alert('Sold out', 'This variant is currently out of stock.');
         return;
       }
       const unitPrice = variant.price_override ?? selectedProduct.price;
@@ -531,7 +531,7 @@ export function NewSaleScreen({ navigation }: any) {
 
         if (existing) {
           if (existing.is_blocked === 1) {
-            Alert.alert('Customer Blocked', `${existing.name} is blocked and cannot be used for sales.`);
+            Alert.alert('This customer is blocked', `${existing.name} is blocked and cannot be used for sales.`);
             setCompleting(false);
             return;
           }
@@ -544,7 +544,7 @@ export function NewSaleScreen({ navigation }: any) {
               const existingGuardKey = `${existing.id}:${total.toFixed(2)}:credit`;
               if (creditOverrideGrantedFor !== existingGuardKey) {
                 Alert.alert(
-                  'Credit Limit Exceeded',
+                  'Over this customer’s credit limit',
                   `${existing.name} credit limit is ${formatNaira(limit)}. Admin PIN override is required.`
                 );
                 setCreditPinModalVisible(true);
@@ -571,7 +571,7 @@ export function NewSaleScreen({ navigation }: any) {
       }
 
       if (requiresCreditOverride) {
-        Alert.alert('Admin PIN Required', 'This credit sale requires admin PIN override.');
+        Alert.alert('Owner PIN needed', 'This credit sale requires admin PIN override.');
         setCreditPinModalVisible(true);
         setCompleting(false);
         return;
@@ -680,7 +680,7 @@ export function NewSaleScreen({ navigation }: any) {
             const available = getStockOnHand(deduction.variantId);
             if (available < deduction.qty) {
               const pName = products.find((p) => p.id === deduction.productId)?.name ?? 'Unknown';
-              Alert.alert('Insufficient Stock', `"${pName}" (${deduction.variantLabel ?? 'STD'}): need ${deduction.qty}, have ${available}. Enable oversell in Settings to allow negative stock.`);
+              Alert.alert('Not enough stock', `"${pName}" (${deduction.variantLabel ?? 'STD'}): need ${deduction.qty}, have ${available}. Enable oversell in Settings to allow negative stock.`);
               setCompleting(false);
               return;
             }
@@ -689,7 +689,7 @@ export function NewSaleScreen({ navigation }: any) {
             const available = productRow[0]?.quantity ?? 0;
             if (available < deduction.qty) {
               const pName = products.find((p) => p.id === deduction.productId)?.name ?? 'Unknown';
-              Alert.alert('Insufficient Stock', `"${pName}": need ${deduction.qty}, have ${available}. Enable oversell in Settings to allow negative stock.`);
+              Alert.alert('Not enough stock', `"${pName}": need ${deduction.qty}, have ${available}. Enable oversell in Settings to allow negative stock.`);
               setCompleting(false);
               return;
             }
@@ -941,7 +941,7 @@ export function NewSaleScreen({ navigation }: any) {
       setCreditOverrideGrantedFor(null);
       loadData();
 
-      Alert.alert('Sale Complete', `Total: ${formatNaira(total)}`, [
+      Alert.alert('Sale saved', `Total: ${formatNaira(total)}`, [
         { text: 'Receipt', onPress: () => navigation.navigate('SaleDetail', { saleId }) },
         { text: 'OK' },
       ]);
@@ -950,7 +950,7 @@ export function NewSaleScreen({ navigation }: any) {
         Vibration.vibrate(20);
       }
       if (syncEmitError) {
-        Alert.alert('Sync Pending', `Sale was saved locally. Sync will retry automatically. (${syncEmitError})`);
+        Alert.alert('Waiting to sync', `Sale was saved locally. Sync will retry automatically. (${syncEmitError})`);
       }
     } catch (error: any) {
       Alert.alert('Error', error?.message || 'Failed to complete sale');
@@ -1205,7 +1205,7 @@ export function NewSaleScreen({ navigation }: any) {
             disabled={completing || cart.length === 0 || requiresCreditOverride}
           >
             <Text style={styles.completeBtnText}>
-              {completing ? 'Processing...' : requiresCreditOverride ? 'Admin PIN Required' : saveOffline ? 'Save to Device' : 'Complete Sale'}
+              {completing ? 'Processing...' : requiresCreditOverride ? 'Owner PIN needed' : saveOffline ? 'Save to Device' : 'Complete Sale'}
             </Text>
           </TouchableOpacity>
         </View>

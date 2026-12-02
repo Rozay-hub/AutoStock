@@ -35,6 +35,30 @@ const DEFAULT_VARIANT_LABELS: Array<{ label: string; numeric: number | null }> =
   { label: '1.00', numeric: 1.0 },
 ];
 
+type TypeFilter = 'all' | 'main' | 'conrod' | 'piston_ring' | 'cylinder_liner' | 'other';
+type StockFilter = 'any' | 'low' | 'out';
+interface SizeStock { label: string; qty: number }
+
+const TYPE_FILTERS: Array<{ value: TypeFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'main', label: 'Mains' },
+  { value: 'conrod', label: 'Conrods' },
+  { value: 'piston_ring', label: 'Rings' },
+  { value: 'cylinder_liner', label: 'Liners' },
+  { value: 'other', label: 'Other' },
+];
+const STOCK_FILTERS: Array<{ value: StockFilter; label: string }> = [
+  { value: 'any', label: 'Any stock' },
+  { value: 'low', label: 'Low' },
+  { value: 'out', label: 'Sold out' },
+];
+const TYPE_LABEL: Record<string, string> = {
+  main: 'Main bearing',
+  conrod: 'Conrod bearing',
+  piston_ring: 'Piston rings',
+  cylinder_liner: 'Cylinder liner',
+};
+
 export function ProductsScreen() {
   const { businessId, user } = useAuth();
   const lowStockThreshold = getLowStockThreshold(businessId);
@@ -55,6 +79,9 @@ export function ProductsScreen() {
   const [showInactive, setShowInactive] = useState(false);
   const [engineTypes, setEngineTypes] = useState<Array<{ id: string; name: string }>>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [stockFilter, setStockFilter] = useState<StockFilter>('any');
+  const [sizesByProduct, setSizesByProduct] = useState<Record<string, SizeStock[]>>({});
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
 
@@ -68,6 +95,18 @@ export function ProductsScreen() {
       [businessId]
     );
     setProducts(data);
+    const sizeRows = query<{ product_id: string; label: string; numeric_value: number | null; quantity: number }>(
+      `SELECT product_id, label, numeric_value, COALESCE(quantity, 0) AS quantity
+       FROM product_variants
+       WHERE business_id = ? AND COALESCE(is_active, 1) = 1
+       ORDER BY CASE label WHEN 'STD' THEN -1 ELSE COALESCE(numeric_value, 0) END, label`,
+      [businessId]
+    );
+    const map: Record<string, SizeStock[]> = {};
+    for (const row of sizeRows) {
+      (map[row.product_id] ||= []).push({ label: row.label, qty: Number(row.quantity || 0) });
+    }
+    setSizesByProduct(map);
   }, [businessId]);
 
   const loadEngineTypes = useCallback(() => {
@@ -84,9 +123,20 @@ export function ProductsScreen() {
     loadEngineTypes();
   }, [loadProducts, loadEngineTypes]));
 
+  const sizesOf = (p: Product): SizeStock[] => sizesByProduct[p.id] || [];
+  const activeProducts = products.filter((p) => p.is_active);
+  const totalPieces = activeProducts.reduce((sum, p) => sum + sizesOf(p).reduce((n, sz) => n + Math.max(0, sz.qty), 0), 0);
+  const soldOutSizes = activeProducts.reduce((sum, p) => sum + sizesOf(p).filter((sz) => sz.qty <= 0).length, 0);
+
   const filtered = products.filter((p) => {
     if (!showInactive && !p.is_active) return false;
-    return p.name.toLowerCase().includes(search.toLowerCase());
+    if (typeFilter !== 'all' && p.type !== typeFilter) return false;
+    const sizes = sizesOf(p);
+    if (stockFilter === 'low' && !sizes.some((sz) => sz.qty >= 1 && sz.qty <= lowStockThreshold)) return false;
+    if (stockFilter === 'out' && !sizes.some((sz) => sz.qty <= 0)) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return p.name.toLowerCase().includes(q) || (p.engine_name || '').toLowerCase().includes(q);
   });
 
   const handleToggleProductActive = (product: Product) => {
@@ -116,7 +166,7 @@ export function ProductsScreen() {
       [businessId, newName.trim(), engineTypeIdVal || '', productTypeVal]
     );
     if (duplicate.length > 0) {
-      Alert.alert('Duplicate Product', 'A product with this name/type already exists for this engine. Edit the existing product and adjust stock instead.');
+      Alert.alert('That part is already here', 'A product with this name/type already exists for this engine. Edit the existing product and adjust stock instead.');
       return;
     }
 
@@ -268,7 +318,7 @@ export function ProductsScreen() {
     const msgs: string[] = [];
     if (priceChanged) msgs.push('Prices updated');
     if (totalStockAdded !== 0) msgs.push(`Stock adjusted by ${totalStockAdded}`);
-    if (msgs.length > 0) Alert.alert('Product Updated', msgs.join('. ') + '.');
+    if (msgs.length > 0) Alert.alert('Part saved', msgs.join('. ') + '.');
   };
 
   const onRefresh = async () => {
@@ -327,48 +377,114 @@ export function ProductsScreen() {
     );
   };
 
+  const openPart = (item: Product) => {
+    if (!isOwner) return;
+    setShowStock(item);
+    setEditPrice(String(item.price));
+    setEditCostPrice(String(item.cost_price));
+    const variants = query<VariantRow>(
+      `SELECT variant_id, label, quantity, numeric_value, price_override, updated_at
+       FROM product_variants
+       WHERE product_id = ? AND is_active = 1
+       ORDER BY CASE label
+         WHEN 'STD' THEN 0
+         WHEN '0.25' THEN 1
+         WHEN '0.50' THEN 2
+         WHEN '0.75' THEN 3
+         WHEN '1.00' THEN 4
+         ELSE 10
+       END, label`,
+      [item.id]
+    );
+    setVariantRows(
+      variants.map((row) => ({
+        variantId: row.variant_id,
+        label: row.label,
+        numericValue: row.numeric_value,
+        currentQuantity: row.quantity,
+        currentPriceOverride: row.price_override,
+        isActive: true,
+        updatedAt: row.updated_at,
+        priceOverrideDraft: row.price_override != null ? String(row.price_override) : '',
+        stockDeltaDraft: '',
+      }))
+    );
+  };
+
+  const confirmToggle = (item: Product) => {
+    if (!isOwner) return;
+    Alert.alert(
+      item.is_active ? 'Hide this part?' : 'Show this part again?',
+      item.is_active
+        ? `${item.name} will be hidden from the parts list and the sale screen. Its sales history stays.`
+        : `${item.name} will be back in the parts list and on the sale screen.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: item.is_active ? 'Hide' : 'Show', style: item.is_active ? 'destructive' : 'default', onPress: () => handleToggleProductActive(item) },
+      ]
+    );
+  };
+
   return (
     <View style={styles.container}>
-      {/* Header */}
       <View style={styles.header}>
         <View style={styles.searchRow}>
-          <Text style={styles.searchIcon}>🔍</Text>
+          <Ionicons name="search" size={17} color="#75726C" />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search products..."
+            placeholder="Find a part or engine"
             placeholderTextColor="#A3A09A"
             value={search}
             onChangeText={setSearch}
+            autoCorrect={false}
+            returnKeyType="search"
           />
           {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')}>
-              <Text style={styles.clearBtn}>✕</Text>
+            <TouchableOpacity onPress={() => setSearch('')} hitSlop={10} accessibilityLabel="Clear search">
+              <Ionicons name="close-circle" size={18} color="#A3A09A" />
             </TouchableOpacity>
           )}
         </View>
-        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-          {isOwner && (
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+          {TYPE_FILTERS.map((f) => (
             <TouchableOpacity
-              style={[styles.addBtn, { backgroundColor: showInactive ? '#75726C' : '#F2F1EE', paddingHorizontal: 12 }]}
-              onPress={() => setShowInactive(!showInactive)}
-              activeOpacity={0.7}
+              key={f.value}
+              onPress={() => setTypeFilter(f.value)}
+              style={[styles.filterChip, typeFilter === f.value && styles.filterChipOn]}
             >
-              <Text style={[styles.addBtnText, { color: showInactive ? '#fff' : '#75726C', fontSize: 12 }]}>
-                {showInactive ? 'Hide disabled' : 'Show disabled'}
+              <Text style={[styles.filterText, typeFilter === f.value && styles.filterTextOn]}>{f.label}</Text>
+            </TouchableOpacity>
+          ))}
+          <View style={styles.filterDivider} />
+          {STOCK_FILTERS.map((f) => (
+            <TouchableOpacity
+              key={f.value}
+              onPress={() => setStockFilter(f.value)}
+              style={[styles.filterChip, stockFilter === f.value && styles.filterChipOn]}
+            >
+              <Text style={[styles.filterText, stockFilter === f.value && styles.filterTextOn]}>
+                {f.value === 'low' ? `Low (${lowStockThreshold === 1 ? '1 left' : `${lowStockThreshold} or fewer`})` : f.label}
               </Text>
             </TouchableOpacity>
-          )}
+          ))}
+        </ScrollView>
+
+        <View style={styles.summaryRow}>
+          <Text style={styles.summaryText}>
+            <Text style={styles.summaryStrong}>{activeProducts.length}</Text> parts ·{' '}
+            <Text style={styles.summaryStrong}>{totalPieces.toLocaleString('en-NG')}</Text> pieces
+            {soldOutSizes > 0 ? <Text style={styles.summarySignal}>{` · ${soldOutSizes} sizes sold out`}</Text> : null}
+          </Text>
           {isOwner && (
-            <TouchableOpacity style={styles.addBtn} onPress={() => { loadVariantRowsForAdd(); setShowAdd(true); }} activeOpacity={0.7}>
-              <Text style={styles.addBtnText}>+ New Product</Text>
+            <TouchableOpacity style={styles.addBtn} onPress={() => { loadVariantRowsForAdd(); setShowAdd(true); }} activeOpacity={0.8}>
+              <Ionicons name="add" size={16} color="#fff" />
+              <Text style={styles.addBtnText}>Add part</Text>
             </TouchableOpacity>
           )}
         </View>
       </View>
 
-      <Text style={styles.countLabel}>{filtered.length} product{filtered.length !== 1 ? 's' : ''}</Text>
-
-      {/* Product List */}
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.id}
@@ -376,103 +492,71 @@ export function ProductsScreen() {
         key={isTablet ? 'tablet' : 'phone'}
         columnWrapperStyle={isTablet ? { gap: 12 } : undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#151513']} />}
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            style={[styles.card, isTablet && { flex: 1 }, !item.is_active && { opacity: 0.5 }]}
-            onPress={() => {
-              if (!isOwner) return;
-              setShowStock(item);
-              setEditPrice(String(item.price));
-              setEditCostPrice(String(item.cost_price));
-              const variants = query<VariantRow>(
-                `SELECT variant_id, label, quantity, numeric_value, price_override, updated_at
-                 FROM product_variants
-                 WHERE product_id = ? AND is_active = 1
-                 ORDER BY CASE label
-                   WHEN 'STD' THEN 0
-                   WHEN '0.25' THEN 1
-                   WHEN '0.50' THEN 2
-                   WHEN '0.75' THEN 3
-                   WHEN '1.00' THEN 4
-                   ELSE 10
-                 END, label`,
-                [item.id]
-              );
-              setVariantRows(
-                variants.map((row) => ({
-                  variantId: row.variant_id,
-                  label: row.label,
-                  numericValue: row.numeric_value,
-                  currentQuantity: row.quantity,
-                  currentPriceOverride: row.price_override,
-                  isActive: true,
-                  updatedAt: row.updated_at,
-                  priceOverrideDraft: row.price_override != null ? String(row.price_override) : '',
-                  stockDeltaDraft: '',
-                }))
-              );
-            }}
-            onLongPress={() => {
-              if (!isOwner) return;
-              Alert.alert(
-                item.is_active ? 'Disable Product' : 'Enable Product',
-                item.is_active
-                  ? `Disable "${item.name}"? It will be hidden from sales until re-enabled.`
-                  : `Re-enable "${item.name}"?`,
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  { text: item.is_active ? 'Disable' : 'Enable', style: item.is_active ? 'destructive' : 'default', onPress: () => handleToggleProductActive(item) },
-                ]
-              );
-            }}
-            activeOpacity={0.7}
-          >
-            <View style={styles.cardLeft}>
-              <View style={styles.productIconBg}>
-                <Ionicons name="disc-outline" size={20} color="#75726C" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
-                  {!item.is_active && (
-                    <View style={{ backgroundColor: '#F2F1EE', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 }}>
-                      <Text style={{ fontSize: 9, color: '#75726C', fontWeight: '700' }}>OFF</Text>
-                    </View>
-                  )}
+        renderItem={({ item }) => {
+          const sizes = sizesOf(item);
+          const total = sizes.length ? sizes.reduce((n, sz) => n + sz.qty, 0) : item.quantity;
+          return (
+            <TouchableOpacity
+              style={[styles.row, isTablet && { flex: 1 }, !item.is_active && { opacity: 0.5 }]}
+              onPress={() => openPart(item)}
+              onLongPress={() => confirmToggle(item)}
+              activeOpacity={0.7}
+              accessibilityHint={isOwner ? 'Opens the part to change prices or stock. Long-press to hide it.' : undefined}
+            >
+              <View style={styles.rowTop}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {item.name}
+                    {!item.is_active ? <Text style={styles.hiddenTag}>  hidden</Text> : null}
+                  </Text>
+                  <Text style={styles.engineText} numberOfLines={1}>
+                    {[item.engine_name, TYPE_LABEL[item.type] || null].filter(Boolean).join(' · ')}
+                  </Text>
                 </View>
-                {item.engine_name && (
-                  <View style={styles.engineBadge}>
-                    <Text style={styles.engineText}>{item.engine_name}</Text>
-                  </View>
-                )}
-                <View style={styles.priceRow}>
-                  <Text style={styles.price}>{formatNaira(item.price)}</Text>
-                  {isOwner && <Text style={styles.costPrice}>Cost: {formatNaira(item.cost_price)}</Text>}
+                <View style={styles.rowRight}>
+                  <Text style={[styles.total, total < 0 && { color: '#B23A24' }, total === 0 && { color: '#A3A09A' }]}>
+                    {total.toLocaleString('en-NG')}
+                  </Text>
+                  <Text style={styles.price}>{item.price > 0 ? formatNaira(item.price) : 'No price'}</Text>
                 </View>
               </View>
-            </View>
-            <View style={styles.stockArea}>
-              <Text style={[styles.stockQty, { color: getStockColor(item.quantity) }]}>{item.quantity}</Text>
-              <Text style={styles.stockLabel}>in stock</Text>
-              {item.quantity > 0 && item.quantity <= lowStockThreshold && (
-                <View style={styles.lowBadge}>
-                  <Text style={styles.lowBadgeText}>LOW</Text>
+              {sizes.length > 0 && (
+                <View style={styles.sizeStrip}>
+                  {sizes.map((sz) => {
+                    const low = sz.qty >= 1 && sz.qty <= lowStockThreshold;
+                    const out = sz.qty === 0;
+                    const neg = sz.qty < 0;
+                    return (
+                      <View key={sz.label} style={[styles.sizeCell, out && styles.sizeCellOut]}>
+                        <Text style={styles.sizeLabel}>{sz.label}</Text>
+                        <Text style={[styles.sizeQty, low && { color: '#B86A04' }, out && { color: '#A3A09A' }, neg && { color: '#B23A24' }]}>
+                          {out ? '–' : sz.qty}
+                        </Text>
+                      </View>
+                    );
+                  })}
                 </View>
               )}
-              {item.quantity < 0 && (
-                <View style={[styles.lowBadge, { backgroundColor: '#FBEFEC' }]}>
-                  <Text style={[styles.lowBadgeText, { color: '#B23A24' }]}>NEG</Text>
-                </View>
-              )}
-            </View>
-          </TouchableOpacity>
-        )}
-        contentContainerStyle={{ padding: 12, gap: 10 }}
+            </TouchableOpacity>
+          );
+        }}
+        contentContainerStyle={{ paddingBottom: 24 }}
+        ListFooterComponent={
+          isOwner && products.some((p) => !p.is_active) ? (
+            <TouchableOpacity onPress={() => setShowInactive(!showInactive)} style={styles.footerLink}>
+              <Text style={styles.footerLinkText}>{showInactive ? 'Hide hidden parts' : 'Show hidden parts'}</Text>
+            </TouchableOpacity>
+          ) : null
+        }
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyTitle}>No parts found</Text>
+            <Text style={styles.emptyTitle}>{search || typeFilter !== 'all' || stockFilter !== 'any' ? 'No parts match' : 'No parts yet'}</Text>
             <Text style={styles.emptySub}>
-              {search ? 'Try a different search term' : isOwner ? 'Tap "+ New part" to add your first part' : 'Search by engine or part to check stock and price'}
+              {search || typeFilter !== 'all' || stockFilter !== 'any'
+                ? 'Try another name or clear the filters.'
+                : isOwner
+                  ? 'Add your engines in More, or tap Add part.'
+                  : 'Parts appear here once the owner adds them.'}
             </Text>
           </View>
         }
@@ -497,20 +581,20 @@ export function ProductsScreen() {
               showsVerticalScrollIndicator={false}
             >
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>New product</Text>
+              <Text style={styles.modalTitle}>Add a part</Text>
               <TouchableOpacity onPress={() => setShowAdd(false)}>
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Engine Type (Optional)</Text>
+              <Text style={styles.inputLabel}>Engine</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
                 <TouchableOpacity
                   style={[styles.typeChip, newEngineTypeId === '' && styles.typeChipActive]}
                   onPress={() => { setNewEngineTypeId(''); setNewProductType('other'); }}
                 >
-                  <Text style={[styles.typeChipText, newEngineTypeId === '' && styles.typeChipTextActive]}>None (General)</Text>
+                  <Text style={[styles.typeChipText, newEngineTypeId === '' && styles.typeChipTextActive]}>No engine</Text>
                 </TouchableOpacity>
                 {engineTypes.map((et) => (
                   <TouchableOpacity
@@ -526,32 +610,32 @@ export function ProductsScreen() {
 
             {newEngineTypeId !== '' && (
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Product type</Text>
+                <Text style={styles.inputLabel}>Part type</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <TouchableOpacity
                       style={[styles.typeChip, newProductType === 'main' && styles.typeChipActive]}
                       onPress={() => setNewProductType('main')}
                     >
-                      <Text style={[styles.typeChipText, newProductType === 'main' && styles.typeChipTextActive]}>Main Bearing</Text>
+                      <Text style={[styles.typeChipText, newProductType === 'main' && styles.typeChipTextActive]}>Main bearing</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.typeChip, newProductType === 'conrod' && styles.typeChipActive]}
                       onPress={() => setNewProductType('conrod')}
                     >
-                      <Text style={[styles.typeChipText, newProductType === 'conrod' && styles.typeChipTextActive]}>Conrod Bearing</Text>
+                      <Text style={[styles.typeChipText, newProductType === 'conrod' && styles.typeChipTextActive]}>Conrod bearing</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.typeChip, newProductType === 'piston_ring' && styles.typeChipActive]}
                       onPress={() => setNewProductType('piston_ring')}
                     >
-                      <Text style={[styles.typeChipText, newProductType === 'piston_ring' && styles.typeChipTextActive]}>Piston Ring Set</Text>
+                      <Text style={[styles.typeChipText, newProductType === 'piston_ring' && styles.typeChipTextActive]}>Piston rings</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.typeChip, newProductType === 'cylinder_liner' && styles.typeChipActive]}
                       onPress={() => setNewProductType('cylinder_liner')}
                     >
-                      <Text style={[styles.typeChipText, newProductType === 'cylinder_liner' && styles.typeChipTextActive]}>Cylinder Liner</Text>
+                      <Text style={[styles.typeChipText, newProductType === 'cylinder_liner' && styles.typeChipTextActive]}>Cylinder liner</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.typeChip, newProductType === 'other' && styles.typeChipActive]}
@@ -574,7 +658,7 @@ export function ProductsScreen() {
                   <Text style={{ fontSize: 11, color: '#151513', fontWeight: '700' }}>Catalogue</Text>
                 </TouchableOpacity>
               </View>
-              <TextInput style={styles.modalInput} placeholder="Enter name or use Catalog to look up" placeholderTextColor="#A3A09A" value={newName} onChangeText={setNewName} />
+              <TextInput style={styles.modalInput} placeholder="Part name, or look it up in the catalogue" placeholderTextColor="#A3A09A" value={newName} onChangeText={setNewName} />
             </View>
 
             <CatalogLookupModal
@@ -697,47 +781,51 @@ export function ProductsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F2F1EE' },
-  header: { backgroundColor: '#fff', padding: 12, borderBottomWidth: 1, borderBottomColor: '#E1DFDA' },
+  header: { backgroundColor: '#fff', paddingTop: 10, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#E1DFDA', gap: 10 },
   searchRow: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#f5f7fb', borderRadius: 6, paddingHorizontal: 12, marginBottom: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14,
+    backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 12, minHeight: 44,
   },
-  searchIcon: { fontSize: 16, marginRight: 8 },
   searchInput: { flex: 1, paddingVertical: 10, fontSize: 15, color: '#151513' },
-  clearBtn: { fontSize: 16, color: '#A3A09A', padding: 4 },
+  filterRow: { paddingHorizontal: 14, gap: 6, alignItems: 'center' },
+  filterChip: {
+    paddingHorizontal: 12, minHeight: 34, justifyContent: 'center', borderRadius: 5,
+    borderWidth: 1, borderColor: '#E1DFDA', backgroundColor: '#fff',
+  },
+  filterChipOn: { backgroundColor: '#151513', borderColor: '#151513' },
+  filterText: { fontSize: 13, fontWeight: '600', color: '#57544F' },
+  filterTextOn: { color: '#fff' },
+  filterDivider: { width: 1, height: 20, backgroundColor: '#E1DFDA', marginHorizontal: 4 },
+  summaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, gap: 10 },
+  summaryText: { flex: 1, fontSize: 13, color: '#75726C', fontVariant: ['tabular-nums'] },
+  summaryStrong: { color: '#151513', fontWeight: '700' },
+  summarySignal: { color: '#B86A04' },
   addBtn: {
-    backgroundColor: '#151513', borderRadius: 6, paddingVertical: 12, alignItems: 'center',
-    shadowColor: '#151513', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 3,
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: '#151513', borderRadius: 5, paddingHorizontal: 14, minHeight: 40,
   },
   addBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  countLabel: { fontSize: 12, color: '#75726C', paddingHorizontal: 14, paddingTop: 10, fontWeight: '500' },
-  card: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: '#fff', borderRadius: 6, padding: 14,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1,
+  row: {
+    backgroundColor: '#fff', paddingHorizontal: 14, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: '#E1DFDA', gap: 10,
   },
-  cardLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12 },
-  productIconBg: {
-    width: 44, height: 44, borderRadius: 6, backgroundColor: '#F2F1EE',
-    justifyContent: 'center', alignItems: 'center',
-  },
-  productIcon: { fontSize: 20 },
+  rowTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  rowRight: { alignItems: 'flex-end' },
   name: { fontSize: 15, fontWeight: '700', color: '#151513' },
-  engineBadge: {
-    backgroundColor: '#F2F1EE', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
-    alignSelf: 'flex-start', marginTop: 3,
+  hiddenTag: { fontSize: 12, fontWeight: '500', color: '#A3A09A' },
+  engineText: { fontSize: 12, color: '#75726C', marginTop: 2 },
+  total: { fontSize: 20, fontWeight: '700', color: '#151513', fontVariant: ['tabular-nums'], letterSpacing: -0.3 },
+  price: { fontSize: 12, color: '#75726C', marginTop: 1, fontVariant: ['tabular-nums'] },
+  sizeStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  sizeCell: {
+    flexDirection: 'row', alignItems: 'baseline', gap: 5,
+    borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 4, paddingHorizontal: 7, paddingVertical: 4,
   },
-  engineText: { fontSize: 11, color: '#75726C', fontWeight: '500' },
-  priceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  price: { fontSize: 14, fontWeight: '700', color: '#151513' },
-  costPrice: { fontSize: 11, color: '#A3A09A' },
-  stockArea: { alignItems: 'center', paddingLeft: 12, minWidth: 60 },
-  stockQty: { fontSize: 22, fontWeight: '800' },
-  stockLabel: { fontSize: 10, color: '#75726C', fontWeight: '500' },
-  lowBadge: {
-    backgroundColor: '#FDF5E6', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1, marginTop: 3,
-  },
-  lowBadgeText: { fontSize: 9, fontWeight: '800', color: '#D97F06' },
+  sizeCellOut: { borderStyle: 'dashed', borderColor: '#CBC8C1' },
+  sizeLabel: { fontSize: 11, color: '#75726C', fontVariant: ['tabular-nums'] },
+  sizeQty: { fontSize: 13, fontWeight: '700', color: '#151513', fontVariant: ['tabular-nums'] },
+  footerLink: { alignItems: 'center', paddingVertical: 18 },
+  footerLinkText: { fontSize: 13, color: '#57544F', fontWeight: '600', textDecorationLine: 'underline' },
   emptyContainer: { alignItems: 'center', padding: 48 },
   emptyIcon: { fontSize: 48, marginBottom: 12 },
   emptyTitle: { fontSize: 17, fontWeight: '700', color: '#151513' },

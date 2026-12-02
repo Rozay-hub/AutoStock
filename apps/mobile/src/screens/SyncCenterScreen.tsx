@@ -119,10 +119,10 @@ export function SyncCenterScreen() {
     const result = await repairSync();
     setRepairing(false);
     if (!result.success) {
-      Alert.alert('Repair Sync', result.error || 'Repair failed.');
+      Alert.alert('Repair sync?', result.error || 'Repair failed.');
     } else if (result.report) {
       Alert.alert(
-        'Repair Report',
+        'Repair finished',
         `Retried ${result.report.eventsRetried}, still failing ${result.report.eventsStillFailing}, conflicts ${result.report.conflictsFound}.`
       );
     }
@@ -149,10 +149,10 @@ export function SyncCenterScreen() {
       const report = await generateSyncDiagnosticReport();
       const formatted = JSON.stringify(report, null, 2);
       setDiagnosticPreview(formatted);
-      Alert.alert('Diagnostics Ready', 'Sync diagnostic report generated and saved locally.');
+      Alert.alert('Check finished', 'Sync diagnostic report generated and saved locally.');
       load();
     } catch (error: any) {
-      Alert.alert('Diagnostics Failed', error?.message || 'Failed to generate sync diagnostics.');
+      Alert.alert('Couldn’t run the check', error?.message || 'Failed to generate sync diagnostics.');
     }
   };
 
@@ -223,7 +223,7 @@ export function SyncCenterScreen() {
           <Text style={styles.primaryBtnText}>{syncing || status.isSyncing ? 'Syncing...' : 'Sync now'}</Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.secondaryBtn} onPress={handleRepair} disabled={repairing}>
-          <Text style={styles.secondaryBtnText}>{repairing ? 'Repairing...' : 'Repair Sync'}</Text>
+          <Text style={styles.secondaryBtnText}>{repairing ? 'Repairing...' : 'Repair sync?'}</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.actionRow}>

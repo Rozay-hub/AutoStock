@@ -270,7 +270,7 @@ export function DashboardPage() {
 
       <div className="mt-8 grid gap-8 lg:grid-cols-[7fr_5fr]">
         <section>
-          <SectionHeading title="Best sellers" meta="last 7 days" action={<Link to="/reports/products" className="text-paper-600 hover:text-ink-600 hover:underline">Full report</Link>} />
+          <SectionHeading title="Best sellers" meta="last 7 days" action={<Link to="/reports/product-performance" className="text-paper-600 hover:text-ink-600 hover:underline">Full report</Link>} />
           {week.topProducts.length === 0 ? (
             <Empty>No sales in the last 7 days.</Empty>
           ) : (

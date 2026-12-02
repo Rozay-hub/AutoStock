@@ -40,7 +40,7 @@ export function EmployeeRegisterScreen({ navigation }: any) {
         password,
       });
     } catch (e: any) {
-      Alert.alert('Registration Failed', e.message);
+      Alert.alert('Couldn’t create your account', e.message);
     }
   };
 
@@ -54,7 +54,7 @@ export function EmployeeRegisterScreen({ navigation }: any) {
             </TouchableOpacity>
 
             <View style={styles.headerArea}>
-              <Text style={styles.title}>Join as Employee</Text>
+              <Text style={styles.title}>Join as staff</Text>
               <Text style={styles.subtitle}>Use invite code from your business owner</Text>
             </View>
 

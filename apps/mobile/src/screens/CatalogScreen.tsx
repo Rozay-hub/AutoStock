@@ -113,7 +113,7 @@ export function CatalogScreen() {
           style={styles.searchInput}
           value={query}
           onChangeText={setQuery}
-          placeholder="Engine code or vehicle..."
+          placeholder="Engine code or vehicle"
           placeholderTextColor={colorTokens.textMuted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -144,7 +144,7 @@ export function CatalogScreen() {
             <Text style={styles.pickerTitle}>Select make</Text>
             <ScrollView>
               <TouchableOpacity style={styles.pickerOption} onPress={() => { setManufacturer(''); setShowMfrPicker(false); }}>
-                <Text style={[styles.pickerOptionText, !manufacturer && styles.pickerOptionActive]}>All Makes</Text>
+                <Text style={[styles.pickerOptionText, !manufacturer && styles.pickerOptionActive]}>All makes</Text>
               </TouchableOpacity>
               {manufacturers.map((m) => (
                 <TouchableOpacity key={m} style={styles.pickerOption} onPress={() => { setManufacturer(m); setShowMfrPicker(false); }}>
@@ -224,12 +224,12 @@ function BearingDetailScreen({ entry, onBack }: { entry: CatalogEntry; onBack: (
         </View>
         {entry.vehicles ? (
           <View style={styles.detailSection}>
-            <Text style={styles.detailSectionTitle}>VEHICLE APPLICATIONS</Text>
+            <Text style={styles.detailSectionTitle}>Fits these vehicles</Text>
             <Text style={styles.detailVehicles}>{entry.vehicles}</Text>
           </View>
         ) : null}
         <View style={styles.detailSection}>
-          <Text style={styles.detailSectionTitle}>PART NUMBERS</Text>
+          <Text style={styles.detailSectionTitle}>Part numbers</Text>
           {types.map((type) => {
             const partNo = getBearingPartNumber(entry, type);
             if (!partNo) return null;
@@ -300,12 +300,12 @@ function PistonRingDetailScreen({ entry, onBack }: { entry: PistonRingEntry; onB
         </View>
         {entry.vehicles ? (
           <View style={styles.detailSection}>
-            <Text style={styles.detailSectionTitle}>VEHICLE APPLICATIONS</Text>
+            <Text style={styles.detailSectionTitle}>Fits these vehicles</Text>
             <Text style={styles.detailVehicles}>{entry.vehicles}</Text>
           </View>
         ) : null}
         <View style={styles.detailSection}>
-          <Text style={styles.detailSectionTitle}>RING SET POSITIONS</Text>
+          <Text style={styles.detailSectionTitle}>Ring set positions</Text>
           {entry.positions.map((p, i) => (
             <View key={i} style={styles.partRow}>
               <View style={{ flex: 1 }}>
@@ -319,7 +319,7 @@ function PistonRingDetailScreen({ entry, onBack }: { entry: PistonRingEntry; onB
           ))}
         </View>
         <View style={styles.detailSection}>
-          <Text style={styles.detailSectionTitle}>CATALOG CODE</Text>
+          <Text style={styles.detailSectionTitle}>Catalogue code</Text>
           <Text style={styles.detailVehicles}>{entry.catalogCode}</Text>
         </View>
       </ScrollView>
@@ -397,7 +397,7 @@ function CylinderLinerDetailScreen({ entry, onBack }: { entry: CylinderLinerEntr
           ) : null}
         </View>
         <View style={styles.detailSection}>
-          <Text style={styles.detailSectionTitle}>CATALOG CODE</Text>
+          <Text style={styles.detailSectionTitle}>Catalogue code</Text>
           <Text style={styles.detailVehicles}>{entry.catalogCode}</Text>
         </View>
       </ScrollView>

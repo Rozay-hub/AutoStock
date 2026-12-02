@@ -12,6 +12,7 @@ import { useAuth } from '../context/AuthContext';
 import { query } from '../lib/db';
 import { colorTokens, typographyTokens } from '../theme/tokens';
 import { ReportCharts } from '../components/ReportCharts';
+import { formatNaira } from '../lib/currency';
 import {
   fetchReportOnline,
   REPORT_CARDS,
@@ -231,7 +232,7 @@ export function ReportsScreen() {
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
       <TouchableOpacity onPress={() => setMode('center')}>
-        <Text style={styles.backLink}>Back to Reports Center</Text>
+        <Text style={styles.backLink}>Back to reports</Text>
       </TouchableOpacity>
       <Text style={styles.title}>{card.name}</Text>
       <Text style={styles.subtitle}>{card.description}</Text>
@@ -510,12 +511,9 @@ function extractQuickKpi(payload: ReportPayload | undefined, quickKpiLabel: stri
   const likelyCurrency = /(revenue|profit|value|spend|amount|cost|price)/i.test(quickKpiLabel);
   if (likelyCurrency) {
     const currency = payload.meta?.currency || 'NGN';
-    return new Intl.NumberFormat('en-NG', {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value);
+    return currency === 'NGN'
+      ? formatNaira(value)
+      : new Intl.NumberFormat('en-NG', { style: 'currency', currency, maximumFractionDigits: 2 }).format(value);
   }
   return value.toLocaleString();
 }
@@ -540,12 +538,9 @@ function formatValue(value: any, key = '', currency = 'NGN'): string {
       return `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
     }
     if (isCurrencyField(key)) {
-      return new Intl.NumberFormat('en-NG', {
-        style: 'currency',
-        currency,
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }).format(value);
+      return currency === 'NGN'
+        ? formatNaira(value)
+        : new Intl.NumberFormat('en-NG', { style: 'currency', currency, maximumFractionDigits: 2 }).format(value);
     }
     return Number.isInteger(value)
       ? value.toLocaleString()

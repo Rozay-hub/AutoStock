@@ -134,7 +134,7 @@ export function SetsScreen() {
   const handleCreateSet = () => {
     const trimmed = newName.trim();
     if (!trimmed || !businessId || !user || !selectedEngine) {
-      Alert.alert('Missing Info', 'Please provide a set name and select an engine type.');
+      Alert.alert('Something’s missing', 'Please provide a set name and select an engine type.');
       return;
     }
 
@@ -174,7 +174,7 @@ export function SetsScreen() {
 
     setShowCreate(false);
     loadSets();
-    Alert.alert('Set Created', `"${trimmed}" created with ${allProducts.length} product${allProducts.length !== 1 ? 's' : ''}.`);
+    Alert.alert('Set saved', `"${trimmed}" created with ${allProducts.length} product${allProducts.length !== 1 ? 's' : ''}.`);
   };
 
   const openDetail = (item: SetRow) => {
@@ -202,7 +202,7 @@ export function SetsScreen() {
     if (!showDetail || !businessId) return;
     const trimmed = editDetailName.trim();
     if (!trimmed) {
-      Alert.alert('Missing Info', 'Set name cannot be empty.');
+      Alert.alert('Something’s missing', 'Set name cannot be empty.');
       return;
     }
     const nextPrice = parseFloat(editDetailPrice) || 0;

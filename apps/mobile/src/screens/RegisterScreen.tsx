@@ -37,7 +37,7 @@ export function RegisterScreen({ navigation }: any) {
         email: email.trim(), phone: phone.trim(), password,
       });
     } catch (e: any) {
-      Alert.alert('Registration Failed', e.message);
+      Alert.alert('Couldn’t create your account', e.message);
     }
   };
 
@@ -59,7 +59,7 @@ export function RegisterScreen({ navigation }: any) {
 
             <View style={styles.headerArea}>
               <Text style={styles.title}>Create account</Text>
-              <Text style={styles.subtitle}>Set up your business on AutoStock</Text>
+              <Text style={styles.subtitle}>Set up your shop</Text>
             </View>
 
             {/* Form */}

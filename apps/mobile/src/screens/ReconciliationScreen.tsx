@@ -106,7 +106,7 @@ export function ReconciliationScreen() {
 
     const value = parseInt(inputValue);
     if (isNaN(value)) {
-      Alert.alert('Invalid Input', 'Please enter a valid number.');
+      Alert.alert('Check that number', 'Please enter a valid number.');
       return;
     }
 
@@ -119,7 +119,7 @@ export function ReconciliationScreen() {
 
     if (adjustMode === 'set_actual') {
       if (value < 0) {
-        Alert.alert('Invalid Count', 'Actual count cannot be negative.');
+        Alert.alert('Check that count', 'Actual count cannot be negative.');
         return;
       }
       newQty = value;
@@ -171,7 +171,7 @@ export function ReconciliationScreen() {
     loadProducts();
 
     Alert.alert(
-      'Stock Updated',
+      'Stock saved',
       `${selected.name}\n${prevQty} -> ${newQty}`,
     );
   };
@@ -491,12 +491,12 @@ export function ReconciliationScreen() {
                 <Text style={styles.stockInfoName}>{selectedConflict.product_name}</Text>
                 <View style={styles.conflictSplit}>
                   <View style={styles.conflictPane}>
-                    <Text style={styles.conflictPaneLabel}>Device A Value</Text>
-                    <Text style={styles.conflictPaneMeta}>Product quantity ledger</Text>
+                    <Text style={styles.conflictPaneLabel}>This device</Text>
+                    <Text style={styles.conflictPaneMeta}>Stock history</Text>
                     <Text style={styles.conflictPaneValue}>{selectedConflict.product_qty}</Text>
                   </View>
                   <View style={styles.conflictPane}>
-                    <Text style={styles.conflictPaneLabel}>Device B Value</Text>
+                    <Text style={styles.conflictPaneLabel}>Other device</Text>
                     <Text style={styles.conflictPaneMeta}>Variant totals ledger</Text>
                     <Text style={styles.conflictPaneValue}>{selectedConflict.variant_qty}</Text>
                   </View>
@@ -507,10 +507,10 @@ export function ReconciliationScreen() {
                     <Text style={styles.cancelBtnText}>Cancel</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.confirmBtn} onPress={() => resolveConflict('product')}>
-                    <Text style={styles.confirmBtnText}>Keep Device A</Text>
+                    <Text style={styles.confirmBtnText}>Keep this device’s</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.confirmBtn} onPress={() => resolveConflict('variants')}>
-                    <Text style={styles.confirmBtnText}>Keep Device B</Text>
+                    <Text style={styles.confirmBtnText}>Keep the other device’s</Text>
                   </TouchableOpacity>
                 </View>
               </>
