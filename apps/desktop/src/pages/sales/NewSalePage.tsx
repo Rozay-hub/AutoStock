@@ -526,8 +526,58 @@ export function NewSalePage() {
     }
   }
 
-  const addSetToCart = (set: SetWithStock) => {
-    const variantLabel = setVariantLabelsMap[set.id]?.[0] || 'STD'
+  /** How many of this set one size can make: the scarcest part of that size decides. */
+  const setSizeStock = (set: SetWithStock, label: string): number => {
+    const items = set.items || []
+    if (!items.length) return 0
+    return Math.min(
+      ...items.map((item) => {
+        const variant = (productVariantMap[item.product_id] || []).find((v) => v.label === label)
+        return Math.floor(Number(variant?.quantity || 0) / (item.qty_required || 1))
+      })
+    )
+  }
+
+  const setSizes = (set: SetWithStock) =>
+    (setVariantLabelsMap[set.id] || ['STD']).map((label) => ({
+      label,
+      canMake: setSizeStock(set, label),
+      price: setPriceFor(set.price, (set as any).size_prices, label),
+    }))
+
+  const renderSetChips = (set: SetWithStock, sizes: { label: string; canMake: number; price: number }[]) => (
+    <div className="flex flex-wrap gap-1.5">
+      {sizes.map(({ label, canMake, price }) => {
+        const out = canMake <= 0
+        const low = isRunningLow(canMake, lowStockThreshold)
+        const inTicket = cart.some((item) => item.set_id === set.id && item.variant_label === label)
+        return (
+          <button
+            type="button"
+            key={label}
+            disabled={out}
+            onClick={() => addSetToCart(set, label)}
+            title={out ? `${label}: a part is short` : `Add ${label} set at ${formatNaira(price)} (can make ${canMake})`}
+            className={`flex h-11 w-[58px] flex-col items-center justify-center rounded-md border text-center transition-[background-color,border-color,transform] duration-100 ease-out active:scale-[0.96] ${
+              out
+                ? 'cursor-not-allowed border-dashed border-border-strong text-paper-400'
+                : inTicket
+                  ? 'border-ink-600 bg-ink-600 text-paper-50'
+                  : 'border-border-strong bg-surface-panel text-ink-600 hover:border-ink-600'
+            }`}
+          >
+            <span className="num text-[12.5px] font-semibold leading-tight">{label}</span>
+            <span className={`num text-[10.5px] leading-tight ${out ? '' : inTicket ? 'text-paper-300' : low ? 'font-semibold text-amber-600' : 'text-paper-500'}`}>
+              {out ? 'short' : `${canMake} left`}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+
+  const addSetToCart = (set: SetWithStock, label?: string) => {
+    const variantLabel = label || setVariantLabelsMap[set.id]?.[0] || 'STD'
     const existing = cart.find((item) => item.set_id === set.id && item.variant_label === variantLabel)
 
     if (existing) {
@@ -553,7 +603,7 @@ export function NewSalePage() {
         quantity: 1,
         unit_price: setPriceFor(set.price, (set as any).size_prices, variantLabel),
         subtotal: setPriceFor(set.price, (set as any).size_prices, variantLabel),
-        available_stock: set.available_stock ?? 0,
+        available_stock: setSizeStock(set, variantLabel),
         set_items: (set.items || []).map((item) => ({
           product_id: item.product_id,
           qty_required: item.qty_required || 1,
@@ -627,6 +677,7 @@ export function NewSalePage() {
             name: `${baseName} (${label})`,
             unit_price: price,
             subtotal: price * item.quantity,
+            available_stock: set ? setSizeStock(set, label) : item.available_stock,
           }
         }
         return item
@@ -1300,24 +1351,12 @@ export function NewSalePage() {
               </div>
               {engineSheet.sets.length > 0 && (
                 <div className="flex flex-wrap gap-2">
-                  {engineSheet.sets.map((setRow: any) => {
-                    const canMake = setRow.available_stock ?? 0
-                    return (
-                      <div key={setRow.id} className="flex items-center gap-3 rounded-md border border-border-strong bg-surface-panel py-1.5 pl-3 pr-1.5">
-                        <div className="leading-tight">
-                          <p className="text-[13px] font-medium text-ink-600">{setRow.name}</p>
-                          <p className="text-[12px] text-paper-500">
-                            {canMake > 0 ? <>can make <span className="num font-semibold text-ink-600">{canMake}</span></> : 'a part is short'}
-                            <span className="mx-1.5 text-paper-300">·</span>
-                            <span className="num">{formatNaira(setRow.price)}</span>
-                          </p>
-                        </div>
-                        <Button size="sm" variant="secondary" disabled={canMake <= 0} onClick={() => addSetToCart(setRow)}>
-                          Add set
-                        </Button>
-                      </div>
-                    )
-                  })}
+                  {engineSheet.sets.map((setRow: any) => (
+                    <div key={setRow.id} className="rounded-md border border-border-strong bg-surface-panel px-3 py-2">
+                      <p className="mb-1.5 text-[13px] font-medium text-ink-600">{setRow.name}</p>
+                      {renderSetChips(setRow, setSizes(setRow))}
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
@@ -1404,27 +1443,34 @@ export function NewSalePage() {
               <thead>
                 <tr>
                   <th className="!pl-0">Set</th>
-                  <th className="!text-right">Can make</th>
-                  <th className="!text-right">Price</th>
-                  <th className="!pr-0" />
+                  <th>Sizes you can make</th>
+                  <th className="!pr-0 !text-right">Price</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredSets.map((set: any) => {
-                  const available = set.available_stock ?? 0
-                  const empty = available <= 0
+                  const sizes = setSizes(set)
+                  const empty = sizes.every((size) => size.canMake <= 0)
+                  const prices = sizes.map((size) => size.price)
+                  const low = Math.min(...prices)
+                  const high = Math.max(...prices)
                   return (
                     <tr key={set.id} className={empty ? 'opacity-50' : ''}>
-                      <td className="!pl-0">
+                      <td className="!pl-0 align-top">
                         <p className="font-medium text-ink-600">{set.name}</p>
                         {set.engine_name && <p className="mt-0.5 text-[12px] text-paper-500">{set.engine_name}</p>}
+                        {empty && <p className="mt-0.5 text-[12px] text-amber-700">A part in this set is short</p>}
                       </td>
-                      <td className={`fig ${isRunningLow(available, lowStockThreshold) ? 'font-semibold text-amber-600' : 'text-paper-600'}`}>{available}</td>
-                      <td className="fig font-medium text-ink-600">{formatNaira(set.price)}</td>
-                      <td className="!pr-0 text-right">
-                        <Button size="sm" variant="secondary" disabled={empty} onClick={() => addSetToCart(set)}>
-                          {empty ? 'Short' : 'Add'}
-                        </Button>
+                      <td className="py-2">{renderSetChips(set, sizes)}</td>
+                      <td className="fig !pr-0 align-top font-medium text-ink-600">
+                        {low === high ? (
+                          formatNaira(low)
+                        ) : (
+                          <>
+                            {formatNaira(low)}
+                            <span className="block text-[12px] font-normal text-paper-500">to {formatNaira(high)}</span>
+                          </>
+                        )}
                       </td>
                     </tr>
                   )
