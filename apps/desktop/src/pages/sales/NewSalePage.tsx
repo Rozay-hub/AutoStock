@@ -720,9 +720,16 @@ export function NewSalePage() {
     setShowCreditPinModal(false)
   }
 
+  // A credit sale with no customer is money nobody owes: never allow it.
+  const creditNeedsCustomer = isCreditPayment && !customerName.trim()
+
   const completeSale = async () => {
     if (cart.length === 0) return
     if (!business || !user) return
+    if (creditNeedsCustomer) {
+      alert("Add the customer's name before selling on credit, so the debt is recorded against them.")
+      return
+    }
 
     setCompleting(true)
     try {
@@ -1149,7 +1156,7 @@ export function NewSalePage() {
 
       if (event.key === 'F12') {
         event.preventDefault()
-        if (cart.length > 0 && !requiresCreditOverride && !completing) {
+        if (cart.length > 0 && !requiresCreditOverride && !creditNeedsCustomer && !completing) {
           // Works from inside a text box too (e.g. right after typing the customer's name).
           if (isTypingContext) target?.blur()
           void completeSale()
@@ -1189,7 +1196,7 @@ export function NewSalePage() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cart, clearedTicket, completing, requiresCreditOverride, showProductVariantPicker, showCreditPinModal])
+  }, [cart, clearedTicket, completing, requiresCreditOverride, creditNeedsCustomer, showProductVariantPicker, showCreditPinModal])
 
   if (loading) {
     return (
@@ -1582,8 +1589,8 @@ export function NewSalePage() {
             ]}
           />
 
-          {isCreditPayment && !selectedCustomer && cart.length > 0 && (
-            <p className="mt-2 text-[12px] text-amber-700">Credit sales need a named customer so the debt has an owner.</p>
+          {creditNeedsCustomer && cart.length > 0 && (
+            <p className="mt-2 text-[12px] text-red-600">Add the customer's name above. A credit sale can't go through without one.</p>
           )}
 
           {exceedsCreditThreshold && (
@@ -1613,9 +1620,9 @@ export function NewSalePage() {
             shortcut="F12"
             onClick={completeSale}
             loading={completing}
-            disabled={cart.length === 0 || requiresCreditOverride}
+            disabled={cart.length === 0 || requiresCreditOverride || creditNeedsCustomer}
           >
-            {requiresCreditOverride ? 'Owner PIN needed' : isOffline ? 'Save sale on this computer' : 'Complete sale'}
+            {creditNeedsCustomer ? "Add the customer's name" : requiresCreditOverride ? 'Owner PIN needed' : isOffline ? 'Save sale on this computer' : 'Complete sale'}
           </Button>
         </div>
       </aside>

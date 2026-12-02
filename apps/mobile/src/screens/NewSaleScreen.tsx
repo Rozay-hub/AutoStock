@@ -241,6 +241,8 @@ export function NewSaleScreen({ navigation }: any) {
   const creditGuardKey = `${selectedCustomer?.id || 'none'}:${total.toFixed(2)}:${paymentMethod.toLowerCase()}`;
   const creditOverrideGranted = creditOverrideGrantedFor === creditGuardKey;
   const requiresCreditOverride = exceedsCreditThreshold && !creditOverrideGranted;
+  // A credit sale with no customer is money nobody owes: never allow it.
+  const creditNeedsCustomer = isCreditPayment && !customerName.trim();
 
   useEffect(() => {
     setCreditOverrideGrantedFor(null);
@@ -500,6 +502,10 @@ export function NewSaleScreen({ navigation }: any) {
 
   const completeSale = async () => {
     if (!cart.length || !businessId || !user) return;
+    if (paymentMethod.toLowerCase() === 'credit' && !customerName.trim()) {
+      Alert.alert('Who is this credit for?', "Add the customer's name before selling on credit, so the debt is recorded against them.");
+      return;
+    }
     setCompleting(true);
     try {
       const saleId = generateUUID();
@@ -1181,6 +1187,10 @@ export function NewSaleScreen({ navigation }: any) {
             </TouchableOpacity>
           ))}
         </View>
+        {creditNeedsCustomer && cart.length > 0 && (
+          <Text style={styles.creditNeedsName}>Add the customer's name above. A credit sale can't go through without one.</Text>
+        )}
+
         {exceedsCreditThreshold && (
           <View style={styles.creditWarningBox}>
             <Text style={styles.creditWarningTitle}>Over this customer's credit limit</Text>
@@ -1200,12 +1210,12 @@ export function NewSaleScreen({ navigation }: any) {
             <Text style={[styles.totalValue, requiresCreditOverride && styles.totalValueDanger]}>{formatNaira(total)}</Text>
           </View>
           <TouchableOpacity
-            style={[styles.completeBtn, requiresCreditOverride && styles.completeBtnDisabled]}
+            style={[styles.completeBtn, (requiresCreditOverride || creditNeedsCustomer) && styles.completeBtnDisabled]}
             onPress={completeSale}
-            disabled={completing || cart.length === 0 || requiresCreditOverride}
+            disabled={completing || cart.length === 0 || requiresCreditOverride || creditNeedsCustomer}
           >
             <Text style={styles.completeBtnText}>
-              {completing ? 'Processing...' : requiresCreditOverride ? 'Owner PIN needed' : saveOffline ? 'Save to Device' : 'Complete Sale'}
+              {completing ? 'Saving…' : creditNeedsCustomer ? "Add the customer's name" : requiresCreditOverride ? 'Owner PIN needed' : saveOffline ? 'Save on this phone' : 'Complete sale'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1469,6 +1479,7 @@ const styles = StyleSheet.create({
   paymentMethodChipActive: { borderColor: colorTokens.brandPrimary, backgroundColor: '#F2F1EE' },
   paymentMethodChipText: { fontSize: 12, color: '#57544F', fontWeight: '600' },
   paymentMethodChipTextActive: { color: colorTokens.brandPrimary },
+  creditNeedsName: { marginBottom: 6, fontSize: typographyTokens.meta, fontWeight: '600', color: colorTokens.danger },
   creditWarningBox: { marginBottom: 6, borderWidth: 1, borderColor: colorTokens.danger, backgroundColor: '#FBEFEC', borderRadius: 5, padding: 10 },
   creditWarningTitle: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.danger },
   creditWarningMeta: { fontSize: 12, color: '#97301D', marginTop: 3 },
