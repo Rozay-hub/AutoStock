@@ -2256,10 +2256,16 @@ function rebuildDashboardStatsFromReadModels(): void {
   const weekPayload = readRangeMetrics(weekStartDate.toISOString(), rangeEnd)
   const monthPayload = readRangeMetrics(monthStartDate.toISOString(), rangeEnd)
   const stockSummary = db.exec(
-    `SELECT COALESCE(SUM(qty_on_hand), 0) AS total_qty,
-            COALESCE(SUM(CASE WHEN qty_on_hand < 0 THEN 1 ELSE 0 END), 0) AS negative_variants
-     FROM stock_on_hand
-     WHERE business_id = ?`,
+    `SELECT COALESCE(SUM(qty), 0) AS total_qty,
+            COALESCE(SUM(CASE WHEN qty < 0 THEN 1 ELSE 0 END), 0) AS negative_variants
+     FROM (
+       -- stock_on_hand is only filled in snapshot mode; otherwise each size's own quantity is the count,
+       -- the same way the Parts screen reads it.
+       SELECT COALESCE((SELECT s.qty_on_hand FROM stock_on_hand s WHERE s.variant_id = v.variant_id LIMIT 1), v.quantity, 0) AS qty
+       FROM product_variants v
+       JOIN products p ON p.id = v.product_id
+       WHERE v.business_id = ? AND COALESCE(v.is_active, 1) = 1 AND COALESCE(p.is_active, 1) = 1
+     )`,
     [businessId]
   )
   const outstanding = db.exec(
