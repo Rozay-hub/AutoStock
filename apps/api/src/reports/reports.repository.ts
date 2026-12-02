@@ -471,7 +471,81 @@ export class ReportsRepository {
         AND e.event_type = 'INVENTORY_MOVEMENT_CREATED'
         AND e.created_at < $2
         AND NULLIF(e.payload_json->>'product_id', '') IS NOT NULL
-      ORDER BY e.created_at ASC
+
+      UNION ALL
+
+      -- Refunds and voids put stock back on every device (sync-engine applySaleReversalCommon),
+      -- but they send SALE_RETURNED / SALE_VOIDED, not an inventory movement. Count them here
+      -- the same way: part lines go back to their size, set lines go back as their parts.
+      SELECT * FROM (
+        WITH variant_dim AS (
+          SELECT DISTINCT ON (NULLIF(v.payload_json->>'variant_id', ''))
+            NULLIF(v.payload_json->>'variant_id', '') AS variant_id,
+            NULLIF(v.payload_json->>'product_id', '') AS product_id,
+            v.payload_json->>'label' AS label
+          FROM event_log v
+          WHERE v.business_id = $1
+            AND v.event_type IN ('PRODUCT_VARIANT_CREATED', 'PRODUCT_VARIANT_UPDATED')
+            AND NULLIF(v.payload_json->>'variant_id', '') IS NOT NULL
+          ORDER BY NULLIF(v.payload_json->>'variant_id', ''), v.created_at DESC
+        ),
+        set_dim AS (
+          SELECT DISTINCT ON (NULLIF(st.payload_json->>'set_id', ''))
+            NULLIF(st.payload_json->>'set_id', '') AS set_id,
+            COALESCE(st.payload_json->'items', '[]'::jsonb) AS items
+          FROM event_log st
+          WHERE st.business_id = $1
+            AND st.event_type IN ('SET_CREATED', 'SET_UPDATED')
+            AND NULLIF(st.payload_json->>'set_id', '') IS NOT NULL
+          ORDER BY NULLIF(st.payload_json->>'set_id', ''), st.created_at DESC
+        ),
+        reversal_items AS (
+          SELECT r.created_at, it
+          FROM event_log r
+          CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r.payload_json->'items', '[]'::jsonb)) it
+          WHERE r.business_id = $1
+            AND r.event_type IN ('SALE_RETURNED', 'SALE_VOIDED')
+            AND r.created_at < $2
+            AND COALESCE((it->>'qty')::numeric, 0) > 0
+        ),
+        restock_lines AS (
+          SELECT
+            ri.created_at,
+            NULLIF(ri.it->>'product_id', '') AS product_id,
+            NULLIF(ri.it->>'variant_id', '') AS variant_id,
+            NULLIF(ri.it->>'variant_label', '') AS variant_label,
+            (ri.it->>'qty')::numeric AS qty
+          FROM reversal_items ri
+          WHERE NULLIF(ri.it->>'product_id', '') IS NOT NULL
+          UNION ALL
+          SELECT
+            ri.created_at,
+            NULLIF(si->>'product_id', '') AS product_id,
+            NULL AS variant_id,
+            NULLIF(ri.it->>'variant_label', '') AS variant_label,
+            (ri.it->>'qty')::numeric * GREATEST(1, COALESCE((si->>'qty_required')::numeric, 1)) AS qty
+          FROM reversal_items ri
+          JOIN set_dim sd ON sd.set_id = NULLIF(ri.it->>'set_id', '')
+          CROSS JOIN LATERAL jsonb_array_elements(sd.items) si
+          WHERE NULLIF(ri.it->>'product_id', '') IS NULL
+            AND NULLIF(si->>'product_id', '') IS NOT NULL
+        )
+        SELECT
+          rl.product_id,
+          COALESCE(
+            (SELECT vd.variant_id FROM variant_dim vd WHERE vd.variant_id = rl.variant_id AND vd.product_id = rl.product_id LIMIT 1),
+            (SELECT vd.variant_id FROM variant_dim vd WHERE vd.product_id = rl.product_id AND vd.label = rl.variant_label LIMIT 1),
+            (SELECT vd.variant_id FROM variant_dim vd WHERE vd.product_id = rl.product_id AND vd.label = 'STD' LIMIT 1),
+            rl.variant_id
+          ) AS variant_id,
+          rl.variant_label,
+          rl.qty::float8 AS qty_delta,
+          NULL::float8 AS unit_cost,
+          rl.created_at::text AS created_at
+        FROM restock_lines rl
+      ) restocks
+
+      ORDER BY created_at ASC
       `,
       [businessId, endExclusive.toISOString()],
     );
