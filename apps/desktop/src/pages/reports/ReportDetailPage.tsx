@@ -14,6 +14,7 @@ import {
   type ReportPayload,
 } from '@/lib/reportCache'
 import { fetchReportOnline } from '@/lib/reportsApi'
+import { ReportCharts } from '@/components/charts/ReportCharts'
 import { REPORT_CARD_MAP, type DatePreset, type ReportFilters, type ReportType } from './reportCatalog'
 
 interface OptionRow {
@@ -323,7 +324,7 @@ export function ReportDetailPage() {
       </Card>
 
       {payload?.kpis && (
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-px overflow-hidden rounded-lg border border-border bg-border">
           {Object.entries(payload.kpis).map(([key, value], i) => (
             <div key={key} className="bg-surface-panel px-5 py-4">
               <p className="label">{humanizeKey(key)}</p>
@@ -333,6 +334,15 @@ export function ReportDetailPage() {
             </div>
           ))}
         </div>
+      )}
+
+      {reportType && (
+        <ReportCharts
+          reportType={reportType}
+          payload={payload}
+          start={payload?.meta?.filters?.start ?? filters.start}
+          end={payload?.meta?.filters?.end ?? filters.end}
+        />
       )}
 
       {!payload && !loading && (

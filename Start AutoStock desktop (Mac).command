@@ -11,7 +11,8 @@ if ! command -v npm >/dev/null 2>&1; then
 fi
 echo "Node $(node -v), npm $(npm -v)"
 
-if [ ! -d node_modules/@fontsource/ibm-plex-sans ] || [ ! -d node_modules/electron ]; then
+# Install when packages are missing, or when an update changed the package list since the last install.
+if [ ! -d node_modules/@fontsource/ibm-plex-sans ] || [ ! -d node_modules/electron ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
   echo "Installing packages. The first time takes a few minutes..."
   npm install || { read -r -p "Install failed. Press Enter to close."; exit 1; }
 fi
