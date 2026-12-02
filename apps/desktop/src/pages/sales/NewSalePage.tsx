@@ -40,6 +40,8 @@ export function NewSalePage() {
   const [completedSaleId, setCompletedSaleId] = useState<string | null>(null)
   const [productVariantMap, setProductVariantMap] = useState<Record<string, VariantRow[]>>({})
   const [setVariantLabelsMap, setSetVariantLabelsMap] = useState<Record<string, string[]>>({})
+  const [setSoldCount, setSetSoldCount] = useState<Record<string, number>>({})
+  const [showShortSets, setShowShortSets] = useState(false)
   const [showProductVariantPicker, setShowProductVariantPicker] = useState(false)
   const [variantPickerProduct, setVariantPickerProduct] = useState<Product | null>(null)
   const [variantPickerOptions, setVariantPickerOptions] = useState<VariantRow[]>([])
@@ -124,6 +126,19 @@ export function NewSalePage() {
       setCustomers(customersData)
       await hydrateSetItems(setsData)
       await hydrateVariants(productsData, setsData)
+      // Sets sold in the last 60 days, so the ones the counter sells most sit at the top.
+      const soldRows = await query<{ set_id: string; sold: number }>(
+        `SELECT si.set_id, SUM(si.quantity) AS sold
+         FROM sale_items si
+         JOIN sales s ON s.id = si.sale_id
+         WHERE si.set_id IS NOT NULL
+           AND s.business_id = ?
+           AND COALESCE(s.status, 'COMPLETED') <> 'VOID'
+           AND julianday(s.created_at) >= julianday('now', '-60 days')
+         GROUP BY si.set_id`,
+        [business.id]
+      )
+      setSetSoldCount(Object.fromEntries(soldRows.map((row) => [row.set_id, Number(row.sold || 0)])))
     } catch (error) {
       console.error('Failed to load data:', error)
     } finally {
@@ -1442,39 +1457,73 @@ export function NewSalePage() {
             <table className="ledger">
               <thead>
                 <tr>
-                  <th className="!pl-0">Set</th>
+                  <th className="!pl-0">Set <span className="ml-1 font-normal normal-case tracking-normal text-paper-400">most sold first</span></th>
                   <th>Sizes you can make</th>
                   <th className="!pr-0 !text-right">Price</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredSets.map((set: any) => {
-                  const sizes = setSizes(set)
-                  const empty = sizes.every((size) => size.canMake <= 0)
-                  const prices = sizes.map((size) => size.price)
-                  const low = Math.min(...prices)
-                  const high = Math.max(...prices)
+                {(() => {
+                  const rows = filteredSets.map((set: any) => {
+                    const sizes = setSizes(set)
+                    return { set, sizes, short: sizes.every((size) => size.canMake <= 0), sold: setSoldCount[set.id] || 0 }
+                  })
+                  const bySales = (a: typeof rows[number], b: typeof rows[number]) =>
+                    b.sold - a.sold || String(a.set.name).localeCompare(String(b.set.name))
+                  const ready = rows.filter((row) => !row.short).sort(bySales)
+                  const short = rows.filter((row) => row.short).sort(bySales)
+                  // With a search or engine picked the list is already small, so nothing is folded away.
+                  const narrowed = searchTokens.length > 0 || Boolean(engineFilter)
+                  const showShort = narrowed || showShortSets
+                  const renderRow = ({ set, sizes, short: empty }: typeof rows[number]) => {
+                    const prices = sizes.map((size) => size.price)
+                    const low = Math.min(...prices)
+                    const high = Math.max(...prices)
+                    return (
+                      <tr key={set.id} className={empty ? 'opacity-50' : ''}>
+                        <td className="!pl-0 align-top">
+                          <p className="font-medium text-ink-600">{set.name}</p>
+                          {set.engine_name && <p className="mt-0.5 text-[12px] text-paper-500">{set.engine_name}</p>}
+                          {empty && <p className="mt-0.5 text-[12px] text-amber-700">A part in this set is short</p>}
+                        </td>
+                        <td className="py-2">{renderSetChips(set, sizes)}</td>
+                        <td className="fig !pr-0 align-top font-medium text-ink-600">
+                          {low === high ? (
+                            formatNaira(low)
+                          ) : (
+                            <>
+                              {formatNaira(low)}
+                              <span className="block text-[12px] font-normal text-paper-500">to {formatNaira(high)}</span>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  }
                   return (
-                    <tr key={set.id} className={empty ? 'opacity-50' : ''}>
-                      <td className="!pl-0 align-top">
-                        <p className="font-medium text-ink-600">{set.name}</p>
-                        {set.engine_name && <p className="mt-0.5 text-[12px] text-paper-500">{set.engine_name}</p>}
-                        {empty && <p className="mt-0.5 text-[12px] text-amber-700">A part in this set is short</p>}
-                      </td>
-                      <td className="py-2">{renderSetChips(set, sizes)}</td>
-                      <td className="fig !pr-0 align-top font-medium text-ink-600">
-                        {low === high ? (
-                          formatNaira(low)
-                        ) : (
-                          <>
-                            {formatNaira(low)}
-                            <span className="block text-[12px] font-normal text-paper-500">to {formatNaira(high)}</span>
-                          </>
-                        )}
-                      </td>
-                    </tr>
+                    <>
+                      {ready.map(renderRow)}
+                      {short.length > 0 && !narrowed && (
+                        <tr>
+                          <td colSpan={3} className="!px-0 !py-0">
+                            <button
+                              type="button"
+                              onClick={() => setShowShortSets((open) => !open)}
+                              className="flex w-full items-center justify-between py-3 text-left text-[13px] text-paper-600 hover:text-ink-600"
+                            >
+                              <span>
+                                <span className="num font-semibold text-amber-700">{short.length}</span>{' '}
+                                {short.length === 1 ? 'set is' : 'sets are'} short of a part
+                              </span>
+                              <span className="font-medium">{showShortSets ? 'Hide' : 'Show'}</span>
+                            </button>
+                          </td>
+                        </tr>
+                      )}
+                      {showShort && short.map(renderRow)}
+                    </>
                   )
-                })}
+                })()}
               </tbody>
             </table>
           )}
