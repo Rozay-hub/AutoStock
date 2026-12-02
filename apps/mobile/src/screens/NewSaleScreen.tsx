@@ -87,6 +87,9 @@ export function NewSaleScreen({ navigation }: any) {
   const isOwner = user?.role === 'owner';
   const [products, setProducts] = useState<Product[]>([]);
   const [sets, setSets] = useState<SetRow[]>([]);
+  const [catalogTab, setCatalogTab] = useState<'parts' | 'sets'>('parts');
+  const [setSold, setSetSold] = useState<Record<string, number>>({});
+  const [showShortSets, setShowShortSets] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerName, setCustomerName] = useState('');
@@ -167,6 +170,19 @@ export function NewSaleScreen({ navigation }: any) {
       return { ...s, items };
     });
     setSets(hydratedSets);
+    // Sets sold in the last 60 days, so the ones the counter sells most sit at the top.
+    const soldRows = query<{ set_id: string; sold: number }>(
+      `SELECT si.set_id, SUM(si.quantity) AS sold
+       FROM sale_items si
+       JOIN sales s ON s.id = si.sale_id
+       WHERE si.set_id IS NOT NULL
+         AND s.business_id = ?
+         AND COALESCE(s.status, 'COMPLETED') <> 'VOID'
+         AND julianday(s.created_at) >= julianday('now', '-60 days')
+       GROUP BY si.set_id`,
+      [businessId]
+    );
+    setSetSold(Object.fromEntries(soldRows.map((row) => [row.set_id, Number(row.sold || 0)])));
 
     const customerRows = query<Customer>(
       `SELECT id, name, phone, business_name, address, is_blocked, credit_limit, credit_balance
@@ -996,13 +1012,23 @@ export function NewSaleScreen({ navigation }: any) {
             </TouchableOpacity>
           )}
         </View>
+        <View style={styles.tabs}>
+          {(['parts', 'sets'] as const).map((tab) => {
+            const active = catalogTab === tab;
+            const count = tab === 'parts' ? filteredProducts.length : filteredSets.length;
+            return (
+              <TouchableOpacity key={tab} style={[styles.tab, active && styles.tabActive]} onPress={() => setCatalogTab(tab)}>
+                <Text style={[styles.tabText, active && styles.tabTextActive]}>
+                  {tab === 'parts' ? 'Parts' : 'Sets'} <Text style={[styles.tabCount, active && styles.tabTextActive]}>{count}</Text>
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={[styles.content, wide && styles.contentWide]} keyboardShouldPersistTaps="handled">
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Parts</Text>
-          <Text style={styles.sectionCount}>{filteredProducts.length}</Text>
-        </View>
+        {catalogTab === 'parts' && (
         <View style={styles.grid}>
           {filteredProducts.length === 0 && (
             <View style={styles.emptyGrid}>
@@ -1030,43 +1056,70 @@ export function NewSaleScreen({ navigation }: any) {
             );
           })}
         </View>
+        )}
 
-        {filteredSets.length > 0 && (
-          <>
-            <View style={[styles.sectionHeader, styles.sectionHeaderSpaced]}>
-              <Text style={styles.sectionTitle}>Sets</Text>
-              <Text style={styles.sectionCount}>{filteredSets.length}</Text>
-            </View>
-            <View style={styles.grid}>
-              {filteredSets.map((setItem) => {
-                const availableEstimate = Math.min(
+        {catalogTab === 'sets' && (() => {
+          const rows = filteredSets.map((setItem) => {
+            const canMake = setItem.items.length
+              ? Math.min(
                   ...setItem.items.map((component) => {
                     const prod = products.find((p) => p.id === component.product_id);
                     return Math.floor((prod?.quantity || 0) / Math.max(1, component.qty_required || 1));
                   })
-                );
-                const isZeroStock = !Number.isFinite(availableEstimate) || availableEstimate <= 0;
-                const isLowStock = availableEstimate > 0 && availableEstimate <= lowStockThreshold;
-                return (
-                  <TouchableOpacity
-                    key={setItem.id}
-                    style={[styles.card, styles.cardSet, isLowStock && styles.cardLowStock, isZeroStock && styles.cardDisabled]}
-                    onPress={() => openSetPicker(setItem)}
-                    disabled={isZeroStock}
-                  >
-                    <View style={{ flex: 1, paddingRight: 12 }}>
-                      <Text style={styles.cardName} numberOfLines={2}>{setItem.name}</Text>
-                      <Text style={[styles.cardMeta, isLowStock && { color: '#8F5207', fontWeight: '700' }]}>
-                        {isZeroStock ? 'Short of parts' : `Can make ${availableEstimate}`}
-                      </Text>
-                    </View>
-                    <Text style={styles.cardPrice}>{(() => { const r = priceRange(setItem.price, setItem.size_prices); return r.min === r.max ? formatNaira(r.min) : `from ${formatNaira(r.min)}`; })()}</Text>
+                )
+              : 0;
+            return { setItem, canMake: Number.isFinite(canMake) ? canMake : 0, sold: setSold[setItem.id] || 0 };
+          });
+          const bySales = (a: typeof rows[number], b: typeof rows[number]) =>
+            b.sold - a.sold || a.setItem.name.localeCompare(b.setItem.name);
+          const ready = rows.filter((row) => row.canMake > 0).sort(bySales);
+          const short = rows.filter((row) => row.canMake <= 0).sort(bySales);
+          // A search already narrows the list, so nothing gets folded away then.
+          const narrowed = search.trim().length > 0;
+          const showShort = narrowed || showShortSets;
+          const renderSet = ({ setItem, canMake }: typeof rows[number]) => {
+            const isZeroStock = canMake <= 0;
+            const isLowStock = canMake > 0 && canMake <= lowStockThreshold;
+            return (
+              <TouchableOpacity
+                key={setItem.id}
+                style={[styles.card, styles.cardSet, isLowStock && styles.cardLowStock, isZeroStock && styles.cardDisabled]}
+                onPress={() => openSetPicker(setItem)}
+                disabled={isZeroStock}
+              >
+                <View style={{ flex: 1, paddingRight: 12 }}>
+                  <Text style={styles.cardName} numberOfLines={2}>{setItem.name}</Text>
+                  <Text style={[styles.cardMeta, isLowStock && { color: '#8F5207', fontWeight: '700' }]}>
+                    {isZeroStock ? 'Short of parts' : `Can make ${canMake}`}
+                  </Text>
+                </View>
+                <Text style={styles.cardPrice}>{(() => { const r = priceRange(setItem.price, setItem.size_prices); return r.min === r.max ? formatNaira(r.min) : `from ${formatNaira(r.min)}`; })()}</Text>
+              </TouchableOpacity>
+            );
+          };
+          return (
+            <>
+              {rows.length > 0 && <Text style={styles.sortNote}>Most sold first</Text>}
+              <View style={styles.grid}>
+                {rows.length === 0 && (
+                  <View style={styles.emptyGrid}>
+                    <Text style={styles.emptyGridText}>{search ? 'No set matches. Try fewer words.' : 'No sets yet.'}</Text>
+                  </View>
+                )}
+                {ready.map(renderSet)}
+                {short.length > 0 && !narrowed && (
+                  <TouchableOpacity style={styles.foldRow} onPress={() => setShowShortSets((open) => !open)}>
+                    <Text style={styles.foldText}>
+                      <Text style={styles.foldCount}>{short.length}</Text> {short.length === 1 ? 'set is' : 'sets are'} short of a part
+                    </Text>
+                    <Text style={styles.foldAction}>{showShortSets ? 'Hide' : 'Show'}</Text>
                   </TouchableOpacity>
-                );
-              })}
-            </View>
-          </>
-        )}
+                )}
+                {showShort && short.map(renderSet)}
+              </View>
+            </>
+          );
+        })()}
       </ScrollView>
       </View>
 
@@ -1404,6 +1457,24 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, paddingVertical: 10, fontSize: typographyTokens.body, color: colorTokens.textPrimary },
   content: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 500 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  tabs: {
+    flexDirection: 'row', marginTop: 10, padding: 3, gap: 3,
+    borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 6, backgroundColor: colorTokens.panelSurface,
+  },
+  tab: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 4 },
+  tabActive: { backgroundColor: colorTokens.textPrimary },
+  tabText: { fontSize: typographyTokens.body, fontWeight: '600', color: colorTokens.textMuted },
+  tabTextActive: { color: '#FFFFFF' },
+  tabCount: { fontSize: 12, fontWeight: '600', color: colorTokens.textMuted },
+  sortNote: { fontSize: 12, color: colorTokens.textMuted, marginBottom: 8 },
+  foldRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 14, paddingVertical: 14,
+    borderTopWidth: 1, borderTopColor: colorTokens.borderSubtle,
+  },
+  foldText: { fontSize: typographyTokens.body, color: colorTokens.textMuted },
+  foldCount: { fontWeight: '700', color: '#8F5207' },
+  foldAction: { fontSize: typographyTokens.body, fontWeight: '700', color: colorTokens.textPrimary },
   sectionHeaderSpaced: { marginTop: 20 },
   sectionTitle: { fontSize: typographyTokens.heading, fontWeight: '700', color: colorTokens.textPrimary, flex: 1 },
   sectionCount: {
