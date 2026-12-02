@@ -12,6 +12,23 @@ import { useNavigate } from 'react-router-dom'
 import { emitSaleCreated, emitInventoryMovement, emitCustomerCreated } from '@/lib/sync-events'
 
 type SetWithStock = ProductSet & { available_stock: number }
+type CatalogTab = 'bearings' | 'rings' | 'liners' | 'other' | 'sets'
+type PartGroup = Exclude<CatalogTab, 'sets'>
+
+/** Bearings and thrust washers sell together off one shelf; rings and liners are their own. */
+function partGroup(type: string | null | undefined): PartGroup {
+  if (type === 'main' || type === 'conrod' || type === 'thrust_washer') return 'bearings'
+  if (type === 'piston_ring') return 'rings'
+  if (type === 'cylinder_liner') return 'liners'
+  return 'other'
+}
+
+const GROUP_LABEL: Record<PartGroup, { tab: string; column: string; none: string }> = {
+  bearings: { tab: 'Bearings', column: 'Bearing', none: 'bearings' },
+  rings: { tab: 'Rings', column: 'Ring set', none: 'rings' },
+  liners: { tab: 'Liners', column: 'Liner', none: 'liners' },
+  other: { tab: 'Other', column: 'Part', none: 'other parts' },
+}
 type BatchRow = { id: string; qty_remaining: number; unit_cost: number }
 type VariantRow = {
   variant_id: string
@@ -52,7 +69,7 @@ export function NewSalePage() {
   const [creditOverridePin, setCreditOverridePin] = useState('')
   const [creditOverrideGrantedFor, setCreditOverrideGrantedFor] = useState<string | null>(null)
   const productSearchRef = useRef<HTMLInputElement>(null)
-  const [catalogTab, setCatalogTab] = useState<'parts' | 'sets'>('parts')
+  const [catalogTab, setCatalogTab] = useState<CatalogTab>('bearings')
   const [engineFilter, setEngineFilter] = useState('')
   const [lastSaleTotal, setLastSaleTotal] = useState(0)
 
@@ -707,6 +724,12 @@ export function NewSalePage() {
   const total = cart.reduce((sum, item) => sum + item.subtotal, 0)
   // Every word typed must appear somewhere in the part or engine name: "1kz main" finds "Toyota 1KZ-TE main bearing".
   const normalise = (text: string) => text.toLowerCase().replace(/[-_/]/g, '')
+  // Each typed word must start a word in the part or engine name, so "ring" finds piston rings
+  // but not bea-ring-s. Engine-code fragments with a digit ("kz1") may sit anywhere in a word.
+  const matchesTokens = (text: string, tokens: string[]) => {
+    const words = text.toLowerCase().split(/[\s/,()]+/).map((word) => word.replace(/[-_.]/g, '')).filter(Boolean)
+    return tokens.every((token) => words.some((word) => word.startsWith(token) || (/\d/.test(token) && word.includes(token))))
+  }
   const searchTokens = useMemo(() => normalise(searchQuery).split(/\s+/).filter(Boolean), [searchQuery])
   const engineOptions = useMemo(
     () => Array.from(new Set(products.map((p) => p.engine_name).filter(Boolean) as string[])).sort(),
@@ -716,18 +739,36 @@ export function NewSalePage() {
     return products.filter((product) => {
       if (engineFilter && product.engine_name !== engineFilter) return false
       if (searchTokens.length === 0) return true
-      const hay = normalise(`${product.name} ${product.engine_name || ''}`)
-      return searchTokens.every((token) => hay.includes(token))
+      return matchesTokens(`${product.name} ${product.engine_name || ''}`, searchTokens)
     })
   }, [products, searchTokens, engineFilter])
   const filteredSets = useMemo(() => {
     return sets.filter((setRow: any) => {
       if (engineFilter && setRow.engine_name !== engineFilter) return false
       if (searchTokens.length === 0) return true
-      const hay = normalise(`${setRow.name} ${setRow.engine_name || ''}`)
-      return searchTokens.every((token) => hay.includes(token))
+      return matchesTokens(`${setRow.name} ${setRow.engine_name || ''}`, searchTokens)
     })
   }, [sets, searchTokens, engineFilter])
+  const groupCounts = useMemo(() => {
+    const counts: Record<PartGroup, number> = { bearings: 0, rings: 0, liners: 0, other: 0 }
+    for (const product of filteredProducts) counts[partGroup((product as any).type)] += 1
+    return counts
+  }, [filteredProducts])
+  const hasOtherParts = useMemo(() => products.some((product) => partGroup((product as any).type) === 'other'), [products])
+  const tabProducts = useMemo(
+    () => (catalogTab === 'sets' ? [] : filteredProducts.filter((product) => partGroup((product as any).type) === catalogTab)),
+    [filteredProducts, catalogTab]
+  )
+  // Typing "4jb1 ring" while on Bearings jumps to Rings: when the open tab has nothing for the
+  // search but another one does, open the first one that does.
+  useEffect(() => {
+    if (searchTokens.length === 0 && !engineFilter) return
+    const current = catalogTab === 'sets' ? filteredSets.length : groupCounts[catalogTab]
+    if (current > 0) return
+    const order: CatalogTab[] = ['bearings', 'rings', 'liners', 'other', 'sets']
+    const next = order.find((tab) => (tab === 'sets' ? filteredSets.length : groupCounts[tab]) > 0)
+    if (next && next !== catalogTab) setCatalogTab(next)
+  }, [searchTokens, engineFilter, groupCounts, filteredSets.length])
   // The engine the counter is looking at: the one picked in the engine filter, or the only
   // engine left once the search narrows to it ("1kz" -> 1KZ-TE). Drives the engine sheet.
   const focusEngine = useMemo(() => {
@@ -1340,15 +1381,18 @@ export function NewSalePage() {
               value={catalogTab}
               onChange={setCatalogTab}
               options={[
-                { value: 'parts', label: <>Parts <span className="num ml-1 opacity-60">{filteredProducts.length}</span></> },
-                { value: 'sets', label: <>Sets <span className="num ml-1 opacity-60">{filteredSets.length}</span></> },
+                ...(['bearings', 'rings', 'liners', ...(hasOtherParts ? ['other'] : [])] as PartGroup[]).map((group) => ({
+                  value: group as CatalogTab,
+                  label: <>{GROUP_LABEL[group].tab} <span className="num ml-1 opacity-60">{groupCounts[group]}</span></>,
+                })),
+                { value: 'sets' as CatalogTab, label: <>Sets <span className="num ml-1 opacity-60">{filteredSets.length}</span></> },
               ]}
             />
           </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8">
-          {catalogTab === 'parts' && engineSheet && (
+          {catalogTab !== 'sets' && engineSheet && (
             <section aria-label={`${focusEngine} at a glance`} className="mb-2 flex flex-wrap items-end justify-between gap-x-8 gap-y-3 border-b-2 border-ink-600 pb-4 pt-1">
               <div>
                 <p className="font-mono text-[26px] font-semibold leading-none tracking-tight text-ink-600">{focusEngine}</p>
@@ -1376,22 +1420,24 @@ export function NewSalePage() {
               )}
             </section>
           )}
-          {catalogTab === 'parts' ? (
-            filteredProducts.length === 0 ? (
+          {catalogTab !== 'sets' ? (
+            tabProducts.length === 0 ? (
               <p className="py-16 text-center text-sm text-paper-500">
-                Nothing matches “{searchQuery}”{engineFilter ? ` on ${engineFilter}` : ''}. Try fewer words.
+                {searchTokens.length > 0 || engineFilter
+                  ? <>No {GROUP_LABEL[catalogTab].none} match “{searchQuery}”{engineFilter ? ` on ${engineFilter}` : ''}. Try fewer words.</>
+                  : <>No {GROUP_LABEL[catalogTab].none} yet. Owners add them from Engines → Add parts.</>}
               </p>
             ) : (
               <table className="ledger">
                 <thead>
                   <tr>
-                    <th className="!pl-0">Part</th>
+                    <th className="!pl-0">{GROUP_LABEL[catalogTab].column}</th>
                     <th>Sizes in stock</th>
                     <th className="!pr-0 !text-right">Price</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredProducts.map((product) => {
+                  {tabProducts.map((product) => {
                     const sizes = productVariantMap[product.id] || []
                     const isOutOfStock = product.quantity <= 0
                     return (

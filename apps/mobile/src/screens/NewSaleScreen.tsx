@@ -22,7 +22,23 @@ interface Product {
   price: number;
   cost_price: number;
   quantity: number;
+  type?: string | null;
+  engine_name?: string | null;
 }
+
+type CatalogTab = 'bearings' | 'rings' | 'liners' | 'other' | 'sets';
+type PartGroup = Exclude<CatalogTab, 'sets'>;
+
+/** Bearings and thrust washers sell together off one shelf; rings and liners are their own. */
+function partGroup(type: string | null | undefined): PartGroup {
+  if (type === 'main' || type === 'conrod' || type === 'thrust_washer') return 'bearings';
+  if (type === 'piston_ring') return 'rings';
+  if (type === 'cylinder_liner') return 'liners';
+  return 'other';
+}
+
+const TAB_LABEL: Record<CatalogTab, string> = { bearings: 'Bearings', rings: 'Rings', liners: 'Liners', other: 'Other', sets: 'Sets' };
+const EMPTY_NAME: Record<PartGroup, string> = { bearings: 'bearings', rings: 'rings', liners: 'liners', other: 'other parts' };
 
 interface Customer {
   id: string;
@@ -87,7 +103,7 @@ export function NewSaleScreen({ navigation }: any) {
   const isOwner = user?.role === 'owner';
   const [products, setProducts] = useState<Product[]>([]);
   const [sets, setSets] = useState<SetRow[]>([]);
-  const [catalogTab, setCatalogTab] = useState<'parts' | 'sets'>('parts');
+  const [catalogTab, setCatalogTab] = useState<CatalogTab>('bearings');
   const [setSold, setSetSold] = useState<Record<string, number>>({});
   const [showShortSets, setShowShortSets] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -141,10 +157,11 @@ export function NewSaleScreen({ navigation }: any) {
   const loadData = useCallback(() => {
     if (!businessId) return;
     const prods = query<Product>(
-      `SELECT id, name, price, cost_price, quantity
-       FROM products
-       WHERE business_id = ? AND is_active = 1
-       ORDER BY name`,
+      `SELECT p.id, p.name, p.price, p.cost_price, p.quantity, p.type, e.name AS engine_name
+       FROM products p
+       LEFT JOIN engine_types e ON e.id = p.engine_type_id
+       WHERE p.business_id = ? AND p.is_active = 1
+       ORDER BY p.name`,
       [businessId]
     );
     const allProds = query<Product & { is_active: number }>('SELECT id, name, price, cost_price, quantity, is_active FROM products WHERE business_id = ?', [businessId]);
@@ -236,12 +253,28 @@ export function NewSaleScreen({ navigation }: any) {
 
   // Every word typed must appear in the name: "1kz main" finds "Toyota 1KZ-TE main bearing".
   const searchTokens = search.toLowerCase().replace(/[-_/]/g, '').split(/\s+/).filter(Boolean);
+  // Each typed word must start a word in the part or engine name, so "ring" finds piston rings
+  // but not bea-ring-s. Engine-code fragments with a digit ("kz1") may sit anywhere in a word.
   const matchesSearch = (text: string) => {
-    const hay = text.toLowerCase().replace(/[-_/]/g, '');
-    return searchTokens.every((token) => hay.includes(token));
+    const words = text.toLowerCase().split(/[\s/,()]+/).map((word) => word.replace(/[-_.]/g, '')).filter(Boolean);
+    return searchTokens.every((token) => words.some((word) => word.startsWith(token) || (/\d/.test(token) && word.includes(token))));
   };
   const filteredProducts = products.filter((p) => matchesSearch(`${p.name} ${(p as any).engine_name || ''}`));
   const filteredSets = sets.filter((s) => matchesSearch(`${s.name} ${(s as any).engine_name || ''}`));
+  const groupCounts: Record<PartGroup, number> = { bearings: 0, rings: 0, liners: 0, other: 0 };
+  for (const product of filteredProducts) groupCounts[partGroup(product.type)] += 1;
+  const hasOtherParts = products.some((product) => partGroup(product.type) === 'other');
+  const visibleTabs: CatalogTab[] = ['bearings', 'rings', 'liners', ...(hasOtherParts ? (['other'] as CatalogTab[]) : []), 'sets'];
+  const tabProducts = catalogTab === 'sets' ? [] : filteredProducts.filter((product) => partGroup(product.type) === catalogTab);
+  const tabCount = (tab: CatalogTab) => (tab === 'sets' ? filteredSets.length : groupCounts[tab]);
+  // Searching "4jb1 ring" while on Bearings opens Rings: when the open tab has nothing for the
+  // search but another does, switch to the first one that does.
+  useEffect(() => {
+    if (!search.trim()) return;
+    if (tabCount(catalogTab) > 0) return;
+    const next = visibleTabs.find((tab) => tabCount(tab) > 0);
+    if (next && next !== catalogTab) setCatalogTab(next);
+  }, [search, groupCounts.bearings, groupCounts.rings, groupCounts.liners, groupCounts.other, filteredSets.length]);
   const customerSuggestions = useMemo(() => {
     const q = customerName.trim().toLowerCase();
     if (!q) return [] as Customer[];
@@ -1013,13 +1046,12 @@ export function NewSaleScreen({ navigation }: any) {
           )}
         </View>
         <View style={styles.tabs}>
-          {(['parts', 'sets'] as const).map((tab) => {
+          {visibleTabs.map((tab) => {
             const active = catalogTab === tab;
-            const count = tab === 'parts' ? filteredProducts.length : filteredSets.length;
             return (
               <TouchableOpacity key={tab} style={[styles.tab, active && styles.tabActive]} onPress={() => setCatalogTab(tab)}>
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>
-                  {tab === 'parts' ? 'Parts' : 'Sets'} <Text style={[styles.tabCount, active && styles.tabTextActive]}>{count}</Text>
+                <Text style={[styles.tabText, active && styles.tabTextActive]} numberOfLines={1}>
+                  {TAB_LABEL[tab]} <Text style={[styles.tabCount, active && styles.tabTextActive]}>{tabCount(tab)}</Text>
                 </Text>
               </TouchableOpacity>
             );
@@ -1028,14 +1060,16 @@ export function NewSaleScreen({ navigation }: any) {
       </View>
 
       <ScrollView contentContainerStyle={[styles.content, wide && styles.contentWide]} keyboardShouldPersistTaps="handled">
-        {catalogTab === 'parts' && (
+        {catalogTab !== 'sets' && (
         <View style={styles.grid}>
-          {filteredProducts.length === 0 && (
+          {tabProducts.length === 0 && (
             <View style={styles.emptyGrid}>
-              <Text style={styles.emptyGridText}>{search ? 'Nothing matches. Try fewer words.' : 'No parts yet.'}</Text>
+              <Text style={styles.emptyGridText}>
+                {search ? `No ${EMPTY_NAME[catalogTab]} match. Try fewer words.` : `No ${EMPTY_NAME[catalogTab]} yet.`}
+              </Text>
             </View>
           )}
-          {filteredProducts.map((product) => {
+          {tabProducts.map((product) => {
             const isZeroStock = product.quantity <= 0;
             const isLowStock = product.quantity > 0 && product.quantity <= lowStockThreshold;
             return (
@@ -1458,14 +1492,14 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 500 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
   tabs: {
-    flexDirection: 'row', marginTop: 10, padding: 3, gap: 3,
+    flexDirection: 'row', marginTop: 10, padding: 3, gap: 2,
     borderWidth: 1, borderColor: '#E1DFDA', borderRadius: 6, backgroundColor: colorTokens.panelSurface,
   },
-  tab: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 4 },
+  tab: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 8, borderRadius: 4 },
   tabActive: { backgroundColor: colorTokens.textPrimary },
-  tabText: { fontSize: typographyTokens.body, fontWeight: '600', color: colorTokens.textMuted },
+  tabText: { fontSize: 14, fontWeight: '600', color: colorTokens.textMuted },
   tabTextActive: { color: '#FFFFFF' },
-  tabCount: { fontSize: 12, fontWeight: '600', color: colorTokens.textMuted },
+  tabCount: { fontSize: 11, fontWeight: '600', color: colorTokens.textMuted },
   sortNote: { fontSize: 12, color: colorTokens.textMuted, marginBottom: 8 },
   foldRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
