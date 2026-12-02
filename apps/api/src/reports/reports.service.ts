@@ -280,7 +280,8 @@ export class ReportsService {
 
     for (const row of snapshots) {
       valueByCategoryMap.set(row.category, (valueByCategoryMap.get(row.category) || 0) + row.inventoryValue);
-      if (row.daysSinceSold === null || row.daysSinceSold >= deadDays) {
+      // Only sizes with something on the shelf can be dead stock; empty sizes are just sold out.
+      if (row.qtyOnHand > 0 && (row.daysSinceSold === null || row.daysSinceSold >= deadDays)) {
         deadStockCount += 1;
       }
     }
