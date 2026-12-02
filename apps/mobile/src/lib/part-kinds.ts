@@ -83,3 +83,24 @@ export function existingPickKeys(parts: Array<{ type: string | null; name: strin
 export function labelForType(type: string | null | undefined): string {
   return PART_TYPE_LABEL[(type || 'other') as PartType] || PART_TYPE_LABEL.other
 }
+
+const engineKey = (text: string) => text.toLowerCase().replace(/[-\s.]/g, '')
+
+/**
+ * Finds the shop's engine a catalogue entry belongs to. Shop engines can be combined names
+ * ("1AZ-FE/2AZ-FE"), so each code in the name counts; "1AZ-FE" from the ring catalogue
+ * matches that engine. Falls back to one name containing the other.
+ */
+export function matchEngine<T extends { id: string; name: string }>(engines: T[], catalogModel: string): T | undefined {
+  const wanted = catalogModel.split(/[/,]/).map(engineKey).filter(Boolean)
+  if (wanted.length === 0) return undefined
+  const exact = engines.find((engine) => {
+    const codes = engine.name.split(/[/,]/).map(engineKey)
+    return wanted.some((code) => codes.includes(code)) || engineKey(engine.name) === wanted.join('')
+  })
+  if (exact) return exact
+  return engines.find((engine) => {
+    const name = engineKey(engine.name)
+    return wanted.some((code) => (code.length >= 3 && name.includes(code)) || (name.length >= 3 && code.includes(name)))
+  })
+}

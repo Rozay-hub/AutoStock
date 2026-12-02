@@ -9,13 +9,14 @@ import type { Product, EngineType } from '@/types'
 import { v4 as uuid } from 'uuid'
 import {
   emitProductCreated,
+  emitEngineTypeCreated,
   emitProductUpdated,
   emitInventoryMovement,
   emitProductVariantCreated,
   emitProductVariantUpdated,
 } from '@/lib/sync-events'
 import { CatalogLookupModal, type CatalogSelection } from '@/components/CatalogLookupModal'
-import { brandFromName, partName, type PartBrand } from '@/lib/partKinds'
+import { brandFromName, matchEngine, partName, type PartBrand } from '@/lib/partKinds'
 import { VariantMatrix, type VariantMatrixRow } from '@/components/inventory/VariantMatrix'
 
 async function ensureCostPriceColumn() {
@@ -427,6 +428,12 @@ function AddProductModal({
   const [loading, setLoading] = useState(false)
   const [autoName, setAutoName] = useState(true)
   const [showCatalog, setShowCatalog] = useState(false)
+  // A catalogue part for an engine the shop hasn't added yet: that engine is offered in the
+  // Engine list and created when the part is saved.
+  const [pendingEngineName, setPendingEngineName] = useState('')
+  useEffect(() => {
+    if (isOpen) setPendingEngineName('')
+  }, [isOpen])
 
   const selectedEngine = engineTypes.find((e) => e.id === formData.engineTypeId)
 
@@ -501,6 +508,21 @@ function AddProductModal({
 
     try {
       await ensureCostPriceColumn()
+      let engineTypeId = formData.engineTypeId
+      if (engineTypeId === '__new_engine__') {
+        const engineName = pendingEngineName.trim().toUpperCase()
+        const existing = await query<{ id: string }>(
+          'SELECT id FROM engine_types WHERE business_id = ? AND UPPER(TRIM(name)) = ? LIMIT 1',
+          [businessId, engineName]
+        )
+        if (existing.length) {
+          engineTypeId = existing[0].id
+        } else {
+          engineTypeId = uuid()
+          await run('INSERT INTO engine_types (id, business_id, name) VALUES (?, ?, ?)', [engineTypeId, businessId, engineName])
+          await emitEngineTypeCreated({ engineTypeId, businessId, name: engineName, createdAt: new Date().toISOString() })
+        }
+      }
       const duplicate = await query<{ id: string }>(
         `SELECT id
          FROM products
@@ -510,7 +532,7 @@ function AddProductModal({
            AND COALESCE(engine_type_id, '') = COALESCE(?, '')
            AND LOWER(COALESCE(type, 'other')) = LOWER(?)
          LIMIT 1`,
-        [businessId, formData.name, formData.engineTypeId || '', formData.type]
+        [businessId, formData.name, engineTypeId || '', formData.type]
       )
       if (duplicate.length > 0) {
         alert('A product with this name/type already exists for this engine. Open the existing product and adjust stock instead.')
@@ -529,7 +551,7 @@ function AddProductModal({
         [
           productId,
           businessId,
-          formData.engineTypeId || null,
+          engineTypeId || null,
           formData.name,
           formData.type,
           basePrice,
@@ -563,7 +585,7 @@ function AddProductModal({
       // Emit sync events
       const now = new Date().toISOString()
       await emitProductCreated({
-        productId, businessId, engineTypeId: formData.engineTypeId || null,
+        productId, businessId, engineTypeId: engineTypeId || null,
         name: formData.name, type: formData.type as 'main' | 'conrod' | 'other' | 'piston_ring' | 'cylinder_liner' | 'thrust_washer',
         price: basePrice, costPrice: unitCost,
         quantity: totalInitialQty, isActive: true, createdAt: now,
@@ -585,6 +607,7 @@ function AddProductModal({
       onSuccess()
       onClose()
       setFormData({ engineTypeId: '', name: '', type: 'other', brand: '', price: '', costPrice: '' })
+      setPendingEngineName('')
       setVariantRows([])
     } catch (error) {
       console.error('Failed to create product:', error)
@@ -601,10 +624,16 @@ function AddProductModal({
           value={formData.engineTypeId}
           onChange={(e) => setFormData((prev) => ({ ...prev, engineTypeId: e.target.value }))}
           options={[
-            { value: '', label: 'None (General Part)' },
+            { value: '', label: 'None (general part)' },
+            ...(pendingEngineName ? [{ value: '__new_engine__', label: `${pendingEngineName} (new engine)` }] : []),
             ...engineTypes.map((e) => ({ value: e.id, label: e.name })),
           ]}
         />
+        {formData.engineTypeId === '__new_engine__' && (
+          <p className="-mt-2 text-[12.5px] text-paper-500">
+            {pendingEngineName} isn’t in your engines yet. It’s added when you save this part, and you can add its other parts from Engines.
+          </p>
+        )}
 
         {formData.engineTypeId && (
           <Select
@@ -677,13 +706,9 @@ function AddProductModal({
           }
           onSelect={(selection: CatalogSelection) => {
             setAutoName(false)
-            // Try to find a matching engine type already in the business
-            const normalize = (s: string) => s.toLowerCase().replace(/[-\s/]/g, '')
-            const matchingEngine = engineTypes.find(
-              (e) => normalize(e.name) === normalize(selection.engineModel)
-                || normalize(e.name).includes(normalize(selection.engineModel))
-                || normalize(selection.engineModel).includes(normalize(e.name))
-            )
+            // The part's engine: one the shop has (codes in combined names count), or a new one
+            const matchingEngine = matchEngine(engineTypes, selection.engineModel)
+            if (!matchingEngine && selection.engineModel.trim()) setPendingEngineName(selection.engineModel.trim().toUpperCase())
             const productType =
               selection.kind === 'bearing'
                 ? (selection.bearingType === 'main' ? 'main'
@@ -696,7 +721,7 @@ function AddProductModal({
               name: selection.productName,
               type: productType,
               brand: selection.kind === 'bearing' ? '' : (brandFromName(selection.productName) || ''),
-              engineTypeId: matchingEngine?.id || prev.engineTypeId,
+              engineTypeId: matchingEngine?.id || (selection.engineModel.trim() ? '__new_engine__' : prev.engineTypeId),
             }))
           }}
         />

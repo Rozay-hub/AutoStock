@@ -10,8 +10,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { query, run, generateUUID, getLowStockThreshold } from '../lib/db';
 import { formatNaira } from '../lib/currency';
-import { brandFromName, partName, type PartBrand, type PartType } from '../lib/part-kinds';
-import { emitProductCreated, emitProductUpdated, emitInventoryMovement, emitProductVariantCreated, emitProductVariantUpdated } from '../lib/sync-events';
+import { brandFromName, matchEngine, partName, type PartBrand, type PartType } from '../lib/part-kinds';
+import { emitEngineTypeCreated, emitProductCreated, emitProductUpdated, emitInventoryMovement, emitProductVariantCreated, emitProductVariantUpdated } from '../lib/sync-events';
 import { syncNow } from '../lib/sync-engine';
 
 interface Product {
@@ -88,6 +88,8 @@ export function ProductsScreen() {
   const [newEngineTypeId, setNewEngineTypeId] = useState('');
   const [newBrand, setNewBrand] = useState<'' | PartBrand>('');
   const [nameTouched, setNameTouched] = useState(false);
+  // A catalogue part for an engine the shop hasn't added yet; created when the part is saved.
+  const [pendingEngineName, setPendingEngineName] = useState('');
   const [newProductType, setNewProductType] = useState<PartType>('other');
   const [showCatalog, setShowCatalog] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
@@ -175,7 +177,22 @@ export function ProductsScreen() {
 
   const handleAddProduct = () => {
     if (!newName.trim() || !businessId || !user) return;
-    const engineTypeIdVal = newEngineTypeId || null;
+    let engineTypeIdVal: string | null = newEngineTypeId || null;
+    if (engineTypeIdVal === '__new_engine__') {
+      const engineName = pendingEngineName.trim().toUpperCase();
+      const existing = query<{ id: string }>(
+        'SELECT id FROM engine_types WHERE business_id = ? AND UPPER(TRIM(name)) = ? LIMIT 1',
+        [businessId, engineName]
+      );
+      if (existing.length) {
+        engineTypeIdVal = existing[0].id;
+      } else {
+        engineTypeIdVal = generateUUID();
+        const createdAt = new Date().toISOString();
+        run('INSERT INTO engine_types (id, business_id, name, is_active, created_at) VALUES (?, ?, ?, 1, ?)', [engineTypeIdVal, businessId, engineName, createdAt]);
+        emitEngineTypeCreated({ engineTypeId: engineTypeIdVal, businessId, name: engineName, createdAt });
+      }
+    }
     const productTypeVal = newProductType;
     const duplicate = query<{ id: string }>(
       `SELECT id
@@ -259,7 +276,7 @@ export function ProductsScreen() {
     }
 
     setNewName(''); setNewPrice(''); setNewCost('');
-    setNewEngineTypeId(''); setNewProductType('other'); setNewBrand(''); setNameTouched(false);
+    setNewEngineTypeId(''); setNewProductType('other'); setNewBrand(''); setNameTouched(false); setPendingEngineName('');
     setVariantRows([]);
     setShowAdd(false);
     loadProducts();
@@ -619,6 +636,14 @@ export function ProductsScreen() {
                 >
                   <Text style={[styles.typeChipText, newEngineTypeId === '' && styles.typeChipTextActive]}>No engine</Text>
                 </TouchableOpacity>
+                {pendingEngineName !== '' && (
+                  <TouchableOpacity
+                    style={[styles.typeChip, newEngineTypeId === '__new_engine__' && styles.typeChipActive]}
+                    onPress={() => setNewEngineTypeId('__new_engine__')}
+                  >
+                    <Text style={[styles.typeChipText, newEngineTypeId === '__new_engine__' && styles.typeChipTextActive]}>{pendingEngineName} · new</Text>
+                  </TouchableOpacity>
+                )}
                 {engineTypes.map((et) => (
                   <TouchableOpacity
                     key={et.id}
@@ -629,6 +654,11 @@ export function ProductsScreen() {
                   </TouchableOpacity>
                 ))}
               </ScrollView>
+              {newEngineTypeId === '__new_engine__' && (
+                <Text style={styles.engineNote}>
+                  {pendingEngineName} isn’t in your engines yet. It’s added when you save this part.
+                </Text>
+              )}
             </View>
 
             {newEngineTypeId !== '' && (
@@ -698,6 +728,15 @@ export function ProductsScreen() {
                     : selection.kind;
                 setNewProductType(pt);
                 if (selection.kind !== 'bearing') setNewBrand(brandFromName(selection.productName) || '');
+                // The part's engine: one the shop has (codes in combined names count), or a new one.
+                const match = matchEngine(engineTypes, selection.engineModel);
+                if (match) {
+                  setPendingEngineName('');
+                  setNewEngineTypeId(match.id);
+                } else if (selection.engineModel.trim()) {
+                  setPendingEngineName(selection.engineModel.trim().toUpperCase());
+                  setNewEngineTypeId('__new_engine__');
+                }
               }}
             />
             <View style={isTablet ? styles.modalRow : undefined}>
@@ -861,6 +900,7 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 20, fontWeight: '800', color: '#151513' },
   modalClose: { fontSize: 20, color: '#A3A09A', padding: 4 },
   modalRow: { flexDirection: 'row', gap: 12 },
+  engineNote: { fontSize: 12.5, color: '#75726C', marginTop: 8 },
   inputGroup: { marginBottom: 14 },
   inputLabel: { fontSize: 13, fontWeight: '600', color: '#3D3B37', marginBottom: 6 },
   modalInput: {
